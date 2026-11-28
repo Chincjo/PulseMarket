@@ -4,7 +4,7 @@
 // status timeline, and the actions each role may take at each status.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 import { autoReleaseDue } from "../lib/autoRelease";
 import { fetchListing } from "../lib/listings";
 import { fetchEvidenceForOrderChecked } from "../lib/evidence";
@@ -19,7 +19,7 @@ import {
 import {
   OWNER_EMAIL,
   PULSEMARKET_BANK,
-  bankDetailsReady,
+  bankDetailsFor,
 } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
@@ -105,6 +105,12 @@ export default function OrderDetail() {
           )
         );
       }
+    } catch (err) {
+      // Night deep check 2026-11-28: load() used to be try/finally
+      // with no catch, so a failed listing read was an unhandled
+      // promise rejection. The page already degrades gracefully
+      // (listing shows "Item"), so just log it here.
+      console.error("[PulseMarket] order detail load:", err?.message || err);
     } finally {
       setLoading(false);
     }
@@ -227,23 +233,23 @@ export default function OrderDetail() {
         <dl className="mt-2 space-y-1 text-sm">
           <div className="flex justify-between">
             <dt>Item price (seller keeps this in full)</dt>
-            <dd className="font-semibold">{formatNaira(order.item_price)}</dd>
+            <dd className="font-semibold">{formatMoney(order.item_price, order.currency)}</dd>
           </div>
           <div className="flex justify-between">
             <dt>Service fee</dt>
-            <dd className="font-semibold">{formatNaira(order.service_fee)}</dd>
+            <dd className="font-semibold">{formatMoney(order.service_fee, order.currency)}</dd>
           </div>
           <div className="flex justify-between">
             <dt>Secure payment fee</dt>
-            <dd className="font-semibold">{formatNaira(order.secure_fee)}</dd>
+            <dd className="font-semibold">{formatMoney(order.secure_fee, order.currency)}</dd>
           </div>
           <div className="flex justify-between">
             <dt>Shipping</dt>
-            <dd className="font-semibold">{formatNaira(order.shipping_fee)}</dd>
+            <dd className="font-semibold">{formatMoney(order.shipping_fee, order.currency)}</dd>
           </div>
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
             <dt>Total</dt>
-            <dd>{formatNaira(order.total)}</dd>
+            <dd>{formatMoney(order.total, order.currency)}</dd>
           </div>
         </dl>
       </section>
@@ -252,12 +258,15 @@ export default function OrderDetail() {
         <section className="rounded-2xl border border-brown bg-brown-soft p-4">
           <h2 className="text-lg font-bold">How to pay</h2>
           <p className="mt-1 text-sm">
-            Transfer exactly <strong>{formatNaira(order.total)}</strong> to the PulseMarket
+            Transfer exactly <strong>{formatMoney(order.total, order.currency)}</strong> to the PulseMarket
             account, using <strong>{order.code}</strong> as the reference. Then tap
             “I have transferred” below. The PulseMarket team confirms the transfer
             arrived, and your money is HELD until you confirm delivery.
           </p>
-          {bankDetailsReady() ? (
+          {/* Night deep check 2026-11-28: bankDetailsFor(order.currency)
+              — the NGN bank account must never be shown to a non-NGN
+              order; those buyers get payment details by email. */}
+          {bankDetailsFor(order.currency).ready ? (
             <dl className="mt-3 space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>Bank</dt>

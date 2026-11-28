@@ -440,19 +440,35 @@ export async function submitShippingProof(
   // an advance can no longer be taken with no proof behind it. The
   // old order (advance first, proof second) could not satisfy that
   // rule at all.
+  // Night deep check 2026-11-28: the update is guarded on status
+  // still being 'held'. Two devices submitting at once used to both
+  // read 'held' and both write — last writer won on waybill, photo
+  // and PIN, so the PIN the buyer already saw got overwritten and
+  // both devices reached STEP 2. Now only the first writer lands;
+  // the loser gets 0 rows back and falls into the catch below,
+  // which returns the already-shipped outcome instead.
   let shipped;
   try {
-    shipped = await updateOrder(orderId, {
-      courier: cleanTransportName,
-      transport_ref: cleanTransportRef || null,
-      waybill_number: waybill,
-      waybill_photo: waybillUrl,
-      receipt_photo: receiptUrl,
-      driver_phone: cleanDriverPhone || null,
-      shipping_proof_at: new Date().toISOString(),
-      delivery_pin: generateDeliveryPin(),
-      status: "shipped",
-    });
+    const { data: shippedRow, error: shipError } = await supabase
+      .from("orders")
+      .update({
+        courier: cleanTransportName,
+        transport_ref: cleanTransportRef || null,
+        waybill_number: waybill,
+        waybill_photo: waybillUrl,
+        receipt_photo: receiptUrl,
+        driver_phone: cleanDriverPhone || null,
+        shipping_proof_at: new Date().toISOString(),
+        delivery_pin: generateDeliveryPin(),
+        status: "shipped",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", orderId)
+      .eq("status", "held")
+      .select()
+      .single();
+    if (shipError) throw shipError;
+    shipped = shippedRow;
   } catch (err) {
     // Lost a race: another device already shipped this order with
     // its own proof. The order is shipped — say so instead of
@@ -1476,6 +1492,42 @@ export async function sellerDebtAmount(sellerId) {
     if (!data || data.length < PAGE) break;
   }
   return Math.max(0, owed);
+}
+
+// Night deep check 2026-11-28 (M2): sellerDebtAmount() returns 0 on a
+// read error AND for a seller id that has no ledger rows at all, so the
+// Admin "no debt" message also appeared for a typo'd id or a failed
+// read — right before a manual cash payout. This strict version throws
+// on a read error and reports whether the seller has any verification
+// record, so the Admin page can tell "no debt" apart from "not found".
+// The Sell gate keeps using sellerDebtAmount (a network blip must not
+// block an honest seller from listing); the payout check must fail
+// closed instead.
+export async function checkSellerDebtForPayout(sellerId) {
+  if (!supabase || !sellerId) throw new Error("Enter the seller's user ID first.");
+  const { data: vrow, error: verror } = await supabase
+    .from("verifications")
+    .select("user_id")
+    .eq("user_id", sellerId)
+    .maybeSingle();
+  if (verror) throw verror;
+  let owed = 0;
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("wallet_ledger")
+      .select("kind, amount")
+      .eq("user_id", sellerId)
+      .in("kind", ["debt", "repayment"])
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    for (const row of data || []) {
+      if (row.kind === "debt") owed += Math.abs(Number(row.amount) || 0);
+      if (row.kind === "repayment") owed -= Number(row.amount) || 0;
+    }
+    if (!data || data.length < PAGE) break;
+  }
+  return { amount: Math.max(0, owed), sellerFound: Boolean(vrow) };
 }
 
 // Debt gate — WIRED since Milestone 19 (the old "ready to wire,

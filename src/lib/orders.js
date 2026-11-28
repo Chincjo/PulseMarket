@@ -389,16 +389,18 @@ export async function createOrder({
   // goes where ship_to_state says, not where the buyer's university
   // is. (Pricing it from buyerState charged the wrong zone whenever
   // the two differed, and the total shown at checkout did not match
-  // the total charged. The server re-derives the same fee in
-  // supabase/milestone-15.sql.) Fall back to buyerState only when
-  // no ship-to state was picked, matching the checkout display.
+  // the total charged. The server re-derives the same fee in the
+  // currency-aware pm_shipping_fee overload, milestone-26 §3a.)
+  // The fee is priced in the listing's currency — pass it, or a
+  // foreign-currency order would charge the raw NGN zone fee.
   const zone =
     deliveryMethod === "shipping"
       ? shippingZone(
           shipToState || buyerState,
           listing.state,
           shipToCountry || checkedBuyerCountry,
-          sellerCountry
+          sellerCountry,
+          listing.currency || "NGN"
         )
       : null;
   const shippingFee = zone ? zone.fee : 0;
@@ -709,6 +711,13 @@ export async function confirmDelivery(orderId, userId) {
   // until the PulseMarket team resolves it — same rule as release.
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
+  }
+  // Night deep check 2026-11-28: an open return also stops delivery
+  // confirmation. Confirming while a return is open would move the
+  // order to 'delivered' (and start the 48h clock) under the team's
+  // feet — the return must be resolved first, like a dispute.
+  if (order.return_status === "opened") {
+    throw new Error("A return is open for this order — the PulseMarket team resolves it first.");
   }
   const now = new Date().toISOString();
   if (order.payment_method === "cash") {
@@ -1538,6 +1547,16 @@ export async function fetchStuckMoneyOrders(user) {
           problem: "The money was already released to the seller, but the order still says 'delivered'.",
           action: "release",
         });
+      } else if (order.status === "shipped" && kinds.has("release:held")) {
+        // Night deep check 2026-11-28: a shipped order carrying
+        // release legs matched no shape at all — the team saw
+        // nothing. Release cannot run from 'shipped', so this is a
+        // close-out-by-hand like the held case below.
+        stuck.push({
+          order: withoutPin(order, null),
+          problem: "The money was already released while the order was still shipped — the team closes this one out by hand.",
+          action: "close-out-by-hand",
+        });
       } else if (order.status === "held" && kinds.has("release:held")) {
         stuck.push({
           order: withoutPin(order, null),
@@ -1650,6 +1669,17 @@ export async function reconcileOrder(orderId, user) {
       note: "This order's release already went through while it was held — close the order out by hand. Nothing more was charged.",
     };
   }
+  // Night deep check 2026-11-28: same half-move on a shipped order
+  // — release legs exist but releaseOrder refuses shipped orders, so
+  // this cannot close out here; the team closes it out by hand
+  // instead of the order reporting "no half-finished money move".
+  if (order.status === "shipped" && has("release", "held")) {
+    return {
+      order: withoutPin(order, user?.id),
+      action: "none",
+      note: "This order's release already went through while it was shipped — close the order out by hand. Nothing more was charged.",
+    };
+  }
   return {
     order: withoutPin(order, user?.id),
     action: "none",
@@ -1680,7 +1710,7 @@ export async function reconcileOrder(orderId, user) {
 // 'paid' order has no hold entry yet, so cancelling it just
 // cancels — but if a hold entry ever exists for this order it is
 // reversed with a matching negative entry.
-export async function cancelOrder(orderId, user) {
+export async function cancelOrder(orderId, user, opts = {}) {
   const order = await readOrder(orderId);
   if (!order) throw new Error("Order not found.");
   const userId = typeof user === "string" ? user : user?.id;
@@ -1756,6 +1786,22 @@ export async function cancelOrder(orderId, user) {
       userId,
       "paid_order_cancelled",
       `Manual return — order ${order.code} was paid (₦${Number(order.total || 0).toLocaleString("en-NG")}) and cancelled by ${isTeam ? "the PulseMarket team" : isBuyer ? "the buyer" : "the seller"}. The team returns the transfer to the buyer by hand.`
+    );
+  }
+  // Night deep check 2026-11-28: a RESERVED order cancelled by hand
+  // gets the same treatment. A buyer can transfer off-app (order
+  // code as reference) without tapping "I have transferred", leaving
+  // the order 'reserved'; if the seller then cancels it, the team
+  // had no prompt to check whether money arrived. Log it so the
+  // team checks before treating it as unpaid. The expiry sweep
+  // logs its own reserved_order_expired event, so it passes
+  // { logReservedCancel: false } to avoid a double entry.
+  if (order.status === "reserved" && opts.logReservedCancel !== false) {
+    await logSecurityEvent(
+      order.id,
+      userId,
+      "reserved_order_cancelled",
+      `Order ${order.code} was reserved and cancelled by ${isTeam ? "the PulseMarket team" : isBuyer ? "the buyer" : "the seller"}. Check whether the buyer transferred off-app before treating it as unpaid.`
     );
   }
   try {

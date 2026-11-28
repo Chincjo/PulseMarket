@@ -232,6 +232,15 @@ export async function scanSellerCode(orderId, code) {
 // ---------------------------------------------------------------------------
 
 async function dataUrlToBlob(dataUrl) {
+  // Night deep check 2026-11-28: this used to fetch() any URL, so a
+  // direct caller could pass an https:// link to any photo on the
+  // web and it would pass as a "camera" photo. Handover photos are
+  // in-app camera only — the page passes a data URL captured from
+  // <input type="file" accept="image/*" capture> — so refuse
+  // anything that is not a data:image: URL here, not just in the UI.
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    throw new Error("Take a photo with the in-app camera first.");
+  }
   const res = await fetch(dataUrl);
   return res.blob();
 }
@@ -267,6 +276,13 @@ export async function uploadHandoffPhoto(orderId, role, dataUrl) {
   // proof the team is reviewing.
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
+  }
+  // Night deep check 2026-11-28: a locked handoff (5 wrong codes)
+  // takes no new photos either — the page blocks the picker, but
+  // the lib never checked, so a direct call could still add
+  // evidence to a handoff the team has frozen for review.
+  if (order.handoff_locked) {
+    throw new Error("This handoff is locked — contact support.");
   }
   const blob = await dataUrlToBlob(dataUrl);
   // A handoff photo with no checks used to accept any file at any

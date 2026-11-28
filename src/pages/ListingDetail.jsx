@@ -3,7 +3,7 @@
 // too — the buyer opens a chat or makes an offer from this page.
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { SHIPPING_ZONES, universityState } from "../lib/data";
+import { SHIPPING_ZONES, ngnRateFor, universityState } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
 import {
   BOOST_TIERS,
@@ -288,6 +288,23 @@ export default function ListingDetail() {
 
   // Milestone 25: fees and prices in the seller's currency.
   const listingCurrency = listing.currency || "NGN";
+  // Night deep check 2026-11-28: the shipping estimate used to
+  // hardcode ₦ even for non-NGN listings. The zone fees are NGN
+  // estimates — convert them into the listing's currency (same
+  // static rate the fee breakdown uses); the "Far state" range
+  // converts both ends.
+  const shippingEstimate = SHIPPING_ZONES.map((z) => {
+    const fmt = (n) =>
+      formatMoney(Math.max(1, Math.round(n / ngnRateFor(listingCurrency))), listingCurrency);
+    if (typeof z.fee === "number") return `${z.label} ${fmt(z.fee)}`;
+    const [lo, hi] = String(z.fee)
+      .split("–")
+      .map((s) => Number(s.replace(/[^0-9]/g, "")));
+    if (Number.isFinite(lo) && Number.isFinite(hi)) {
+      return `${z.label} ${fmt(lo)}–${fmt(hi)}`;
+    }
+    return `${z.label} ${z.fee}`;
+  }).join(" · ");
   const listingCountry = listing.country || "Nigeria";
   const labels = feeLabels(listingCurrency);
   const cash = feeBreakdown(listing.price, "cash", listingCurrency);
@@ -398,9 +415,8 @@ export default function ListingDetail() {
           </p>
         ) : null}
         <p className="mt-2 text-neutral-500">
-          Shipping estimate:{" "}
-          {SHIPPING_ZONES.map((z) => `${z.label} ₦${typeof z.fee === "number" ? z.fee.toLocaleString("en-NG") : z.fee}`).join(" · ")}.
-          Exact shipping is confirmed at checkout.
+          Shipping estimate: {shippingEstimate}. Exact shipping is
+          confirmed at checkout.
         </p>
       </div>
 

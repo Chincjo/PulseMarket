@@ -278,21 +278,39 @@ export async function getOrCreateInviteCode(userId) {
     // Only claim the code while the row still has none: two tabs (or
     // devices) creating a code at once used to each generate one and
     // the last write won — the loser then showed a code that was not
-    // on the row. With the null guard the first write wins; a caller
+    // on the row. With the guard the first write wins; a caller
     // that lost the race re-reads the row and returns the code that
-    // is actually on it.
-    const { data, error } = await supabase
-      .from("verifications")
-      .update({ invite_code: code })
-      .eq("user_id", userId)
-      .is("invite_code", null)
-      .select("user_id");
-    if (!error && data && data.length > 0) return code;
-    if (error && error.code !== "23505") {
-      lastError = error;
+    // is actually on it. The guard covers both NULL and "" — a row
+    // holding "" instead of NULL could otherwise never get a code:
+    // every attempt matched 0 rows and returned null for ever
+    // (night deep check 2026-11-28).
+    let claimed = false;
+    let guardError = null;
+    for (const guard of [null, ""]) {
+      const query = supabase
+        .from("verifications")
+        .update({ invite_code: code })
+        .eq("user_id", userId);
+      if (guard === null) query.is("invite_code", null);
+      else query.eq("invite_code", "");
+      const { data, error } = await query.select("user_id");
+      if (!error && data && data.length > 0) {
+        claimed = true;
+        break;
+      }
+      if (error) {
+        guardError = error;
+        break;
+      }
+      // 0 rows matched this guard — try the other one (or the
+      // re-read below finds the code another tab just claimed).
+    }
+    if (claimed) return code;
+    if (guardError && guardError.code !== "23505") {
+      lastError = guardError;
       break;
     }
-    lastError = error;
+    lastError = guardError;
     const fresh = await fetchVerificationRow(userId);
     if (fresh?.inviteCode) return String(fresh.inviteCode).trim();
   }

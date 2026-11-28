@@ -8,9 +8,11 @@ import { assertRealPhoto, assertSellerClearOfDebt } from "./shipping";
 import {
   CATEGORIES,
   CONDITIONS,
+  COUNTRIES,
   GENERIC_MEETUP_SPOTS,
   SAFE_MEETUP_SPOTS,
   UNIVERSITY_NAMES,
+  currencyForCountry,
   universityState,
 } from "./data";
 
@@ -63,6 +65,22 @@ function checkListingValues(patch) {
       );
     }
     clean.price = n;
+  }
+  if (clean.seller_label !== undefined && clean.seller_label !== null) {
+    // Night deep check 2026-11-28: the label is display-only but
+    // shown in bold on the listing, in chat and at checkout — and
+    // createListingRow took it verbatim from the caller, so a
+    // crafted call could label a listing "PulseMarket Team" and
+    // look like the platform itself. The app derives it from the
+    // seller's email, so anything else is refused here.
+    const s = String(clean.seller_label || "").trim();
+    if (!s || s.length > 60) {
+      throw new Error("Keep the seller name between 1 and 60 characters.");
+    }
+    if (/pulsemarket/i.test(s)) {
+      throw new Error("That seller name looks like PulseMarket itself — use your own name.");
+    }
+    clean.seller_label = s;
   }
   if (clean.condition !== undefined && !CONDITIONS.includes(clean.condition)) {
     throw new Error("Choose a condition from the list.");
@@ -290,6 +308,22 @@ export async function saveVerificationRow(userId, rec) {
   // ALWAYS "pending review" from the app, whatever the local record
   // claims (see below).
   const isOrdinary = rec.accountType === "ordinary";
+  // Night deep check 2026-11-28: an ordinary row's country and
+  // currency used to be taken verbatim — any typed string became
+  // the locked country and an unmatched code silently fell back to
+  // USD. Only a country from the list may be saved, with the
+  // currency that country maps to. (The database enforces the same
+  // from milestone-26; this refuses it in the app first.)
+  if (isOrdinary) {
+    const match = COUNTRIES.find((c) => c.name === rec.country);
+    if (!match || (rec.currency || "NGN") !== currencyForCountry(match.code)) {
+      dbError(
+        new Error("Choose your country from the list."),
+        "save verification"
+      );
+      return false;
+    }
+  }
   const { error } = await supabase.from("verifications").upsert({
     user_id: userId,
     account_type: isOrdinary ? "ordinary" : "student",
@@ -1140,6 +1174,20 @@ export async function updateListing(id, patch, opts = {}) {
     const isOwner = caller?.email === OWNER_EMAIL;
     if (!caller || (!isOwner && caller.id !== listing.seller_id)) {
       throw new Error("Only the seller can edit this listing.");
+    }
+    // Night deep check 2026-11-28: the deal fields (price, delivery
+    // methods, courier, meetup spot, ships-to) must not change while
+    // an order is open on the listing — the buyer agreed to the
+    // listing as it stood, and a mid-order flip (meetup -> shipping,
+    // or a price change) would leave buyer and listing disagreeing.
+    // Title / condition / category / description / photos are still
+    // editable mid-order; status-only patches are system transitions
+    // and are not affected (they take the isStatusOnly path above).
+    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to"];
+    if (keys.some((k) => dealKeys.includes(k))) {
+      if ((await fetchOpenOrderCount(id)) > 0) {
+        throw new Error("This item has an open order — the price and delivery details cannot be changed until the order is finished.");
+      }
     }
   }
   const { data, error } = await supabase

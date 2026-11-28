@@ -146,8 +146,13 @@ export default function Home({ verification }) {
                 }
               />
             ) : (
+              // Night deep check 2026-11-28: ordinary (Milestone 25)
+              // users have no university and never will — telling
+              // them to wait for one is wrong. They get the area line.
               <p className="text-sm text-neutral-500">
-                Listings near you will appear here once your university is set.
+                {verification?.accountType === "ordinary"
+                  ? "Listings near you will appear here once items are listed in your area."
+                  : "Listings near you will appear here once your university is set."}
               </p>
             )
           ) : (

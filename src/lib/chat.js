@@ -39,7 +39,7 @@
 //   platform never exposes a visitor's IP address.
 import { supabase } from "./supabase";
 import { notifyUser } from "./notifications";
-import { SAFE_MEETUP_SPOTS } from "./data";
+import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS } from "./data";
 
 // Longest message the app will send. Longer text is refused, never cut.
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -106,10 +106,16 @@ async function fetchVerification(userId) {
 
 async function isBlockedBetween(a, b, { failClosed = false } = {}) {
   if (!supabase || !a || !b) return false;
+  // Night deep check 2026-11-28: this used to build the PostgREST
+  // .or() filter by string-interpolating the user ids — a fragile
+  // pattern (ids come from auth, so it was not exploitable, but one
+  // odd value could break the filter). Query by set membership
+  // instead and match the cross-pair in plain code.
   const { data, error } = await supabase
     .from("blocked_users")
-    .select("blocker_id")
-    .or(`and(blocker_id.eq.${a},blocked_id.eq.${b}),and(blocker_id.eq.${b},blocked_id.eq.${a})`);
+    .select("blocker_id, blocked_id")
+    .in("blocker_id", [a, b])
+    .in("blocked_id", [a, b]);
   if (error) {
     dbError(error, "check blocked users");
     // Fail OPEN by default: the database triggers refuse the write
@@ -122,7 +128,11 @@ async function isBlockedBetween(a, b, { failClosed = false } = {}) {
     // the block list), so respondOffer() calls this fail-CLOSED.
     return failClosed;
   }
-  return (data || []).length > 0;
+  return (data || []).some(
+    (r) =>
+      (r.blocker_id === a && r.blocked_id === b) ||
+      (r.blocker_id === b && r.blocked_id === a)
+  );
 }
 
 // Whether each listed student is still a verified student
@@ -438,6 +448,26 @@ export async function fetchConversations(userId, { before } = {}) {
           unread = rows.filter(
             (m) => m.sender_id !== userId && (!lastRead || m.created_at > lastRead)
           ).length;
+          // Night deep check 2026-11-28: the batch holds only the
+          // 1000 newest messages across ALL chats, so a chat whose
+          // oldest batched message is still unread may have more
+          // unread messages below the window — the count above is a
+          // lower bound. Count it exactly, like the no-rows branch.
+          const oldest = rows[rows.length - 1];
+          if (
+            oldest &&
+            oldest.sender_id !== userId &&
+            (!lastRead || oldest.created_at > lastRead)
+          ) {
+            let q = supabase
+              .from("messages")
+              .select("id", { count: "exact", head: true })
+              .eq("conversation_id", c.id)
+              .neq("sender_id", userId);
+            if (lastRead) q = q.gt("created_at", lastRead);
+            const { count, error: countError } = await q;
+            if (!countError) unread = count || 0;
+          }
         }
       } else {
         // Nothing in the batch for this chat (its newest messages
@@ -878,12 +908,15 @@ async function respondOfferLegacy(msg, decision) {
     }
   }
   // (M21 §13, legacy mirror of the respond_offer RPC) Accepting one
-  // offer answers the other pending offers the other student sent
-  // in this conversation, so only one offer can stand accepted at
-  // a time. Best effort: the accept already landed, so a failed
-  // cleanup is logged, never thrown. Only the other student's
-  // offers are declined — the message trigger refuses answering
-  // your own offer.
+  // offer answers the other pending offers in this conversation, so
+  // only one offer can stand accepted at a time. Best effort: the
+  // accept already landed, so a failed cleanup is logged, never
+  // thrown. Night deep check 2026-11-28: this used to decline only
+  // the OTHER student's offers — the accepter's own pending offers
+  // stayed live and could later be accepted, overwriting the agreed
+  // price. The live RPC (M22) declines all of them, including the
+  // caller's own, and the message trigger now lets a sender decline
+  // their own offer, so the legacy path matches it.
   if (decision === "accepted") {
     try {
       const {
@@ -896,8 +929,7 @@ async function respondOfferLegacy(msg, decision) {
           .eq("conversation_id", msg.conversation_id)
           .eq("kind", "offer")
           .eq("offer_status", "pending")
-          .neq("id", messageId)
-          .neq("sender_id", user.id);
+          .neq("id", messageId);
       }
     } catch (err) {
       console.error(
@@ -947,7 +979,11 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
   // the past, a date a year out, an invented spot, or a garbage time
   // saved straight to the table (the database has no checks on
   // pickup_tickets at all).
-  if (!SAFE_MEETUP_SPOTS.includes(spot)) {
+  // Night deep check 2026-11-28: ordinary (Milestone 25) users meet
+  // at the generic spots ("Police station", "Bank branch", ...),
+  // which listings accept — but this check only allowed the campus
+  // list, so an ordinary user could not schedule a pickup at all.
+  if (!SAFE_MEETUP_SPOTS.includes(spot) && !GENERIC_MEETUP_SPOTS.includes(spot)) {
     return dbError("Pick a safe meetup spot from the list.", "schedule pickup");
   }
   const today = new Date();

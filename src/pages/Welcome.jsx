@@ -20,8 +20,7 @@ export default function Welcome() {
       <Logo size={72} />
       <h1 className="mt-6 text-3xl font-bold">PulseMarket</h1>
       <p className="mt-2 max-w-sm text-neutral-500">
-        Buy and sell safely with verified students at universities across
-        Nigeria.
+        Buy and sell safely with verified people around the world.
       </p>
 
       <div className="mt-8 w-full max-w-sm space-y-3 text-left">

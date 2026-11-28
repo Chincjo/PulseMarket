@@ -47,6 +47,26 @@ export const AUTO_RELEASE_HOURS = 48;
 // owner email (see the header note).
 const SYSTEM_CALLER = { email: OWNER_EMAIL };
 
+// Night deep check 2026-11-28: the 48h check used to compare the
+// server-written delivered_at against Date.now() — the phone's own
+// clock. A seller who set their clock >48h ahead and opened the
+// app could release themselves early, before the buyer had 48h to
+// inspect or raise an issue. The money-moving paths below now use
+// server time (pm_server_now(), supabase/milestone-26.sql) when it
+// exists and fall back to the device clock only until that SQL has
+// run. The countdown display (autoReleaseDue with no second
+// argument) still uses the device clock — display only, no money.
+async function fetchServerNowMs() {
+  try {
+    const { data, error } = await supabase.rpc("pm_server_now");
+    if (error || !data) return null;
+    const ms = new Date(data).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  } catch {
+    return null;
+  }
+}
+
 // Pure helper: is this order due for auto-release, and how long is
 // left? Used by the Notifications page countdown and by
 // runAutoReleaseCheck(). Never touches the network.
@@ -54,7 +74,9 @@ const SYSTEM_CALLER = { email: OWNER_EMAIL };
 // hoursLeft is the whole hours remaining until the 48h mark (null
 // when delivered_at is missing). Cash orders are never due — there
 // is no held money to release.
-export function autoReleaseDue(order) {
+// Pass nowMs to check against server time (the money path does);
+// with no second argument the device clock is used (display only).
+export function autoReleaseDue(order, nowMs = Date.now()) {
   if (!order || order.status !== "delivered") {
     return { due: false, hoursLeft: null };
   }
@@ -68,7 +90,7 @@ export function autoReleaseDue(order) {
   if (Number.isNaN(deliveredAt)) {
     return { due: false, hoursLeft: null };
   }
-  const elapsedMs = Date.now() - deliveredAt;
+  const elapsedMs = nowMs - deliveredAt;
   const totalMs = AUTO_RELEASE_HOURS * 60 * 60 * 1000;
   const remainingMs = totalMs - elapsedMs;
   return {
@@ -118,6 +140,10 @@ export async function runAutoReleaseCheck(user) {
     return result;
   }
 
+  // Server time for the due check (see fetchServerNowMs above):
+  // the 48h window must not be measured on the phone's clock.
+  const serverNowMs = await fetchServerNowMs();
+
   for (const order of orders || []) {
     if (order.status !== "delivered") continue;
     if (order.payment_method === "cash") {
@@ -144,7 +170,7 @@ export async function runAutoReleaseCheck(user) {
       });
       continue;
     }
-    if (!autoReleaseDue(order).due) continue;
+    if (!autoReleaseDue(order, serverNowMs ?? Date.now()).due) continue;
     try {
       await releaseOrder(order.id, SYSTEM_CALLER);
       result.released.push(order.code);
@@ -210,7 +236,11 @@ export async function runReservationExpirySweep(user) {
     return result;
   }
 
-  const cutoff = Date.now() - RESERVATION_EXPIRY_HOURS * 60 * 60 * 1000;
+  // Server time for the 48h cutoff (see fetchServerNowMs above):
+  // the expiry window must not be measured on the phone's clock.
+  const serverNowMs = await fetchServerNowMs();
+  const cutoff =
+    (serverNowMs ?? Date.now()) - RESERVATION_EXPIRY_HOURS * 60 * 60 * 1000;
   for (const order of orders || []) {
     if (order.status !== "reserved") continue;
     if (!order.created_at) continue;
@@ -223,7 +253,7 @@ export async function runReservationExpirySweep(user) {
       continue;
     }
     try {
-      await cancelOrder(order.id, currentUser);
+      await cancelOrder(order.id, currentUser, { logReservedCancel: false });
       // Milestone 22: a buyer can transfer the money off-app and
       // never tap "I have transferred", so a sweep-cancelled
       // 'reserved' order may already be paid for. Unlike cancelOrder

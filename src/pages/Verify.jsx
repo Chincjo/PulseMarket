@@ -54,11 +54,16 @@ const MAX_FILE_MB = 10;
 // Some Android browsers report no MIME type at all for a picked
 // photo (f.type is ""), so a type-only check would let any file
 // through. Fall back to the file extension when the type is empty.
+// Night deep check 2026-11-28: an SVG passes a "starts with
+// image/" check but is not a photo of an ID — it is XML that can
+// carry scripts, and the team cannot review it as a photo. Refuse
+// SVGs outright (they never reach the bucket).
 const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"];
 function isImageFile(f) {
   if (!f) return false;
-  if (f.type) return f.type.startsWith("image/");
   const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".svg")) return false;
+  if (f.type) return f.type.startsWith("image/") && f.type !== "image/svg+xml";
   return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
@@ -371,6 +376,18 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Choose your country.");
       return;
     }
+    // Night deep check 2026-11-28 (M5): the country field is free
+    // text and the blur handler only warns — a typo reached the
+    // submit and locked in as the country (with the currency
+    // silently falling back to USD). Only a country from the list
+    // may be submitted, and the currency comes from that country.
+    const matchedCountry = COUNTRIES.find(
+      (c) => c.name.toLowerCase() === country.trim().toLowerCase()
+    );
+    if (!matchedCountry) {
+      setFormError("Choose your country from the list.");
+      return;
+    }
     if (!selfieFile) {
       setFormError("Add a selfie photo — the team checks it before approving you.");
       return;
@@ -394,9 +411,7 @@ export default function Verify({ onVerified, initialVerification }) {
         return;
       }
       const serverStatus = serverRow?.status || null;
-      const currency = currencyForCountry(
-        COUNTRIES.find((c) => c.name === country)?.code
-      );
+      const currency = currencyForCountry(matchedCountry.code);
       const baseRec = (status) => ({
         userId: user.id,
         email: user.email,
@@ -404,7 +419,7 @@ export default function Verify({ onVerified, initialVerification }) {
         university: null,
         studentEmail: null,
         studentId: null,
-        country,
+        country: matchedCountry.name,
         currency,
         fullName: cleanName,
         status,
@@ -770,6 +785,10 @@ export default function Verify({ onVerified, initialVerification }) {
       onVerified?.(rec);
       if (row.status === "approved") navigate("/");
       else setCheckNote("Still under review — the team has not approved it yet. Try again later.");
+    } catch {
+      // Night deep check 2026-11-28: this had try/finally but no
+      // catch, so an unexpected failure showed nothing at all.
+      setCheckNote("Could not check your verification — check your connection and try again later.");
     } finally {
       setChecking(false);
     }

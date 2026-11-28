@@ -87,7 +87,13 @@ export default function Sell({ verification }) {
   const currency = verification?.currency || "NGN";
   const curSymbol = currencySymbol(currency);
   const meetupSpots = isOrdinary ? GENERIC_MEETUP_SPOTS : SAFE_MEETUP_SPOTS;
-  const [region, setRegion] = useState(country);
+  // Night deep check 2026-11-28: this used to start as the country
+  // name ("Nigeria"), so the compulsory "State / region" check on
+  // step 3 passed without the seller ever typing a region — and the
+  // listing was published with state = "Nigeria". Start empty so
+  // the check bites. (Students never use this field: their state
+  // comes from the locked university above.)
+  const [region, setRegion] = useState("");
   const state = isOrdinary ? region.trim() : universityState(university);
 
   const suggested = newPrice && condition ? suggestPrice(newPrice, condition) : null;

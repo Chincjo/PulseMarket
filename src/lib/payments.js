@@ -1,4 +1,5 @@
 // Milestone 6 — Payments in MANUAL-ESCROW MODE.
+import { ngnRateFor } from "./data";
 //
 // There is no payment provider wired into the app. PulseMarket holds the
 // buyer's money itself: the buyer transfers to PulseMarket's bank account,
@@ -85,12 +86,19 @@ const NEIGHBOURING_STATES = {
   Ogun: ["Lagos", "Oyo", "Ondo"],
 };
 
-// Milestone 25 — Nigeria keeps the state zones below. Same-country
-// shipping outside Nigeria, and any cross-country (international)
-// shipping, has no fixed fee in the app: the team confirms it, so the
-// fee is 0 here and the caller labels it an estimate / team-confirmed
-// instead of inventing a number.
-export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", sellerCountry = "Nigeria") {
+// Milestone 26 (H3) — shipping is priced in the ORDER's currency,
+// exactly matching the database's 5-arg pm_shipping_fee
+// (milestone-26 §3a). International (ship-to country differs from
+// the seller's) is 0: the team confirms the real price. Domestic
+// shipping in ANY country is the NGN zone fee converted into the
+// order currency — greatest(1, round(ngnFee / rate)). The old code
+// returned 0 for every non-Nigeria domestic shipment (so the
+// database refused the order) and charged the raw NGN number as
+// foreign currency on Nigeria shipments (a $3,500 shipping fee on a
+// USD order). The zone itself still comes from the Nigeria state
+// map: outside Nigeria there is no neighbour data, so a
+// different-state domestic shipment prices as "far".
+export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", sellerCountry = "Nigeria", currency = "NGN") {
   const buyerC = buyerCountry || "Nigeria";
   const sellerC = sellerCountry || "Nigeria";
   if (buyerC !== sellerC) {
@@ -102,33 +110,35 @@ export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", 
       teamConfirmed: true,
     };
   }
-  if (buyerC !== "Nigeria") {
-    return {
-      key: "domestic",
-      label: "Same country",
-      fee: 0,
-      isEstimate: true,
-      teamConfirmed: true,
-    };
-  }
+  let ngnFee;
+  let key;
+  let label;
+  let isEstimate;
   if (!buyerState || !sellerState || buyerState === sellerState) {
-    return { key: "same", label: "Same state", fee: 1500, isEstimate: false };
+    ngnFee = 1500;
+    key = "same";
+    label = "Same state";
+    isEstimate = false;
+  } else {
+    const neighbours = NEIGHBOURING_STATES[sellerState] || [];
+    if (neighbours.includes(buyerState)) {
+      ngnFee = 2500;
+      key = "neighbouring";
+      label = "Neighbouring state";
+      isEstimate = false;
+    } else {
+      ngnFee = 3500;
+      key = "far";
+      label = "Far state";
+      isEstimate = true;
+    }
   }
-  const neighbours = NEIGHBOURING_STATES[sellerState] || [];
-  if (neighbours.includes(buyerState)) {
-    return {
-      key: "neighbouring",
-      label: "Neighbouring state",
-      fee: 2500,
-      isEstimate: false,
-    };
-  }
-  return {
-    key: "far",
-    label: "Far state",
-    fee: 3500,
-    isEstimate: true,
-  };
+  // Convert the NGN zone fee into the order currency. NGN orders are
+  // unchanged (rate 1). The fee charged is this converted number —
+  // the database enforces exactly it — so the estimate flag stays
+  // the zone's own (only "far" is an estimate, as before).
+  const fee = Math.max(1, Math.round(ngnFee / ngnRateFor(currency || "NGN")));
+  return { key, label, fee, isEstimate, teamConfirmed: false };
 }
 
 export function shippingFeeForStates(buyerState, sellerState) {

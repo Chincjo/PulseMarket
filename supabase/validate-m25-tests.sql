@@ -387,12 +387,17 @@ exception when others then
   else raise notice 'T24 FAIL: wrong error: %', sqlerrm; end if;
 end $$;
 
-\echo '--- T25: DHL International cross-country order passes ---'
+\echo '--- T25: DHL International cross-country order passes (shipping 0, team confirms) ---'
 do $$
 declare v_s integer; v_c integer; v_ship integer;
 begin
   select service_fee, secure_fee into v_s, v_c from public.pm_fee_breakdown(5000, 'held', 'GHS');
-  v_ship := public.pm_shipping_fee('Greater Accra', 'Lagos');
+  -- Milestone 26 (H3): international shipping is 0 — the team
+  -- confirms the real price. The old 2-arg call returned the NGN
+  -- far-state fee (3500) and the M25 trigger accepted it, so a
+  -- Ghana->Nigeria order carried GHS 3,500 shipping on a GHS 5,000
+  -- item. The 5-arg overload returns 0 for cross-country orders.
+  v_ship := public.pm_shipping_fee('Greater Accra', 'Lagos', 'Ghana', 'Nigeria', 'GHS');
   insert into public.orders (id, code, listing_id, buyer_id, seller_id, item_price, service_fee, secure_fee, shipping_fee, total, payment_method, delivery_method, status, ship_to_state, ship_to_country, courier, currency)
     values ('e4444444-4444-4444-4444-444444444444', 'PM-ORD-M25004', 'd8888888-8888-8888-8888-888888888888', '11111111-1111-1111-1111-111111111111', '66666666-6666-6666-6666-666666666666', 5000, v_s, v_c, v_ship, 5000 + v_s + v_c + v_ship, 'held', 'shipping', 'reserved', 'Lagos', 'Nigeria', 'DHL International', 'GHS');
   raise notice 'T25 PASS: DHL International Ghana->Nigeria order accepted (fees %, % ship %)', v_s, v_c, v_ship;

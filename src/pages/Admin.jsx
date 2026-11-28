@@ -28,7 +28,7 @@ import {
   reconcileOrder,
   refundHeldOrder,
 } from "../lib/orders";
-import { sellerDebtAmount } from "../lib/shipping";
+import { checkSellerDebtForPayout } from "../lib/shipping";
 import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
@@ -596,7 +596,17 @@ export default function Admin() {
     setNotice("");
     setBusyAction("debt-check");
     try {
-      const amount = await sellerDebtAmount(sellerId);
+      // Night deep check 2026-11-28 (M2): sellerDebtAmount() returns
+      // 0 for a typo'd id or a failed read, and the page below used
+      // to render "no debt — payout may go ahead" for that 0. Use
+      // the strict check: a seller with no verification record, or
+      // a failed read, must never read as "clear to pay".
+      const { amount, sellerFound } = await checkSellerDebtForPayout(sellerId);
+      if (!sellerFound) {
+        setError("No verification record for that seller ID — check the ID and try again. Do not pay until the seller is found.");
+        setDebtResult(null);
+        return;
+      }
       setDebtResult({ sellerId, amount });
     } catch (err) {
       setError(err?.message || "Could not check that seller's debt.");

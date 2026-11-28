@@ -479,8 +479,17 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
   // shipping photos. Either side could upload any kind before, so a
   // seller's "unboxing" clip satisfied the buyer's delivery gate
   // (the gates in orders.js / disputes.js now check the recorder
-  // too — this is the backstop at the source). Handoff photos go
-  // through handoff.js, not here, so that kind stays open to both.
+  // too — this is the backstop at the source).
+  // Night deep check 2026-11-28: kind 'handoff' is not recordable
+  // here at all. Handoff photos go through handoff.js (seller code
+  // + both confirmations + photos on the order row). This kind used
+  // to sit in neither role list, so either side could mint a
+  // verified 'handoff' evidence row with no PIN and no role check.
+  // (The kind stays in EVIDENCE_KINDS so existing rows still list
+  // in the Evidence Locker; only new uploads are refused.)
+  if (kind === "handoff") {
+    throw new Error("Handoff photos are taken in the handover flow, not in the Evidence Locker.");
+  }
   const BUYER_KINDS = ["unboxing", "dispute", "return"];
   const SELLER_KINDS = ["packing", "waybill", "receipt"];
   if (BUYER_KINDS.includes(kind) && order.buyer_id !== user.id) {

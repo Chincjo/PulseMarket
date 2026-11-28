@@ -81,20 +81,26 @@ export default function Handoff() {
         // Seller opening the handoff creates the one-time code —
         // unless the order is frozen (open dispute): no handoff
         // activity may start while the team is reviewing.
+        // Night deep check 2026-11-28: the code lives in
+        // handoff_codes, not on the order row (M14) — orders
+        // .seller_code is always null, so checking it re-ran
+        // ensureSellerCode on every seller page load. Read the
+        // status first and only create a code when none exists yet.
         let current = row;
-        if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !row.seller_code && !row.handoff_locked && !row.frozen) {
+        let st = await getHandoffStatus(row.id);
+        if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen) {
           try {
             current = await ensureSellerCode(row.id);
             setOrder(current);
+            st = await getHandoffStatus(current.id);
           } catch (err) {
             setError(err?.message || "Could not create the seller code.");
           }
         }
-        const st = await getHandoffStatus(current.id);
         setStatus(st);
-        if (current.seller_code) {
+        if (st?.code) {
           try {
-            setQrUrl(await QRCode.toDataURL(current.seller_code, { width: 240, margin: 1 }));
+            setQrUrl(await QRCode.toDataURL(st.code, { width: 240, margin: 1 }));
           } catch {
             setQrUrl("");
           }
@@ -143,10 +149,17 @@ export default function Handoff() {
 
   async function onPhotoFile(file) {
     if (!file || !role) return;
+    // Night deep check 2026-11-28: this used to rely on setBusy
+    // (state) only, so two picks in the same tick both uploaded —
+    // two files, one orphaned, last writer wins on the order row.
+    // Use the synchronous busyRef guard, like run() below.
+    if (busyRef.current) return;
+    busyRef.current = "photo";
     // A multi-megabyte photo becomes a giant data URL and a giant
     // upload — refuse it plainly instead of hanging the save.
     if (file.size > 10 * 1024 * 1024) {
       setError("That photo is too big — keep handover photos under 10MB.");
+      busyRef.current = "";
       return;
     }
     setError("");
@@ -162,6 +175,7 @@ export default function Handoff() {
     } catch (err) {
       setError(err?.message || "Could not save the photo. Try again.");
     } finally {
+      busyRef.current = "";
       setBusy("");
     }
   }
@@ -304,7 +318,12 @@ export default function Handoff() {
       )}
 
       {/* Seller: show the code + QR */}
-      {isSeller && (
+      {/* Night deep check 2026-11-28 (M18): once the buyer has
+          scanned the code it is spent — showing it again only leaves
+          a live-looking credential on the seller's screen. Hide it
+          once scanned; the handoff continues from the photo +
+          confirm steps below. */}
+      {isSeller && !status?.scanned && (
         <section className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
           <h2 className="text-lg font-bold">Your seller code</h2>
           <p className="mt-1 text-sm text-neutral-500">
@@ -330,6 +349,19 @@ export default function Handoff() {
               {locked ? "No code — this handoff is locked." : "Creating your code…"}
             </p>
           )}
+        </section>
+      )}
+
+      {/* Seller: code already scanned — say so, instead of leaving
+          a blank where the code used to be. */}
+      {isSeller && status?.scanned && (
+        <section className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
+          <p className="text-sm font-semibold">
+            Code scanned ✓ — the handoff is under way.
+          </p>
+          <p className="mt-1 text-sm text-neutral-500">
+            Take your handover photo below, then confirm.
+          </p>
         </section>
       )}
 

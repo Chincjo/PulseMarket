@@ -77,7 +77,12 @@ export default function Checkout() {
         setListing(row);
         setLoading(false);
         if (row) {
-          setMeetupSpot(row.meetup_spot || SAFE_MEETUP_SPOTS[0]);
+          // Night deep check 2026-11-28: the default must come from
+          // the same list the select below shows — campus spots for
+          // a university listing, generic spots otherwise. It used
+          // to always default to the first campus spot, so a
+          // non-campus listing could record a campus meetup spot.
+          setMeetupSpot(row.meetup_spot || (row.university ? SAFE_MEETUP_SPOTS[0] : GENERIC_MEETUP_SPOTS[0]));
           const methods = row.delivery_methods || [];
           if (!methods.includes("meetup") && methods.includes("shipping")) {
             setDeliveryMethod("shipping");
@@ -180,9 +185,9 @@ export default function Checkout() {
   const zone = useMemo(
     () =>
       deliveryMethod === "shipping" && listing && (shipToState || buyerState)
-        ? shippingZone(shipToState || buyerState, listing.state, buyerCountry, listingCountry)
+        ? shippingZone(shipToState || buyerState, listing.state, buyerCountry, listingCountry, listingCurrency)
         : null,
-    [deliveryMethod, shipToState, buyerState, buyerCountry, listing, listingCountry]
+    [deliveryMethod, shipToState, buyerState, buyerCountry, listing, listingCountry, listingCurrency]
   );
   const shippingFee = zone ? zone.fee : 0;
   const total = fees ? fees.total + shippingFee : 0;
@@ -234,12 +239,10 @@ export default function Checkout() {
       setError("Still checking your agreed price — wait a moment and try again.");
       return;
     }
-    // Belt and braces with the disabled button below: a double-tap
-    // must never fire createOrder twice (the second call would hit
-    // the one-open-order-per-listing index and report — wrongly —
-    // that "someone else" just reserved the item).
-    if (reserving || reservingRef.current) return;
-    reservingRef.current = true;
+    // Validation runs BEFORE the reserve guard below (night deep
+    // check 2026-11-28): these checks used to sit after
+    // reservingRef.current = true, so a validation error left the
+    // guard set and the Reserve button dead until a page reload.
     setError("");
     // Shipping with no destination state used to sail through and
     // silently fall back to the buyer's state (or none at all) —
@@ -259,6 +262,12 @@ export default function Checkout() {
       setError("Choose a safe meetup spot.");
       return;
     }
+    // Belt and braces with the disabled button below: a double-tap
+    // must never fire createOrder twice (the second call would hit
+    // the one-open-order-per-listing index and report — wrongly —
+    // that "someone else" just reserved the item).
+    if (reserving || reservingRef.current) return;
+    reservingRef.current = true;
     setReserving(true);
     try {
       const order = await createOrder({

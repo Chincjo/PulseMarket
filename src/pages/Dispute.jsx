@@ -375,12 +375,16 @@ export default function Dispute() {
             type="email"
             className={`${inputCls} mt-1`}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            // fileDispute refuses an email over 120 characters —
-            // stop the typing there instead of failing on send.
-            maxLength={120}
+            // Night deep check 2026-11-28: replies carry order and
+            // money details, so they go to the buyer's account email
+            // only — this field is not editable (fileDispute refuses
+            // any other address too).
+            readOnly
             disabled={submitting}
           />
+          <p className="mt-1 text-xs text-neutral-500">
+            Replies go to your account email.
+          </p>
         </div>
 
         <div>

@@ -121,6 +121,9 @@ export async function fileDispute(orderId, { category, explanation, email }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
 
+  const user = await currentUser();
+  if (!user) throw new Error("Sign in first to report a problem.");
+
   const cleanCategory = String(category || "").trim();
   if (!DISPUTE_CATEGORIES.includes(cleanCategory)) {
     throw new Error("Choose what went wrong from the list.");
@@ -139,9 +142,13 @@ export async function fileDispute(orderId, { category, explanation, email }) {
   if (!EMAIL_RE.test(cleanEmail)) {
     throw new Error("Enter a valid email address so the team can reach you.");
   }
-
-  const user = await currentUser();
-  if (!user) throw new Error("Sign in first to report a problem.");
+  // Night deep check 2026-11-28: the reply address used to be any
+  // typed address, so a dispute reply — which carries order and
+  // money details — could be sent to a stranger's inbox. Replies go
+  // to the buyer's verified account email only.
+  if (cleanEmail.toLowerCase() !== String(user.email || "").toLowerCase()) {
+    throw new Error("The reply email must be your account email.");
+  }
 
   const { data: order, error: orderError } = await supabase
     .from("orders")
@@ -340,18 +347,44 @@ async function requireOwner() {
 export async function fetchAllDisputes() {
   if (!supabase) throw new Error("Supabase is not configured.");
   await requireOwner();
-  const { data, error } = await supabase
-    .from("disputes")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(1000);
-  if (error) throw error;
-  return data || [];
+  // Night deep check 2026-11-28: the old read stopped at 1000 rows,
+  // so an open dispute older than the newest 1000 disputes was
+  // invisible in the open list. Page through all of them (same
+  // pattern as fetchHeldOrders in orders.js).
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("disputes")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }
 
 export async function fetchOpenDisputes() {
-  const all = await fetchAllDisputes();
-  return all.filter((d) => d.status === "open" || d.status === "under_review");
+  if (!supabase) throw new Error("Supabase is not configured.");
+  await requireOwner();
+  // Query the open statuses server-side (paged) instead of filtering
+  // the newest-1000 list client-side — same 1000-row hole as above.
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("disputes")
+      .select("*")
+      .in("status", ["open", "under_review"])
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }
 
 export async function fetchDisputeDetail(disputeId) {
