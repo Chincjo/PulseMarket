@@ -4,7 +4,7 @@
 // from their own state, plus nationwide-shipping listings from anywhere.
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
-import { CATEGORIES, CONDITIONS, COUNTRIES, STATES, UNIVERSITY_NAMES, universityState } from "../lib/data";
+import { CATEGORIES, CONDITIONS, COUNTRIES, STATES, UNIVERSITY_NAMES, ngnRateFor, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton, inputCls } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
 import { fetchActiveListings, sortListings, visibleTo } from "../lib/listings";
@@ -84,10 +84,16 @@ export default function Search({ verification }) {
     if (university) list = list.filter((d) => d.university === university);
     if (country) list = list.filter((d) => (d.country || "Nigeria") === country);
     if (state) list = list.filter((d) => d.state === state);
-    if (minNum !== null) list = list.filter((d) => d.price >= minNum);
-    if (maxNum !== null) list = list.filter((d) => d.price <= maxNum);
-    if (sort === "price-low") return [...list].sort((a, b) => a.price - b.price);
-    if (sort === "price-high") return [...list].sort((a, b) => b.price - a.price);
+    // Night deep check 2026-11-29: the bounds are ₦, but a listing's
+    // price is in its own currency — a $100 listing (≈ ₦145,000)
+    // used to vanish under "Min ₦5,000" because 100 < 5000. Compare
+    // in ₦ (static reference rate, labelled approximate on the
+    // inputs) and sort by the same converted price.
+    const priceInNgn = (d) => (d.price || 0) * ngnRateFor(d.currency || "NGN");
+    if (minNum !== null) list = list.filter((d) => priceInNgn(d) >= minNum);
+    if (maxNum !== null) list = list.filter((d) => priceInNgn(d) <= maxNum);
+    if (sort === "price-low") return [...list].sort((a, b) => priceInNgn(a) - priceInNgn(b));
+    if (sort === "price-high") return [...list].sort((a, b) => priceInNgn(b) - priceInNgn(a));
     return sortListings(list);
   }, [all, q, category, condition, university, country, state, minNum, maxNum, sort, myState, myCountry]);
 
@@ -143,8 +149,8 @@ export default function Search({ verification }) {
             <option key={c.code} value={c.name}>{c.name}</option>
           ))}
         </select>
-        <input value={min} onChange={(e) => setMin(e.target.value)} placeholder="Min ₦" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
-        <input value={max} onChange={(e) => setMax(e.target.value)} placeholder="Max ₦" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
+        <input value={min} onChange={(e) => setMin(e.target.value)} placeholder="Min ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
+        <input value={max} onChange={(e) => setMax(e.target.value)} placeholder="Max ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
         <select value={sort} onChange={(e) => setSort(e.target.value)} className={inputCls}>
           <option value="newest">Newest first</option>
           <option value="price-low">Price: low to high</option>

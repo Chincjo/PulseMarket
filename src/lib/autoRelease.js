@@ -125,13 +125,25 @@ export async function runAutoReleaseCheck(user) {
   let orders = [];
   try {
     let before = null;
+    const seenIds = new Set();
     for (let page = 0; page < 50; page++) {
       const rows = await fetchMyOrders(
         currentUser.id,
         before ? { before } : {}
       );
-      orders = orders.concat(rows || []);
-      if (rows?.hasMore !== true || rows.length === 0) break;
+      // Night deep check 2026-11-29: fetchMyOrders uses `lte` on
+      // the cursor, so the last row of the previous page comes back
+      // again — dedupe by id, or a delivered order would be released
+      // twice (second attempt fails, but it is logged as a skip and
+      // wastes a money call). A page of only duplicates means the
+      // cursor cannot advance: stop instead of paging 50 times.
+      const fresh = (rows || []).filter((r) => {
+        if (seenIds.has(r.id)) return false;
+        seenIds.add(r.id);
+        return true;
+      });
+      orders = orders.concat(fresh);
+      if (rows?.hasMore !== true || rows.length === 0 || fresh.length === 0) break;
       before = rows[rows.length - 1]?.created_at || null;
       if (!before) break;
     }
@@ -221,13 +233,22 @@ export async function runReservationExpirySweep(user) {
   let orders = [];
   try {
     let before = null;
+    const seenIds = new Set();
     for (let page = 0; page < 50; page++) {
       const rows = await fetchMyOrders(
         currentUser.id,
         before ? { before } : {}
       );
-      orders = orders.concat(rows || []);
-      if (rows?.hasMore !== true || rows.length === 0) break;
+      // Same dedupe as runAutoReleaseCheck above: the `lte` cursor
+      // returns the boundary row again, and a cancelled order must
+      // not be cancelled twice.
+      const fresh = (rows || []).filter((r) => {
+        if (seenIds.has(r.id)) return false;
+        seenIds.add(r.id);
+        return true;
+      });
+      orders = orders.concat(fresh);
+      if (rows?.hasMore !== true || rows.length === 0 || fresh.length === 0) break;
       before = rows[rows.length - 1]?.created_at || null;
       if (!before) break;
     }

@@ -31,6 +31,7 @@
 import { supabase } from "./supabase";
 import { confirmDelivery } from "./orders";
 import { OWNER_EMAIL } from "./payments";
+import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
 
 // Evidence photos (waybill, receipt, checkpoint) live in the
@@ -182,8 +183,17 @@ export function generateDeliveryPin() {
 
 // Accepts a File / Blob (from a camera capture input) or a data-URL
 // string (from a FileReader preview). Returns the public URL.
+// Night deep check 2026-11-29: a string used to be fetched as ANY
+// URL, so a seller could pass a web link to a photo of a waybill
+// and get it uploaded as "proof" — the 50% shipping advance then
+// moved with no parcel ever sent. This is the same hole closed in
+// handoff.js (dataUrlToBlob) on 2026-11-28 and never applied here.
+// Only in-app camera photos (data:image/…) are accepted as strings.
 async function toBlob(fileOrDataUrl) {
   if (typeof fileOrDataUrl === "string") {
+    if (!fileOrDataUrl.startsWith("data:image/")) {
+      throw new Error("Take a photo with the in-app camera first — a photo from the web cannot be used as shipping proof.");
+    }
     const res = await fetch(fileOrDataUrl);
     return res.blob();
   }
@@ -942,6 +952,14 @@ export async function openReturn(orderId, { reason, fault }) {
   if (order.return_status === "opened") {
     throw new Error("A return is already open for this order.");
   }
+  // Night deep check 2026-11-29: a rejected return is terminal —
+  // the database already refuses re-opening it (milestone-25/26
+  // order-update trigger), but the app used to let the buyer tap
+  // through and get a raw database error. Refuse it here in plain
+  // words; a dispute is the recourse, as the design intends.
+  if (order.return_status === "rejected") {
+    throw new Error("This return was already reviewed and rejected — report a problem from the order page if something is still wrong.");
+  }
   if (!["seller", "buyer"].includes(fault)) {
     throw new Error("Say whose fault the return is: the seller's or yours.");
   }
@@ -1463,35 +1481,51 @@ export async function recordSellerDebt(orderId, amount, note) {
 // minus any 'repayment' entries). The coordinator gates listing and
 // withdrawals on this.
 export async function hasSellerDebt(sellerId) {
-  return (await sellerDebtAmount(sellerId)) > 0;
+  const byCurrency = await sellerDebtByCurrency(sellerId);
+  return Object.keys(byCurrency).length > 0;
 }
 
-export async function sellerDebtAmount(sellerId) {
-  if (!supabase || !sellerId) return 0;
+// Night deep check 2026-11-29: debt is PER CURRENCY. The old code
+// summed every debt/repayment row into one ₦ number, so a $50 debt
+// and a ₦5,000 debt read as "₦5,050 owed". Returns { NGN: 5000,
+// USD: 50 } (only currencies with a positive balance). Throws on a
+// failed read — a gate that cannot read the debt must refuse, never
+// report "no debt".
+export async function sellerDebtByCurrency(sellerId) {
+  if (!supabase || !sellerId) throw new Error("Enter the seller's user ID first.");
   // Morning deep check 2026-11-28: the old read had no limit, so
   // PostgREST silently stopped at its 1000-row default and a
   // seller's debt was undercounted past 1000 rows. Page through
   // every debt/repayment row (same pattern as getBalances).
-  let owed = 0;
+  const byCurrency = {};
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("wallet_ledger")
-      .select("kind, amount")
+      .select("kind, amount, currency")
       .eq("user_id", sellerId)
       .in("kind", ["debt", "repayment"])
       .range(from, from + PAGE - 1);
-    if (error) {
-      dbError(error, "read seller debt");
-      return 0;
-    }
+    if (error) throw error;
     for (const row of data || []) {
-      if (row.kind === "debt") owed += Math.abs(Number(row.amount) || 0);
-      if (row.kind === "repayment") owed -= Number(row.amount) || 0;
+      const cur = row.currency || "NGN";
+      if (row.kind === "debt") byCurrency[cur] = (byCurrency[cur] || 0) + Math.abs(Number(row.amount) || 0);
+      if (row.kind === "repayment") byCurrency[cur] = (byCurrency[cur] || 0) - (Number(row.amount) || 0);
     }
     if (!data || data.length < PAGE) break;
   }
-  return Math.max(0, owed);
+  for (const cur of Object.keys(byCurrency)) {
+    if (!(byCurrency[cur] > 0)) delete byCurrency[cur];
+  }
+  return byCurrency;
+}
+
+// One plain-English debt line per currency, e.g. "₦5,000 + $50".
+export function formatDebtByCurrency(byCurrency) {
+  const entries = Object.entries(byCurrency || {}).sort(([a], [b]) =>
+    a === "NGN" ? -1 : b === "NGN" ? 1 : a.localeCompare(b)
+  );
+  return entries.map(([cur, amt]) => formatMoney(amt, cur)).join(" + ");
 }
 
 // Night deep check 2026-11-28 (M2): sellerDebtAmount() returns 0 on a
@@ -1511,23 +1545,11 @@ export async function checkSellerDebtForPayout(sellerId) {
     .eq("user_id", sellerId)
     .maybeSingle();
   if (verror) throw verror;
-  let owed = 0;
-  const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from("wallet_ledger")
-      .select("kind, amount")
-      .eq("user_id", sellerId)
-      .in("kind", ["debt", "repayment"])
-      .range(from, from + PAGE - 1);
-    if (error) throw error;
-    for (const row of data || []) {
-      if (row.kind === "debt") owed += Math.abs(Number(row.amount) || 0);
-      if (row.kind === "repayment") owed -= Number(row.amount) || 0;
-    }
-    if (!data || data.length < PAGE) break;
-  }
-  return { amount: Math.max(0, owed), sellerFound: Boolean(vrow) };
+  // Night deep check 2026-11-29: per currency — the old single
+  // number added dollars to naira, so the team could pay out
+  // against a wrong "₦" total.
+  const byCurrency = await sellerDebtByCurrency(sellerId);
+  return { byCurrency, sellerFound: Boolean(vrow) };
 }
 
 // Debt gate — WIRED since Milestone 19 (the old "ready to wire,
@@ -1538,8 +1560,8 @@ export async function checkSellerDebtForPayout(sellerId) {
 //      `await assertSellerClearOfDebt(user.id);`
 //   2. The manual withdrawal step (Wallet.jsx): withdrawals are paid
 //      by hand by the team, so there is no in-app withdraw function
-//      to gate — the team checks sellerDebtAmount() (Admin.jsx debt
-//      check) before paying any withdrawal, and holds the payout
+//      to gate — the team checks checkSellerDebtForPayout() (Admin.jsx
+//      debt check) before paying any withdrawal, and holds the payout
 //      while debt is outstanding.
 //   The wallet math already nets debt: a debt row is a negative
 //   'available' entry, so getBalances() already subtracts what is
@@ -1547,15 +1569,15 @@ export async function checkSellerDebtForPayout(sellerId) {
 //   balance. What the gate adds is stopping NEW earnings while a
 //   debt is unpaid, not fixing a double-spend.
 export async function sellerDebtGate(sellerId) {
-  const amount = await sellerDebtAmount(sellerId);
-  return { hasDebt: amount > 0, amount };
+  const byCurrency = await sellerDebtByCurrency(sellerId);
+  return { hasDebt: Object.keys(byCurrency).length > 0, byCurrency };
 }
 
 export async function assertSellerClearOfDebt(sellerId) {
-  const { hasDebt, amount } = await sellerDebtGate(sellerId);
+  const { hasDebt, byCurrency } = await sellerDebtGate(sellerId);
   if (hasDebt) {
     throw new Error(
-      `You owe ${amount.toLocaleString("en-NG")} naira back to PulseMarket from an earlier order — settle it with the PulseMarket team first, then list again.`
+      `You owe ${formatDebtByCurrency(byCurrency)} back to PulseMarket from an earlier order — settle it with the PulseMarket team first, then list again.`
     );
   }
   return true;

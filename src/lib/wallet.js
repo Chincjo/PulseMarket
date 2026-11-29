@@ -15,98 +15,74 @@ function dbError(err, where) {
 // a network blip or a missing table made a funded wallet look
 // empty — and a seller could think they had nothing to withdraw.
 // Wallet.jsx uses these; other callers keep the lenient versions.
+//
+// Night deep check 2026-11-29: balances are PER CURRENCY. The old
+// code summed every ledger row into one ₦ number — a $100 held
+// order and a ₦50,000 held order showed as "₦50,100". Both
+// functions now return { byCurrency: { NGN: { held, available },
+// USD: { held, available }, ... } }. The server sums come from the
+// get_wallet_balances_by_currency RPC (supabase/milestone-27.sql);
+// until that SQL runs, the client-side fallback below sums the
+// rows grouped by their own currency, so the split is right either
+// way. A row with no currency on it (written before Milestone 25)
+// counts as NGN.
+function emptyByCurrency() {
+  return {};
+}
+
+function addToByCurrency(byCurrency, currency, bucket, amount) {
+  const cur = currency || "NGN";
+  if (!byCurrency[cur]) byCurrency[cur] = { held: 0, available: 0 };
+  if (bucket === "held" || bucket === "available") {
+    byCurrency[cur][bucket] += Number(amount) || 0;
+  }
+}
+
 export async function getBalancesChecked(userId) {
-  if (!supabase || !userId) return { balances: { held: 0, available: 0 }, failed: true };
+  if (!supabase || !userId) return { balances: { byCurrency: emptyByCurrency() }, failed: true };
   try {
-    const { data, error } = await supabase.rpc("get_wallet_balances", {
+    const { data, error } = await supabase.rpc("get_wallet_balances_by_currency", {
       p_user_id: userId,
     });
     if (error) throw error;
-    const balances = { held: 0, available: 0 };
+    const byCurrency = emptyByCurrency();
     for (const row of data || []) {
-      if (row.bucket === "held" || row.bucket === "available") {
-        balances[row.bucket] = Number(row.balance) || 0;
-      }
+      addToByCurrency(byCurrency, row.currency, row.bucket, row.balance);
     }
-    return { balances, failed: false };
+    return { balances: { byCurrency }, failed: false };
   } catch (err) {
+    // The new RPC does not exist until milestone-27.sql runs — fall
+    // through to the grouped client-side sum below (same shape).
     console.warn(
-      "[PulseMarket] get_wallet_balances RPC failed — using client-side sum:",
+      "[PulseMarket] get_wallet_balances_by_currency RPC failed — using client-side sum:",
       err?.message || err
     );
   }
-  const balances = { held: 0, available: 0 };
+  const byCurrency = emptyByCurrency();
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("wallet_ledger")
-      .select("bucket, amount")
+      .select("bucket, amount, currency")
       .eq("user_id", userId)
       .range(from, from + PAGE - 1);
     if (error) {
       dbError(error, "fetch wallet balances");
-      return { balances: { held: 0, available: 0 }, failed: true };
+      return { balances: { byCurrency: emptyByCurrency() }, failed: true };
     }
     for (const row of data || []) {
-      if (row.bucket === "held" || row.bucket === "available") {
-        balances[row.bucket] += Number(row.amount) || 0;
-      }
+      addToByCurrency(byCurrency, row.currency, row.bucket, row.amount);
     }
     if (!data || data.length < PAGE) break;
   }
-  return { balances, failed: false };
+  return { balances: { byCurrency }, failed: false };
 }
 
 export async function getBalances(userId) {
-  if (!supabase || !userId) return { held: 0, available: 0 };
-  // Milestone 19: server-side sums via the get_wallet_balances RPC
-  // (supabase/milestone-18.sql §11) instead of fetching every ledger
-  // row and summing client-side. The RPC returns one row per bucket:
-  // [{ bucket: "held", balance: 123 }, ...]. If the RPC call fails
-  // (for example the milestone-18 SQL has not been run yet, so the
-  // function does not exist), fall back to the old client-side sum
-  // below so the wallet still shows a balance.
-  try {
-    const { data, error } = await supabase.rpc("get_wallet_balances", {
-      p_user_id: userId,
-    });
-    if (error) throw error;
-    const balances = { held: 0, available: 0 };
-    for (const row of data || []) {
-      if (row.bucket === "held" || row.bucket === "available") {
-        balances[row.bucket] = Number(row.balance) || 0;
-      }
-    }
-    return balances;
-  } catch (err) {
-    console.warn(
-      "[PulseMarket] get_wallet_balances RPC failed — using client-side sum:",
-      err?.message || err
-    );
-  }
-  // Milestone 20 (APP-15): the old fallback read had NO limit, so
-  // PostgREST silently stopped at its 1000-row default and the
-  // wallet summed a truncated ledger. Page in 1000-row ranges
-  // until a short page, so every row is summed.
-  const balances = { held: 0, available: 0 };
-  const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from("wallet_ledger")
-      .select("bucket, amount")
-      .eq("user_id", userId)
-      .range(from, from + PAGE - 1);
-    if (error) {
-      dbError(error, "fetch wallet balances");
-      return { held: 0, available: 0 };
-    }
-    for (const row of data || []) {
-      if (row.bucket === "held" || row.bucket === "available") {
-        balances[row.bucket] += Number(row.amount) || 0;
-      }
-    }
-    if (!data || data.length < PAGE) break;
-  }
+  // Same per-currency shape as getBalancesChecked; Wallet.jsx uses
+  // the checked version. Kept for any other caller — the old flat
+  // { held, available } shape mixed currencies into one ₦ number.
+  const { balances } = await getBalancesChecked(userId);
   return balances;
 }
 
@@ -115,14 +91,20 @@ export async function getBalances(userId) {
 // without it a student with more than 200 ledger rows silently
 // sees only the newest 200. The returned array carries `hasMore`
 // (true when a full page came back, so another page may exist).
+// Night deep check 2026-11-29: the cursor is `created_at <= before`
+// (not `<`), because paired ledger legs are written in one insert
+// and share a timestamp — a strict `<` skipped the second leg of a
+// move when it landed on the page boundary. Callers dedupe by id,
+// so the overlap row is never shown twice.
 export async function fetchLedger(userId, { before } = {}) {
   if (!supabase || !userId) return [];
   let query = supabase
     .from("wallet_ledger")
     .select("*, orders(code)")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch wallet ledger");
@@ -136,6 +118,9 @@ export async function fetchLedger(userId, { before } = {}) {
     bucket: row.bucket,
     kind: row.kind,
     amount: row.amount,
+    // Night deep check 2026-11-29: the currency used to be dropped
+    // here, so every ledger row rendered as ₦ even on a USD order.
+    currency: row.currency || "NGN",
     note: row.note,
     createdAt: row.created_at,
   }));
@@ -152,8 +137,9 @@ export async function fetchLedgerChecked(userId, { before } = {}) {
     .from("wallet_ledger")
     .select("*, orders(code)")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch wallet ledger");
@@ -167,6 +153,9 @@ export async function fetchLedgerChecked(userId, { before } = {}) {
     bucket: row.bucket,
     kind: row.kind,
     amount: row.amount,
+    // Night deep check 2026-11-29: the currency used to be dropped
+    // here, so every ledger row rendered as ₦ even on a USD order.
+    currency: row.currency || "NGN",
     note: row.note,
     createdAt: row.created_at,
   }));

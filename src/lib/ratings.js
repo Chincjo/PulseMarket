@@ -99,6 +99,13 @@ export async function submitRating(orderId, { stars, comment } = {}) {
   if (order.buyer_id !== userId) {
     throw new Error("Only the buyer can rate this order.");
   }
+  // Night deep check 2026-11-29: a buyer rating their own order
+  // (buyer == seller) used to sail through — the check above only
+  // asks "are you the buyer". An order like that should never
+  // exist, but if one ever does, it must not be rateable.
+  if (order.buyer_id === order.seller_id) {
+    throw new Error("You cannot rate your own order.");
+  }
   const isCashDelivered =
     order.status === "delivered" && order.payment_method === "cash";
   if (order.status !== "released" && !isCashDelivered) {

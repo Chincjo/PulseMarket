@@ -87,11 +87,19 @@ function isMissingTableError(error) {
 // ANY evidence row satisfied it: a handoff photo, a receipt photo, or
 // the seller's packing video all let a dispute through with no video
 // of the actual problem.
-async function requireDisputeEvidence(orderId, buyerId) {
+async function requireDisputeEvidence(orderId, buyerId, minCreatedAt = null) {
   const rows = await fetchEvidenceForOrder(orderId);
+  // Night deep check 2026-11-29: a re-file after a resolved dispute
+  // needs a NEW video — the same clip used to freeze the money
+  // again, forever, one filing at a time. `minCreatedAt` is the last
+  // resolved dispute's resolved_at; only a video recorded after it
+  // counts.
+  const isFresh = (r) =>
+    !minCreatedAt ||
+    (r.created_at && new Date(r.created_at).getTime() > new Date(minCreatedAt).getTime());
   // The dispute video must be the BUYER's — a seller's clip used
   // to satisfy the gate, because it checked kind + verified only.
-  if (rows && rows.some((r) => r.kind === "dispute" && r.verified === true && (!buyerId || r.user_id === buyerId))) {
+  if (rows && rows.some((r) => r.kind === "dispute" && r.verified === true && (!buyerId || r.user_id === buyerId) && isFresh(r))) {
     return rows;
   }
   // No qualifying row — find out whether the table is missing or the
@@ -104,6 +112,7 @@ async function requireDisputeEvidence(orderId, buyerId) {
     .eq("kind", "dispute")
     .eq("verified", true);
   if (buyerId) probeQuery = probeQuery.eq("user_id", buyerId);
+  if (minCreatedAt) probeQuery = probeQuery.gt("created_at", minCreatedAt);
   const { data, error } = await probeQuery.limit(1);
   if (error && isMissingTableError(error)) {
     throw new Error(
@@ -113,7 +122,9 @@ async function requireDisputeEvidence(orderId, buyerId) {
   if (error) throw error;
   if (data && data.length > 0) return data;
   throw new Error(
-    "Add evidence first — record a short video of the problem in the app (Evidence Locker, dispute evidence, 10–20 seconds) before reporting it. A report needs a verified dispute video, not just any photo or video on the order."
+    minCreatedAt
+      ? "Add evidence first — record a NEW short video of the problem in the app (Evidence Locker, dispute evidence, 10–20 seconds). The video from your last report was already used for a resolved report and cannot be used again."
+      : "Add evidence first — record a short video of the problem in the app (Evidence Locker, dispute evidence, 10–20 seconds) before reporting it. A report needs a verified dispute video, not just any photo or video on the order."
   );
 }
 
@@ -208,8 +219,25 @@ export async function fileDispute(orderId, { category, explanation, email }) {
     );
   }
 
+  // Night deep check 2026-11-29: one verified dispute video used to
+  // freeze the same order's money forever, one filing at a time —
+  // the team resolves, the buyer re-files with the SAME video, the
+  // money freezes again. A re-file needs a video recorded AFTER the
+  // last resolved dispute on this order.
+  let lastResolvedAt = null;
+  {
+    const { data: resolved } = await supabase
+      .from("disputes")
+      .select("resolved_at")
+      .eq("order_id", orderId)
+      .eq("status", "resolved")
+      .order("resolved_at", { ascending: false })
+      .limit(1);
+    lastResolvedAt = resolved?.[0]?.resolved_at || null;
+  }
+
   // Evidence first: no proof, no report. Never fails open.
-  await requireDisputeEvidence(orderId, order.buyer_id);
+  await requireDisputeEvidence(orderId, order.buyer_id, lastResolvedAt);
 
   // The ticket number is built by the database (ticket_id default in
   // supabase/milestone-12.sql: 'PM-TKT-' + the dispute_ticket_seq
@@ -300,19 +328,49 @@ export async function fileDispute(orderId, { category, explanation, email }) {
 
 const REPORTER_COLUMNS = "id, ticket_id, order_id, status, category, created_at";
 
-export async function fetchMyDisputes(userId) {
-  if (!supabase || !userId) return [];
+// Night deep check 2026-11-29: the Dispute page only needs THIS
+// order's open report, but it used to fetch the reporter's whole
+// list (capped at 100) and search it — an open report past row 100
+// was invisible and the buyer could file a second one. One direct
+// query, no cap involved.
+export async function fetchMyOpenDisputeForOrder(orderId, userId) {
+  if (!supabase || !orderId || !userId) return null;
   const { data, error } = await supabase
+    .from("disputes")
+    .select(REPORTER_COLUMNS)
+    .eq("order_id", orderId)
+    .eq("reporter_id", userId)
+    .in("status", ["open", "under_review"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch my open dispute for order");
+    return null;
+  }
+  return data || null;
+}
+
+export async function fetchMyDisputes(userId, { before } = {}) {
+  if (!supabase || !userId) return [];
+  let query = supabase
     .from("disputes")
     .select(REPORTER_COLUMNS)
     .eq("reporter_id", userId)
     .order("created_at", { ascending: false })
-    .limit(100);
+    .order("id", { ascending: false });
+  // Night deep check 2026-11-29: the old hard 100-row cap silently
+  // dropped older disputes. Page like every other list (`<=` so a
+  // same-instant row is never skipped; callers dedupe by id).
+  if (before) query = query.lte("created_at", before);
+  const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch my disputes");
     return [];
   }
-  return data || [];
+  const rows = data || [];
+  rows.hasMore = rows.length === 100;
+  return rows;
 }
 
 export async function fetchDisputeByTicket(ticketId, userId) {

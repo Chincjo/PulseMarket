@@ -1,7 +1,8 @@
 // Inline edit form for a listing — used on the listing detail page and in
 // the Dashboard. Only the listing owner ever sees it.
 import { useState } from "react";
-import { CONDITIONS } from "../lib/data";
+import { CONDITIONS, currencySymbol } from "../lib/data";
+import { maxPriceFor } from "../lib/listings";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
 
 export default function ListingEditForm({ listing, onSave, onCancel }) {
@@ -11,6 +12,12 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
   const [description, setDescription] = useState(listing.description || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Night deep check 2026-11-29: the price is in the listing's own
+  // currency — the label and the cap used to say ₦ for every
+  // listing. The cap is ₦50,000,000 converted into that currency.
+  const currency = listing.currency || "NGN";
+  const priceSymbol = currencySymbol(currency).trim() || currency;
+  const priceCap = maxPriceFor(currency);
 
   async function save() {
     setError("");
@@ -23,16 +30,17 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       setError("Keep the item name under 120 characters.");
       return;
     }
-    // Price must be a whole number above ₦0 (the database refuses ₦0
-    // too) and below ₦50,000,000 — before this fix a negative price
-    // silently became ₦0 and ₦999,999,999 sailed through.
+    // Price must be a whole number above 0 (the database refuses 0
+    // too) and below the cap for this listing's currency — before
+    // this fix a negative price silently became ₦0 and ₦999,999,999
+    // sailed through.
     const n = Math.round(Number(price));
     if (!price || price.toString().trim() === "" || !Number.isFinite(n) || n < 1) {
-      setError("Enter a price above ₦0.");
+      setError(`Enter a price above ${priceSymbol}0.`);
       return;
     }
-    if (n > 50000000) {
-      setError("Price is too high — keep it under ₦50,000,000.");
+    if (n > priceCap) {
+      setError(`Price is too high — keep it under ${priceSymbol}${priceCap.toLocaleString("en-NG")}.`);
       return;
     }
     if (!CONDITIONS.includes(condition)) {
@@ -72,7 +80,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="block text-sm font-semibold">
-          Price (₦)
+          Price ({priceSymbol})
           <input value={price} onChange={(e) => setPrice(e.target.value)} type="number" className={`${inputCls} mt-1`} />
         </label>
         <label className="block text-sm font-semibold">

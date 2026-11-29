@@ -85,6 +85,12 @@ async function recordLedgerMove(order, moves, actorId) {
     bucket: m.bucket,
     kind: m.kind,
     amount: m.amount,
+    // Night deep check 2026-11-29: the currency was never written,
+    // so every ledger row defaulted to 'NGN' even on a USD/GHS
+    // order — the Wallet then added dollars to naira. The database
+    // backstops it too (milestone-27 §8), but the app writes the
+    // truth here so the row is right from the start.
+    currency: order.currency || "NGN",
     note: m.note || null,
     created_by: createdBy,
   }));
@@ -501,8 +507,13 @@ export async function fetchMyOrders(userId, { before } = {}) {
     .from("orders")
     .select("*")
     .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
-    .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  // Night deep check 2026-11-29: `<=` (not `<`) — two rows stamped
+  // in the same instant straddled the page boundary and the second
+  // one was never returned, so a delivered order could silently
+  // never auto-release. Callers dedupe by id.
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch my orders");
@@ -593,6 +604,16 @@ export async function confirmReceipt(orderId, user) {
       return order;
     }
     if (order.status !== "paid") {
+      // Night deep check 2026-11-29: a retry on a refunded or
+      // cancelled order used to say "the money is already held"
+      // when the money had actually been refunded / the order
+      // cancelled. Say what the order really is.
+      if (order.status === "refunded") {
+        throw new Error("This order was already refunded — the money is not held any more.");
+      }
+      if (order.status === "cancelled") {
+        throw new Error("This order was cancelled — the money is not held any more.");
+      }
       throw new Error("This transfer was already confirmed — the money is already held.");
     }
     const updated = await updateOrder(orderId, { status: "held", held_at: new Date().toISOString() });

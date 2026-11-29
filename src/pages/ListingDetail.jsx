@@ -24,7 +24,7 @@ import {
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
-import { startConversation } from "../lib/chat";
+import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
 import { useAuth } from "../lib/auth";
 
@@ -57,6 +57,23 @@ export default function ListingDetail() {
   const [buyerCountry, setBuyerCountry] = useState("");
   const [statusBusy, setStatusBusy] = useState(false);
   const [sellerRating, setSellerRating] = useState(null);
+  // Night deep check 2026-11-29: the "Verified seller" badge used
+  // to be hardcoded text — a seller whose verification later lapsed
+  // kept the badge on live listings. Check the seller's CURRENT
+  // verification (null = still checking, so no badge either way).
+  const [sellerVerified, setSellerVerified] = useState(null);
+  useEffect(() => {
+    if (!listing?.seller_id) return;
+    let cancelled = false;
+    fetchParticipantsVerified([listing.seller_id])
+      .then((map) => {
+        if (!cancelled) setSellerVerified(map[listing.seller_id] === true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [listing?.seller_id]);
   // bumpViews used to fire once per effect run — the effect re-runs
   // when the user object settles, so one visit counted two views, and
   // the read-modify-write can lose a view when two people open the
@@ -393,9 +410,15 @@ export default function ListingDetail() {
             <p className="text-sm text-neutral-400">No ratings yet</p>
           )}
         </div>
-        <span className="rounded-full bg-brown-soft px-2.5 py-1 text-xs font-bold text-brown-dark">
-          Verified seller
-        </span>
+        {sellerVerified === true ? (
+          <span className="rounded-full bg-brown-soft px-2.5 py-1 text-xs font-bold text-brown-dark">
+            Verified seller
+          </span>
+        ) : sellerVerified === false ? (
+          <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-bold text-neutral-500 dark:bg-neutral-900">
+            Verification lapsed
+          </span>
+        ) : null}
       </div>
 
       {/* Delivery */}
@@ -403,7 +426,7 @@ export default function ListingDetail() {
         <p className="font-bold">Delivery</p>
         {meets ? (
           <p className="mt-1">
-            Meet in person{listing.meetup_spot ? ` — ${listing.meetup_spot}` : ""} ({listing.university})
+            Meet in person{listing.meetup_spot ? ` — ${listing.meetup_spot}` : ""}{listing.university ? ` (${listing.university})` : ""}
           </p>
         ) : null}
         {ships ? (

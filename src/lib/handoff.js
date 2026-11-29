@@ -411,19 +411,30 @@ export async function unlockHandoff(orderId) {
 }
 
 // Team-only read: every order whose handoff is locked, for /admin.
+// Night deep check 2026-11-29: the old read had no limit, so
+// PostgREST silently stopped at its 1,000-row default and the
+// oldest locked handoffs never appeared — their held money sat
+// with no team visibility. Page through every row.
 export async function fetchLockedHandoffs() {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data: user } = await supabase.auth.getUser();
   if (!user?.user || user.user.email !== OWNER_EMAIL) {
     throw new Error("This page is not available.");
   }
-  const { data, error } = await supabase
-    .from("orders")
-    .select("*")
-    .eq("handoff_locked", true)
-    .order("created_at", { ascending: false });
-  if (error) throw error;
-  return data || [];
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("handoff_locked", true)
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }
 
 // ---------------------------------------------------------------------------

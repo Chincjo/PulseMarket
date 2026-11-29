@@ -47,11 +47,14 @@ export function ListingCard({ listing }) {
       </span>{" "}
       {listing.ships_to === "nationwide" ? (
         <span className="mt-1 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-          Ships nationwide
+          {/* Night deep check 2026-11-29: "nationwide" means anywhere
+              in the world for a non-Nigerian seller, not "within
+              Nigeria". */}
+          {country !== "Nigeria" ? "Ships worldwide" : "Ships nationwide"}
         </span>
       ) : (
         <span className="mt-1 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-          Same state only
+          {country !== "Nigeria" ? "Same region only" : "Same state only"}
         </span>
       )}
     </Link>

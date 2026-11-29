@@ -15,7 +15,7 @@
 // connected."
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 import { fetchListing } from "../lib/listings";
 import { fetchConversationForListing } from "../lib/chat";
 import { OWNER_EMAIL } from "../lib/payments";
@@ -315,6 +315,13 @@ export default function Tracking() {
       setError("Keep the note under 280 characters.");
       return false;
     }
+    // Night deep check 2026-11-29: a stop with no location, no note
+    // and no photo used to be submittable — a timeline entry that is
+    // just a status label and a timestamp. Require at least one.
+    if (!cpLocation.trim() && !cpNote.trim() && !cpPhoto) {
+      setError("Add a location, a note or a photo for this stop — a blank stop says nothing.");
+      return false;
+    }
     return true;
   }
 
@@ -560,7 +567,7 @@ export default function Tracking() {
             )}
             <div className="flex justify-between gap-2">
               <dt className="text-neutral-500">Shipping fee</dt>
-              <dd className="font-semibold">{formatNaira(order.shipping_fee)}</dd>
+              <dd className="font-semibold">{formatMoney(order.shipping_fee, order.currency)}</dd>
             </div>
           </dl>
           {order.waybill_number && (

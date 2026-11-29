@@ -122,15 +122,22 @@ export default function Settings({ applyAppearance }) {
     setChatNote("");
     update({ verifiedOnlyChat: next });
     if (supabase && user) {
-      const { error } = await supabase
+      // Night deep check 2026-11-29: the update used to match 0 rows
+      // (no verification row yet) and return no error — the toggle
+      // stayed ON locally while the server stored nothing. Read the
+      // matched row back: nothing matched means nothing was saved.
+      const { data, error } = await supabase
         .from("verifications")
         .update({ chat_verified_only: next })
-        .eq("user_id", user.id);
-      if (error) {
-        console.error("[PulseMarket] save verified-only chat:", error.message);
+        .eq("user_id", user.id)
+        .select("user_id");
+      if (error || !data || data.length === 0) {
+        console.error("[PulseMarket] save verified-only chat:", error?.message || "no verification row");
         update({ verifiedOnlyChat: prev });
         setChatNote(
-          "That setting could not be saved on the server — it is back to how it was. Check your connection and try again."
+          error
+            ? "That setting could not be saved on the server — it is back to how it was. Check your connection and try again."
+            : "That setting needs a verification record first — finish verification, then set it again."
         );
       }
     }
@@ -262,7 +269,7 @@ export default function Settings({ applyAppearance }) {
       <section className="space-y-3">
         <h2 className="font-bold">Privacy & safety</h2>
         <label className="flex items-center justify-between text-sm">
-          Only verified students can message me
+          Only verified people can message me
           <input
             type="checkbox"
             checked={settings.verifiedOnlyChat}
@@ -328,8 +335,8 @@ export default function Settings({ applyAppearance }) {
       <section className="space-y-2 text-sm text-neutral-500">
         <h2 className="font-bold text-neutral-900 dark:text-white">About PulseMarket</h2>
         <p>
-          PulseMarket is a marketplace for verified students to buy and sell
-          safely inside and between schools across Nigeria. Listing is free.
+          PulseMarket is a marketplace for verified people to buy and sell
+          safely, in their own country and around the world. Listing is free.
           The buyer pays a small fee, the seller keeps the full price. Money
           is held until the buyer confirms the item is correct with photo and
           video. No scam.

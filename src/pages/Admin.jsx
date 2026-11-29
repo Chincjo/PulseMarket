@@ -28,7 +28,8 @@ import {
   reconcileOrder,
   refundHeldOrder,
 } from "../lib/orders";
-import { checkSellerDebtForPayout } from "../lib/shipping";
+import { checkSellerDebtForPayout, formatDebtByCurrency } from "../lib/shipping";
+import { formatMoney } from "../lib/fees";
 import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
@@ -60,11 +61,6 @@ function timeAgo(iso) {
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
   return new Date(iso).toLocaleDateString("en-NG");
-}
-
-function formatMoney(naira) {
-  const n = Number(naira || 0);
-  return `₦${n.toLocaleString("en-NG")}`;
 }
 
 // Milestone 19, Decision 3 — fixed rejection reasons for the
@@ -117,7 +113,23 @@ export default function Admin() {
   const [loadingDispute, setLoadingDispute] = useState(false);
   // Orders already nudged once this visit — a nudge sends a real
   // notification, so the button must not send it twice.
-  const [nudgedIds, setNudgedIds] = useState([]);
+  // Night deep check 2026-11-29: the list used to live only in
+  // React state, so a page reload re-armed the button. Nudges are
+  // now remembered on this device for 24 hours (localStorage) —
+  // two team members on different devices can still each nudge
+  // once; a server-side throttle would need a table, so this is
+  // the device-level backstop.
+  const [nudgedIds, setNudgedIds] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("pm-nudged-v1") || "{}");
+      const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+      return Object.entries(raw || {})
+        .filter(([, ts]) => Number(ts) > dayAgo)
+        .map(([id]) => id);
+    } catch {
+      return [];
+    }
+  });
   const [resolutionNote, setResolutionNote] = useState("");
   const [resolving, setResolving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -145,24 +157,35 @@ export default function Admin() {
     }
     setLoading(true);
     setError("");
-    try {
-      const [allDisputes, log, frozen, held, locked] = await Promise.all([
-        fetchAllDisputes(),
-        fetchSecurityLog(100),
-        fetchFrozenOrders(),
-        fetchHeldOrders(user),
-        fetchLockedHandoffs(),
-      ]);
-      setDisputes(allDisputes || []);
-      setSecurityLog(log || []);
-      setFrozenOrders(frozen || []);
-      setHeldOrders(held || []);
-      setLockedHandoffs(locked || []);
-    } catch (err) {
-      setError(err?.message || "Could not load the team panel.");
-    } finally {
-      setLoading(false);
+    // Night deep check 2026-11-29: the five core lists used to load
+    // in one Promise.all — one failure (e.g. disputes) blanked all
+    // five AND left "Could not load the team panel." over sections
+    // that loaded fine on their own. Each list now settles on its
+    // own, and the banner names only the lists that actually failed.
+    const [disputesRes, logRes, frozenRes, heldRes, lockedRes] = await Promise.allSettled([
+      fetchAllDisputes(),
+      fetchSecurityLog(100),
+      fetchFrozenOrders(),
+      fetchHeldOrders(user),
+      fetchLockedHandoffs(),
+    ]);
+    const failedLists = [];
+    if (disputesRes.status === "fulfilled") setDisputes(disputesRes.value || []);
+    else failedLists.push("disputes");
+    if (logRes.status === "fulfilled") setSecurityLog(logRes.value || []);
+    else failedLists.push("security log");
+    if (frozenRes.status === "fulfilled") setFrozenOrders(frozenRes.value || []);
+    else failedLists.push("frozen orders");
+    if (heldRes.status === "fulfilled") setHeldOrders(heldRes.value || []);
+    else failedLists.push("held orders");
+    if (lockedRes.status === "fulfilled") setLockedHandoffs(lockedRes.value || []);
+    else failedLists.push("locked handoffs");
+    if (failedLists.length > 0) {
+      setError(
+        `Could not load: ${failedLists.join(", ")}. The other sections below loaded on their own — try again for the failed ones.`
+      );
     }
+    setLoading(false);
     // Milestone 17: pending verifications load separately, so a
     // problem with them (e.g. the milestone-17.sql rules not run
     // yet) shows a note on that section instead of blanking the
@@ -291,7 +314,8 @@ export default function Admin() {
     if (
       !window.confirm(
         `Cancel paid order ${order.code}? The buyer already transferred ${formatMoney(
-          order.total
+          order.total,
+          order.currency
         )} — the team returns it to them by hand. The cancel is written to the security log.`
       )
     ) {
@@ -348,10 +372,12 @@ export default function Admin() {
       !window.confirm(
         alreadyShipped
           ? `Refund order ${order.code}? This order already SHIPPED — the parcel may be with the buyer or the transport company. The buyer gets item + shipping back (${formatMoney(
-              (order.item_price || 0) + (order.shipping_fee || 0)
+              (order.item_price || 0) + (order.shipping_fee || 0),
+              order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active. Only refund if the parcel cannot still be delivered.`
           : `Refund order ${order.code}? The buyer gets item + shipping back (${formatMoney(
-              (order.item_price || 0) + (order.shipping_fee || 0)
+              (order.item_price || 0) + (order.shipping_fee || 0),
+              order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active.`
       )
     ) {
@@ -554,6 +580,14 @@ export default function Admin() {
         throw new Error("The nudge could not be sent — the notification was refused. Try again.");
       }
       setNudgedIds((prev) => (prev.includes(order.id) ? prev : [...prev, order.id]));
+      try {
+        const raw = JSON.parse(localStorage.getItem("pm-nudged-v1") || "{}");
+        raw[order.id] = Date.now();
+        localStorage.setItem("pm-nudged-v1", JSON.stringify(raw));
+      } catch {
+        // Best effort — the in-memory list above still blocks a
+        // second nudge this visit.
+      }
       setNotice(`Nudge sent to the buyer of order ${order.code}. No money moved — the order still waits for the buyer to confirm delivery.`);
     } catch (err) {
       setError(err?.message || "Could not send the nudge.");
@@ -601,13 +635,13 @@ export default function Admin() {
       // to render "no debt — payout may go ahead" for that 0. Use
       // the strict check: a seller with no verification record, or
       // a failed read, must never read as "clear to pay".
-      const { amount, sellerFound } = await checkSellerDebtForPayout(sellerId);
+      const { byCurrency, sellerFound } = await checkSellerDebtForPayout(sellerId);
       if (!sellerFound) {
         setError("No verification record for that seller ID — check the ID and try again. Do not pay until the seller is found.");
         setDebtResult(null);
         return;
       }
-      setDebtResult({ sellerId, amount });
+      setDebtResult({ sellerId, byCurrency });
     } catch (err) {
       setError(err?.message || "Could not check that seller's debt.");
       setDebtResult(null);
@@ -870,7 +904,7 @@ export default function Admin() {
                         ) : selectedOrder ? (
                           <p className="mt-1 text-sm">
                             {selectedOrder.code} · {selectedOrder.status} ·{" "}
-                            {formatMoney(selectedOrder.total)} · {selectedOrder.payment_method} ·{" "}
+                            {formatMoney(selectedOrder.total, selectedOrder.currency)} · {selectedOrder.payment_method} ·{" "}
                             {selectedOrder.delivery_method}
                             {selectedOrder.frozen ? " · Frozen" : ""}
                           </p>
@@ -972,7 +1006,7 @@ export default function Admin() {
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
                     <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
-                    {formatMoney(o.total)} · {o.payment_method} · {timeAgo(o.created_at)}
+                    {formatMoney(o.total, o.currency)} · {o.payment_method} · {timeAgo(o.created_at)}
                   </li>
                 ))}
               </ul>
@@ -998,7 +1032,7 @@ export default function Admin() {
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
                     <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
-                    {formatMoney(o.total)} · {o.delivery_method} · {timeAgo(o.created_at)}
+                    {formatMoney(o.total, o.currency)} · {o.delivery_method} · {timeAgo(o.created_at)}
                     <div className="mt-2">
                       <GhostButton
                         disabled={busyAction !== ""}
@@ -1036,7 +1070,7 @@ export default function Admin() {
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
                     <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
-                    {formatMoney(o.total)} · {o.delivery_method} · {timeAgo(o.created_at)}
+                    {formatMoney(o.total, o.currency)} · {o.delivery_method} · {timeAgo(o.created_at)}
                     <div className="mt-2">
                       <GhostButton
                         disabled={busyAction !== ""}
@@ -1076,7 +1110,7 @@ export default function Admin() {
                     <span className="font-bold">{r.listing_id || "Listing"}</span>
                     {" · "}
                     {r.boost_tier ?? r.tier ?? r.amount
-                      ? formatMoney(r.boost_tier ?? r.tier ?? r.amount)
+                      ? formatMoney(r.boost_tier ?? r.tier ?? r.amount, "NGN")
                       : "Boost"}
                     {" · "}
                     {timeAgo(r.created_at)}
@@ -1119,7 +1153,7 @@ export default function Admin() {
                     key={o.id}
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
-                    <span className="font-bold">{o.code}</span> · {formatMoney(o.total)} ·{" "}
+                    <span className="font-bold">{o.code}</span> · {formatMoney(o.total, o.currency)} ·{" "}
                     {o.delivery_method} · Sent with {o.courier || "transport to be agreed"}{o.transport_ref ? ` · Plate / flight: ${o.transport_ref}` : ""} · shipped{" "}
                     {o.daysWaiting} day{o.daysWaiting === 1 ? "" : "s"} ago · {timeAgo(o.shipping_proof_at || o.updated_at)}
                     <div className="mt-2 flex flex-wrap gap-2">
@@ -1184,7 +1218,7 @@ export default function Admin() {
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
                     <span className="font-bold">{order.code}</span> · {order.status} ·{" "}
-                    {formatMoney(order.total)} · {timeAgo(order.created_at)}
+                    {formatMoney(order.total, order.currency)} · {timeAgo(order.created_at)}
                     <p className="mt-1">{problem}</p>
                     <p className="text-xs text-neutral-500">Fix: {action}</p>
                     <div className="mt-2">
@@ -1230,9 +1264,9 @@ export default function Admin() {
               </div>
             </form>
             {debtResult ? (
-              debtResult.amount > 0 ? (
+              Object.keys(debtResult.byCurrency || {}).length > 0 ? (
                 <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
-                  Do NOT pay this withdrawal — this seller owes {formatMoney(debtResult.amount)} back to
+                  Do NOT pay this withdrawal — this seller owes {formatDebtByCurrency(debtResult.byCurrency)} back to
                   PulseMarket. Settle the debt first, then pay.
                 </p>
               ) : (
@@ -1262,7 +1296,7 @@ export default function Admin() {
                     className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
                   >
                     <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
-                    {formatMoney(o.total)} · {o.code_attempts || 5} wrong codes · {timeAgo(o.created_at)}
+                    {formatMoney(o.total, o.currency)} · {o.code_attempts || 5} wrong codes · {timeAgo(o.created_at)}
                     <div className="mt-2">
                       <GhostButton
                         disabled={busyAction !== ""}

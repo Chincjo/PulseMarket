@@ -13,8 +13,10 @@ import {
   SAFE_MEETUP_SPOTS,
   UNIVERSITY_NAMES,
   currencyForCountry,
+  ngnRateFor,
   universityState,
 } from "./data";
+import { formatMoney } from "./fees";
 
 export const LISTING_PHOTOS_BUCKET = "listing-photos";
 
@@ -38,6 +40,14 @@ export const MAX_VERIFICATION_PHOTO_MB = 10;
 // checks price > 0).
 export const MAX_LISTING_PRICE = 50000000;
 
+// Night deep check 2026-11-29: the ₦50,000,000 cap is in the
+// LISTING's currency — applied raw, it allowed a $50,000,000
+// listing. The cap in any currency is 50,000,000 ÷ NGN-per-unit,
+// minimum 1 (same conversion as the fee rules in lib/fees.js).
+export function maxPriceFor(currency = "NGN") {
+  return Math.max(1, Math.round(MAX_LISTING_PRICE / ngnRateFor(currency || "NGN")));
+}
+
 // The transport name on a listing (listings.courier, column name
 // unchanged) is free text the seller types — a courier, bus company,
 // airline or cargo company. There is no allowlist: any non-empty
@@ -48,7 +58,11 @@ export const MAX_LISTING_PRICE = 50000000;
 // Error on the first bad value. Identity fields (seller, university,
 // state, views) are never in an allowed key set — see
 // validateListingKeys — so they cannot reach this check at all.
-function checkListingValues(patch) {
+// `currency` is the listing's currency: the price cap is ₦50,000,000
+// converted into it (night deep check 2026-11-29 — the raw cap
+// allowed a $50,000,000 listing). Callers that do not know the
+// currency pass nothing and get the NGN cap.
+function checkListingValues(patch, currency = "NGN") {
   const clean = { ...patch };
   if (clean.title !== undefined) {
     const t = String(clean.title || "").trim();
@@ -59,9 +73,10 @@ function checkListingValues(patch) {
   }
   if (clean.price !== undefined) {
     const n = Math.round(Number(clean.price));
-    if (!Number.isFinite(n) || n < 1 || n > MAX_LISTING_PRICE) {
+    const cap = maxPriceFor(currency);
+    if (!Number.isFinite(n) || n < 1 || n > cap) {
       throw new Error(
-        `Price must be a whole number between ₦1 and ₦${MAX_LISTING_PRICE.toLocaleString("en-NG")}.`
+        `Price must be a whole number between ${formatMoney(1, currency)} and ${formatMoney(cap, currency)}.`
       );
     }
     clean.price = n;
@@ -99,7 +114,10 @@ function checkListingValues(patch) {
     clean.ships_to !== undefined &&
     !["same_state", "nationwide"].includes(clean.ships_to)
   ) {
-    throw new Error("Choose who can buy this: same state or anywhere in Nigeria.");
+    // Night deep check 2026-11-29: "anywhere in Nigeria" is stale —
+    // since Milestone 25 ordinary sellers are worldwide and
+    // "nationwide" means cross-border for them.
+    throw new Error("Choose who can buy this: same state/region, or anywhere.");
   }
   if (clean.delivery_methods !== undefined) {
     const m = clean.delivery_methods;
@@ -308,6 +326,32 @@ export async function saveVerificationRow(userId, rec) {
   // ALWAYS "pending review" from the app, whatever the local record
   // claims (see below).
   const isOrdinary = rec.accountType === "ordinary";
+  // Night deep check 2026-11-29: a student row used to take the
+  // university, student email and full name verbatim — a typo'd
+  // university locked the student out of selling (createListingRow
+  // refuses any university not on the list) until the team fixed
+  // the row by hand. Validate before the first save: the university
+  // must be on the list, the student ID must be present, and a
+  // student email must look like an email. An ordinary row's full
+  // name must be 1–100 characters (the country check below already
+  // covers the ordinary country).
+  if (!isOrdinary) {
+    if (!UNIVERSITY_NAMES.includes(rec.university)) {
+      dbError(new Error("Choose your university from the list."), "save verification");
+      return false;
+    }
+    if (!String(rec.studentId || "").trim()) {
+      dbError(new Error("Enter your student ID."), "save verification");
+      return false;
+    }
+    if (rec.studentEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(rec.studentEmail).trim())) {
+      dbError(new Error("That student email does not look right."), "save verification");
+      return false;
+    }
+  } else if (!String(rec.fullName || "").trim() || String(rec.fullName).trim().length > 100) {
+    dbError(new Error("Enter your full name (1–100 characters)."), "save verification");
+    return false;
+  }
   // Night deep check 2026-11-28: an ordinary row's country and
   // currency used to be taken verbatim — any typed string became
   // the locked country and an unmatched code silently fell back to
@@ -831,8 +875,12 @@ export async function fetchMyListings(userId, { before } = {}) {
     .from("listings")
     .select("*")
     .eq("seller_id", userId)
-    .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  // Night deep check 2026-11-29: `<=` (not `<`) — two listings
+  // stamped in the same instant straddled the page boundary and the
+  // second one was never returned. Callers dedupe by id.
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(200); // A seller's own list is bounded like every other list fetch.
   if (error) {
     dbError(error, "fetch my listings");
@@ -945,7 +993,7 @@ export async function createListingRow(row) {
   if (row.views !== undefined && row.views !== 0) {
     throw new Error("A new listing starts with 0 views.");
   }
-  const clean = checkListingValues(row);
+  const clean = checkListingValues(row, verification.currency || "NGN");
   // A new listing is always born 'active' — a passed-in status of
   // 'sold' or 'reserved' used to sail through validation and land
   // in the insert as-is.
@@ -1114,7 +1162,11 @@ export async function updateListing(id, patch, opts = {}) {
     allowed.add("boosted_until");
   }
   validateListingKeys(patch, allowed);
-  const clean = checkListingValues(patch);
+  // The listing's currency prices the cap in checkListingValues —
+  // read the row once here and reuse it in both branches below.
+  const listing = await fetchListing(id);
+  if (!listing) throw new Error("Listing not found.");
+  const clean = checkListingValues(patch, listing.currency || "NGN");
   if (clean.boost_tier !== undefined && ![500, 1000].includes(clean.boost_tier)) {
     throw new Error("Unknown boost tier.");
   }
@@ -1151,8 +1203,6 @@ export async function updateListing(id, patch, opts = {}) {
   const keys = Object.keys(clean);
   const isStatusOnly = keys.length === 1 && keys[0] === "status";
   if (isStatusOnly) {
-    const listing = await fetchListing(id);
-    if (!listing) throw new Error("Listing not found.");
     const { data: authData } = await supabase.auth.getUser();
     const caller = authData?.user || null;
     const isOwner = caller?.email === OWNER_EMAIL;
@@ -1167,8 +1217,6 @@ export async function updateListing(id, patch, opts = {}) {
     }
   }
   if (!isStatusOnly) {
-    const listing = await fetchListing(id);
-    if (!listing) throw new Error("Listing not found.");
     const { data: authData } = await supabase.auth.getUser();
     const caller = authData?.user || null;
     const isOwner = caller?.email === OWNER_EMAIL;
@@ -1180,13 +1228,17 @@ export async function updateListing(id, patch, opts = {}) {
     // an order is open on the listing — the buyer agreed to the
     // listing as it stood, and a mid-order flip (meetup -> shipping,
     // or a price change) would leave buyer and listing disagreeing.
-    // Title / condition / category / description / photos are still
-    // editable mid-order; status-only patches are system transitions
-    // and are not affected (they take the isStatusOnly path above).
-    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to"];
+    // Night deep check 2026-11-29: photos and title join them — the
+    // database already freezes them mid-order (milestone-23 §1,
+    // DB-13), but the app let the seller try and get a raw database
+    // error. Condition and description stay editable by Richard's
+    // decision (L7): the dispute team reads the listing as it
+    // stands. Status-only patches are system transitions and are
+    // not affected (they take the isStatusOnly path above).
+    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to", "photos", "title"];
     if (keys.some((k) => dealKeys.includes(k))) {
       if ((await fetchOpenOrderCount(id)) > 0) {
-        throw new Error("This item has an open order — the price and delivery details cannot be changed until the order is finished.");
+        throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
       }
     }
   }

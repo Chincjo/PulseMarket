@@ -8,11 +8,10 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { SAFE_MEETUP_SPOTS } from "../lib/data";
-import { formatNaira } from "../lib/fees";
+import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
+import { formatMoney } from "../lib/fees";
 import {
   MAX_MESSAGE_LENGTH,
-  MAX_OFFER_NAIRA,
   QUICK_REPLIES,
   blockUser,
   fetchBlockedIds,
@@ -23,6 +22,7 @@ import {
   getLastChatError,
   hasOpenOrderForConversation,
   markRead,
+  maxOfferFor,
   respondOffer,
   schedulePickup,
   sendMessage,
@@ -73,6 +73,15 @@ export default function ChatThread({ verification }) {
   const [respondingId, setRespondingId] = useState(null);
   const [savingPickup, setSavingPickup] = useState(false);
   const [blocking, setBlocking] = useState(false);
+  // Night deep check 2026-11-29: ordinary (non-student) users get
+  // the generic meetup spots, not the campus ones. The spot resets
+  // when the account type is known, so an ordinary user never saves
+  // a campus spot by default.
+  const spotOptions =
+    verification?.account_type === "ordinary" ? GENERIC_MEETUP_SPOTS : SAFE_MEETUP_SPOTS;
+  useEffect(() => {
+    setSpot((prev) => (spotOptions.includes(prev) ? prev : spotOptions[0]));
+  }, [verification?.account_type]); // eslint-disable-line react-hooks/exhaustive-deps
   // Poll guards: one load at a time (a slow fetch must never stack
   // up overlapping polls), no polling while the tab is hidden, and
   // markRead only when a new message actually arrived — the old code
@@ -215,12 +224,15 @@ export default function ChatThread({ verification }) {
     if (sending) return;
     const amount = Math.round(Number(offerAmount) || 0);
     if (amount <= 0) {
-      setError("Enter an offer amount above ₦0.");
+      setError(`Enter an offer amount above ${formatMoney(0, conversation?.listing_currency || "NGN")}.`);
       return;
     }
     // No upper bound before: an offer of ₦999,999,999 went through.
-    if (amount > MAX_OFFER_NAIRA) {
-      setError(`Offer is too high — keep it under ₦${MAX_OFFER_NAIRA.toLocaleString("en-NG")}.`);
+    // Night deep check 2026-11-29: the cap is ₦50,000,000 in the
+    // LISTING's currency, not raw.
+    const offerCap = maxOfferFor(conversation?.listing_currency || "NGN");
+    if (amount > offerCap) {
+      setError(`Offer is too high — keep it under ${formatMoney(offerCap, conversation?.listing_currency || "NGN")}.`);
       return;
     }
     setSending(true);
@@ -387,9 +399,9 @@ export default function ChatThread({ verification }) {
           {conversation.buyer_id === user.id
             ? `Seller: ${conversation.seller_label}`
             : "You are the seller"}{" "}
-          · Listed at {formatNaira(conversation.listing_price)}
+          · Listed at {formatMoney(conversation.listing_price, conversation.listing_currency || "NGN")}
           {conversation.agreed_price
-            ? ` · Agreed price: ${formatNaira(conversation.agreed_price)}`
+            ? ` · Agreed price: ${formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}`
             : ""}
         </p>
         {conversation.listing_id ? (
@@ -401,9 +413,9 @@ export default function ChatThread({ verification }) {
 
       {!verification ? (
         <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
-          <p className="font-bold text-brown-dark">Only verified students can chat</p>
+          <p className="font-bold text-brown-dark">Only verified people can chat</p>
           <p className="mt-1 text-brown-dark/80">
-            Verify your student status first, then you can message sellers and buyers.
+            Get verified first, then you can message sellers and buyers.
           </p>
           <Link to="/verify" className="mt-3 inline-block">
             <PrimaryButton>Get verified</PrimaryButton>
@@ -414,7 +426,7 @@ export default function ChatThread({ verification }) {
       {conversation.agreed_price ? (
         <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
           <p className="font-bold text-brown-dark">
-            Agreed price: {formatNaira(conversation.agreed_price)}
+            Agreed price: {formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}
           </p>
           <p className="mt-1 text-brown-dark/80">
             You both agreed this price. Pay cash face to face (no fee) or pay through the app — the money is held until you confirm delivery.
@@ -473,9 +485,9 @@ export default function ChatThread({ verification }) {
                   }`}
                 >
                   <p className="text-xs font-semibold text-neutral-500">
-                    {mine ? "Your offer" : "Offer from the other student"}
+                    {mine ? "Your offer" : "Offer from the other person"}
                   </p>
-                  <p className="mt-1 text-lg font-bold">{formatNaira(m.offer_amount)}</p>
+                  <p className="mt-1 text-lg font-bold">{formatMoney(m.offer_amount, conversation.listing_currency || "NGN")}</p>
                   <p className="text-sm text-neutral-500">
                     {m.offer_status === "pending"
                       ? "Waiting for a reply"
@@ -558,7 +570,7 @@ export default function ChatThread({ verification }) {
         {showOffer ? (
           <form onSubmit={handleOffer} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 text-sm font-semibold">
-              Your offer (₦)
+              Your offer ({currencySymbol(conversation?.listing_currency || "NGN").trim() || "₦"})
               <input
                 className={inputCls}
                 type="number"
@@ -597,7 +609,7 @@ export default function ChatThread({ verification }) {
             <label className="block text-sm font-semibold">
               Safe meetup spot
               <select className={inputCls} value={spot} onChange={(e) => setSpot(e.target.value)}>
-                {SAFE_MEETUP_SPOTS.map((s) => (
+                {spotOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>

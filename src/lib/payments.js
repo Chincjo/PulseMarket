@@ -99,6 +99,22 @@ const NEIGHBOURING_STATES = {
 // map: outside Nigeria there is no neighbour data, so a
 // different-state domestic shipment prices as "far".
 export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", sellerCountry = "Nigeria", currency = "NGN") {
+  // Night deep check 2026-11-29: an UNKNOWN buyer country (an
+  // explicit "" — e.g. the verification read failed at checkout)
+  // used to fall through to "Nigeria" and price a domestic zone.
+  // Unknown is treated like international: the team confirms the
+  // fee, instead of charging a Nigerian fee to a buyer who may be
+  // anywhere. Callers that pass nothing still get "Nigeria" via
+  // the default above.
+  if (buyerCountry === "") {
+    return {
+      key: "international",
+      label: "International",
+      fee: 0,
+      isEstimate: true,
+      teamConfirmed: true,
+    };
+  }
   const buyerC = buyerCountry || "Nigeria";
   const sellerC = sellerCountry || "Nigeria";
   if (buyerC !== sellerC) {

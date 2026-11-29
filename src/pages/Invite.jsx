@@ -107,7 +107,7 @@ export default function Invite() {
     );
   }
 
-  const shareMessage = `Join PulseMarket with my invite code ${code} — verified students buy and sell safely`;
+  const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely`;
 
   async function copyCode() {
     setError("");
@@ -148,9 +148,9 @@ export default function Invite() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold">Invite students</h1>
+        <h1 className="text-2xl font-bold">Invite people</h1>
         <p className="mt-1 text-sm text-neutral-500">
-          Share your invite code — every student who joins with it is
+          Share your invite code — every person who joins with it is
           counted here.
         </p>
       </div>
@@ -193,14 +193,14 @@ export default function Invite() {
           <p className="mt-1 text-2xl font-bold">
             {count}{" "}
             <span className="text-base font-semibold text-neutral-500">
-              {count === 1 ? "student" : "students"}
+              {count === 1 ? "person" : "people"}
             </span>
           </p>
         )}
         {count === 0 && (
           <p className="mt-1 text-sm text-neutral-500">
-            Nobody has joined with your code yet — share it with students
-            at your university.
+            Nobody has joined with your code yet — share it with people
+            you know.
           </p>
         )}
       </section>

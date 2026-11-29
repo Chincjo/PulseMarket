@@ -5,7 +5,7 @@
 // the team actually pays.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 import { fetchLedgerChecked, getBalancesChecked } from "../lib/wallet";
 import { OWNER_EMAIL } from "../lib/payments";
 import { useAuth } from "../lib/auth";
@@ -23,7 +23,11 @@ const KIND_LABELS = {
 
 export default function Wallet() {
   const { user } = useAuth();
-  const [balances, setBalances] = useState({ held: 0, available: 0 });
+  // Night deep check 2026-11-29: balances are PER CURRENCY — the
+  // old shape ({ held, available }) added dollars to naira and
+  // labelled everything ₦. getBalancesChecked returns
+  // { byCurrency: { NGN: { held, available }, USD: {...} } }.
+  const [balances, setBalances] = useState({ byCurrency: {} });
   const [ledger, setLedger] = useState([]);
   const [ledgerHasMore, setLedgerHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -68,7 +72,12 @@ export default function Wallet() {
     };
   }, [user, reloadKey]);
 
-  const total = balances.held + balances.available;
+  const byCurrency = balances.byCurrency || {};
+  // NGN first, then the rest alphabetically.
+  const currencies = Object.keys(byCurrency).sort((a, b) =>
+    a === "NGN" ? -1 : b === "NGN" ? 1 : a.localeCompare(b)
+  );
+  const hasAnyAvailable = currencies.some((c) => (byCurrency[c]?.available || 0) > 0);
 
   // Next page of the ledger, from the last row's created_at.
   async function loadMoreLedger() {
@@ -82,7 +91,12 @@ export default function Wallet() {
         setLoadFailed(true);
         return;
       }
-      setLedger((prev) => [...prev, ...(rows || [])]);
+      // The cursor is `<=` (see lib/wallet.js), so the last row of
+      // the previous page comes back again — dedupe by id.
+      setLedger((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        return [...prev, ...(rows || []).filter((r) => !seen.has(r.id))];
+      });
       setLedgerHasMore(rows.hasMore === true);
     } finally {
       setLoadingMore(false);
@@ -116,34 +130,51 @@ export default function Wallet() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
-        <p className="text-3xl font-bold">{formatNaira(total)}</p>
-        <p className="text-xs text-neutral-500">Total balance</p>
-      </div>
-      <div className="grid grid-cols-2 gap-2 text-center">
-        <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-          <p className="text-xl font-bold">{formatNaira(balances.available)}</p>
-          <p className="text-xs text-neutral-500">Available</p>
+      {currencies.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
+          <p className="text-3xl font-bold">{formatMoney(0, "NGN")}</p>
+          <p className="text-xs text-neutral-500">Total balance</p>
         </div>
-        <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-          <p className="text-xl font-bold">{formatNaira(balances.held)}</p>
-          <p className="text-xs text-neutral-500">In hold</p>
-        </div>
-      </div>
+      ) : (
+        currencies.map((cur) => {
+          const b = byCurrency[cur] || { held: 0, available: 0 };
+          const total = (b.held || 0) + (b.available || 0);
+          return (
+            <div key={cur} className="space-y-2">
+              <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
+                <p className="text-3xl font-bold">{formatMoney(total, cur)}</p>
+                <p className="text-xs text-neutral-500">
+                  Total balance{currencies.length > 1 ? ` (${cur})` : ""}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+                  <p className="text-xl font-bold">{formatMoney(b.available, cur)}</p>
+                  <p className="text-xs text-neutral-500">Available</p>
+                </div>
+                <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+                  <p className="text-xl font-bold">{formatMoney(b.held, cur)}</p>
+                  <p className="text-xs text-neutral-500">In hold</p>
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
       <p className="text-xs text-neutral-500">
         “In hold” is money from orders waiting for the buyer to confirm delivery.
         “Available” is money released to you. Balances are added up from the
-        ledger below — never stored.
+        ledger below — never stored — and each currency is kept separate.
       </p>
 
       <PrimaryButton
         className="w-full py-3"
-        disabled={balances.available <= 0}
+        disabled={!hasAnyAvailable}
         onClick={() => setShowWithdraw(true)}
       >
         Withdraw
       </PrimaryButton>
-      {balances.available <= 0 && (
+      {!hasAnyAvailable && (
         <p className="text-center text-xs text-neutral-500">
           Withdraw opens once you have available money.
         </p>
@@ -151,11 +182,18 @@ export default function Wallet() {
 
       {showWithdraw && (
         <div className="rounded-2xl border border-brown bg-brown-soft p-4">
-          <h2 className="text-lg font-bold">Request a withdrawal — {formatNaira(balances.available)}</h2>
+          <h2 className="text-lg font-bold">Request a withdrawal</h2>
+          {currencies
+            .filter((c) => (byCurrency[c]?.available || 0) > 0)
+            .map((cur) => (
+              <p key={cur} className="mt-1 text-sm">
+                Available in {cur}: <strong>{formatMoney(byCurrency[cur].available, cur)}</strong>
+              </p>
+            ))}
           <p className="mt-1 text-sm">
             Withdrawals are paid manually by the PulseMarket team. Email{" "}
             <span className="font-semibold underline">{OWNER_EMAIL}</span> with the
-            amount ({formatNaira(balances.available)}) and your bank details (bank,
+            amount(s) above and your bank details (bank,
             account number, account name). Asking for a withdrawal does not move any
             money — it only leaves your wallet when the team actually pays you.
           </p>
@@ -196,7 +234,7 @@ export default function Wallet() {
                 </p>
                 <p className={`text-sm font-bold ${entry.amount < 0 ? "text-neutral-500" : ""}`}>
                   {entry.amount < 0 ? "−" : "+"}
-                  {formatNaira(Math.abs(entry.amount))}
+                  {formatMoney(Math.abs(entry.amount), entry.currency || "NGN")}
                 </p>
               </div>
               <p className="mt-1 text-xs text-neutral-500">

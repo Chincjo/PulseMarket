@@ -503,7 +503,10 @@ export default function Sell({ verification }) {
           <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
             <p className="font-bold">Stay safe</p>
             <ul className="mt-1 list-disc space-y-1 pl-5 text-neutral-500">
-              <li>Meet in the daytime, in a busy public place on campus.</li>
+              <li>
+                Meet in the daytime, in a busy public place
+                {isOrdinary ? "." : " on campus."}
+              </li>
               <li>Never pay before you inspect the item.</li>
               <li>The buyer must scan your seller code at handoff.</li>
             </ul>

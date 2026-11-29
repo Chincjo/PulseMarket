@@ -39,7 +39,8 @@
 //   platform never exposes a visitor's IP address.
 import { supabase } from "./supabase";
 import { notifyUser } from "./notifications";
-import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS } from "./data";
+import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, ngnRateFor } from "./data";
+import { formatMoney } from "./fees";
 
 // Longest message the app will send. Longer text is refused, never cut.
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -51,7 +52,15 @@ export const MAX_MESSAGE_LENGTH = 1000;
 // raised from ₦10,000,000 to ₦50,000,000. The cap stays — it is not
 // removed — and the database check (messages_offer_amount_max) was
 // raised to match in supabase/m19/01-chat-gates.sql.
+//
+// Night deep check 2026-11-29: the cap is ₦50,000,000 — in the
+// LISTING's currency. Applied raw, it allowed a $50,000,000 offer.
+// maxOfferFor() converts it: 50,000,000 ÷ NGN-per-unit, minimum 1.
 export const MAX_OFFER_NAIRA = 50000000;
+
+export function maxOfferFor(currency = "NGN") {
+  return Math.max(1, Math.round(MAX_OFFER_NAIRA / ngnRateFor(currency || "NGN")));
+}
 
 // Minimum gap between two sends from the same device (spam throttle).
 const SEND_THROTTLE_MS = 2000;
@@ -271,9 +280,26 @@ export async function startConversation(listing) {
   if (!buyerId) {
     return { conversation: null, error: "Sign in first to message a seller." };
   }
-  if (buyerId === listing.seller_id) {
+  // Night deep check 2026-11-29: the seller, title and price used to
+  // come from the caller-supplied listing object — a crafted call
+  // could name ANY approved student as the seller of a real listing
+  // and open a chat "about their listing" they never listed. Re-read
+  // the listing row and use its own seller / title / price. (The
+  // database backstops it too: milestone-27 §5 checks the listing in
+  // pm_validate_conversation_insert.)
+  const { data: freshListing, error: listingError } = await supabase
+    .from("listings")
+    .select("id, seller_id, title, price, seller_label")
+    .eq("id", listing.id)
+    .maybeSingle();
+  if (listingError || !freshListing) {
+    dbError(listingError, "read listing for chat");
+    return { conversation: null, error: "That listing is no longer available." };
+  }
+  if (buyerId === freshListing.seller_id) {
     return { conversation: null, error: "You cannot message yourself about your own listing." };
   }
+  const sellerId = freshListing.seller_id;
 
   // Only verified students chat. A verifications row on its own is
   // not enough — Milestone 17: the row must be APPROVED. A student
@@ -325,7 +351,7 @@ export async function startConversation(listing) {
   // back in: use fetchParticipantsVerified() if the seller's status
   // is ever needed in the app.
 
-  if (await isBlockedBetween(buyerId, listing.seller_id)) {
+  if (await isBlockedBetween(buyerId, sellerId)) {
     return {
       conversation: null,
       error: "You cannot start a chat with this student.",
@@ -351,10 +377,10 @@ export async function startConversation(listing) {
     .insert({
       listing_id: listing.id,
       buyer_id: buyerId,
-      seller_id: listing.seller_id,
-      listing_title: listing.title || "",
-      listing_price: listing.price || 0,
-      seller_label: listing.seller_label || "Student",
+      seller_id: sellerId,
+      listing_title: freshListing.title || "",
+      listing_price: freshListing.price || 0,
+      seller_label: freshListing.seller_label || "Student",
       last_message_at: now,
     })
     .select()
@@ -394,6 +420,21 @@ export async function fetchConversation(id) {
     .eq("id", id)
     .maybeSingle();
   if (error) return dbError(error, "fetch conversation");
+  if (!data) return null;
+  // Night deep check 2026-11-29: the chat pages price offers in ₦
+  // because the conversation carries no currency. Attach the
+  // listing's currency (one read) so amounts render in the right
+  // money; a missing listing falls back to NGN.
+  if (data.listing_id) {
+    const { data: listingRow } = await supabase
+      .from("listings")
+      .select("currency")
+      .eq("id", data.listing_id)
+      .maybeSingle();
+    data.listing_currency = listingRow?.currency || "NGN";
+  } else {
+    data.listing_currency = "NGN";
+  }
   return data;
 }
 
@@ -410,12 +451,16 @@ export async function fetchConversations(userId, { before } = {}) {
     .from("conversations")
     .select("*")
     .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
-    .order("last_message_at", { ascending: false, nullsFirst: false });
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .order("id", { ascending: false });
   // Pass `before` (a last_message_at value from the last row) to
   // fetch the next page — without it a student with more than 100
   // conversations silently sees only the newest 100. The returned
   // array carries `hasMore` (true when a full page came back).
-  if (before) query = query.lt("last_message_at", before);
+  // Night deep check 2026-11-29: `<=` (not `<`) — two chats stamped
+  // in the same instant straddled the page boundary and the second
+  // one was never returned. Callers dedupe by id.
+  if (before) query = query.lte("last_message_at", before);
   const { data, error } = await query.limit(100); // Bound: the chat list was the last unbounded list fetch.
   if (error) {
     dbError(error, "fetch conversations");
@@ -423,6 +468,18 @@ export async function fetchConversations(userId, { before } = {}) {
   }
   const list = data || [];
   if (list.length === 0) return [];
+  // Night deep check 2026-11-29: the chat list prices offers in ₦
+  // because a conversation carries no currency. One batched read
+  // attaches each listing's currency (no N+1).
+  const currencyByListing = {};
+  const listingIds = [...new Set(list.map((c) => c.listing_id).filter(Boolean))];
+  if (listingIds.length > 0) {
+    const { data: listingRows } = await supabase
+      .from("listings")
+      .select("id, currency")
+      .in("id", listingIds);
+    for (const r of listingRows || []) currencyByListing[r.id] = r.currency || "NGN";
+  }
   const ids = list.map((c) => c.id);
   const { data: batched } = await supabase
     .from("messages")
@@ -493,7 +550,12 @@ export async function fetchConversations(userId, { before } = {}) {
           if (!countError) unread = count || 0;
         }
       }
-      return { ...c, lastMessage: lastMsg, unreadCount: unread };
+      return {
+        ...c,
+        listing_currency: currencyByListing[c.listing_id] || "NGN",
+        lastMessage: lastMsg,
+        unreadCount: unread,
+      };
     })
   );
   enriched.hasMore = list.length === 100;
@@ -697,9 +759,31 @@ export async function sendOffer(conversationId, amount) {
   // (The old hardcoded ₦10,000,000 check that used to sit here is
   // gone: it would have silently re-imposed the old cap after
   // Decision 7 raised it to ₦50,000,000.)
-  if (n > MAX_OFFER_NAIRA) {
+  //
+  // Night deep check 2026-11-29: the cap is ₦50,000,000 in the
+  // LISTING's currency — applied raw, a $50,000,000 offer passed.
+  // The listing is read first so the cap and every amount below
+  // are priced in the right currency. A failed listing read fails
+  // open on the cap (NGN default) — the above-asking check below
+  // and the database are the backstops, same as before.
+  const convForPrice = await fetchConversation(conversationId);
+  let listingCurrency = "NGN";
+  let asking = null;
+  if (convForPrice?.listing_id) {
+    const { data: listingRow } = await supabase
+      .from("listings")
+      .select("price, currency")
+      .eq("id", convForPrice.listing_id)
+      .maybeSingle();
+    if (listingRow) {
+      listingCurrency = listingRow.currency || "NGN";
+      asking = Number(listingRow.price);
+    }
+  }
+  const cap = maxOfferFor(listingCurrency);
+  if (n > cap) {
     return dbError(
-      `Offer is too high — keep it under ₦${MAX_OFFER_NAIRA.toLocaleString("en-NG")}.`,
+      `Offer is too high — keep it under ${formatMoney(cap, listingCurrency)}.`,
       "send offer"
     );
   }
@@ -711,9 +795,9 @@ export async function sendOffer(conversationId, amount) {
   // further offers make sense: refuse them until the order is
   // placed (or cancelled). A failed conversation read fails open —
   // the accept is still refused server-side.
-  const convForAgreed = await fetchConversation(conversationId);
+  const convForAgreed = convForPrice;
   if (convForAgreed?.agreed_price != null) {
-    lastGateError = `You already agreed ₦${Number(convForAgreed.agreed_price).toLocaleString("en-NG")} for this item — no more offers.`;
+    lastGateError = `You already agreed ${formatMoney(convForAgreed.agreed_price, listingCurrency)} for this item — no more offers.`;
     return dbError(lastGateError, "send offer");
   }
   // Night deep check 2026-11-27: an offer above the asking price
@@ -723,18 +807,9 @@ export async function sendOffer(conversationId, amount) {
   // price). Refuse it here; the database (M23 respond_offer)
   // refuses it too. A failed price read fails open — the accept
   // is still refused server-side, so no money is at risk.
-  const convForPrice = convForAgreed;
-  if (convForPrice?.listing_id) {
-    const { data: listingRow } = await supabase
-      .from("listings")
-      .select("price")
-      .eq("id", convForPrice.listing_id)
-      .maybeSingle();
-    const asking = Number(listingRow?.price);
-    if (Number.isFinite(asking) && asking > 0 && n > asking) {
-      lastGateError = `That is above the asking price of ₦${asking.toLocaleString("en-NG")} — offer that amount or less.`;
-      return dbError(lastGateError, "send offer");
-    }
+  if (Number.isFinite(asking) && asking > 0 && n > asking) {
+    lastGateError = `That is above the asking price of ${formatMoney(asking, listingCurrency)} — offer that amount or less.`;
+    return dbError(lastGateError, "send offer");
   }
   const senderId = await currentUserId();
   if (!senderId) return null;
@@ -743,7 +818,7 @@ export async function sendOffer(conversationId, amount) {
     return dbError("You cannot message this student.", "send offer");
   }
   const sent = await insertMessage(conversationId, {
-    body: `Offer: ₦${n.toLocaleString("en-NG")}`,
+    body: `Offer: ${formatMoney(n, listingCurrency)}`,
     kind: "offer",
     offer_amount: n,
     offer_status: "pending",
@@ -755,7 +830,7 @@ export async function sendOffer(conversationId, amount) {
       notifyUser(otherId, {
         kind: "message",
         title: "New offer",
-        body: `Offer: ₦${n.toLocaleString("en-NG")}`,
+        body: `Offer: ${formatMoney(n, listingCurrency)}`,
         link: `/chat/${conversationId}`,
         conversationId,
       });
@@ -812,6 +887,34 @@ export async function respondOffer(messageId, decision) {
     dbError(gateRefusal, "respond to offer");
     return false;
   }
+  // Night deep check 2026-11-29: accepting never re-checked the
+  // CURRENT asking price — if the seller lowered the price after
+  // the offer was sent, accepting set an agreed price above it and
+  // the chat banner promised a price checkout would never charge.
+  // A failed price read fails open (the database refuses the
+  // accept too), so only a confirmed higher offer is refused.
+  // The listing's currency is read here too, so the "offer
+  // accepted / declined" note below is priced in the right money.
+  let offerCurrency = "NGN";
+  const convForOffer = await fetchConversation(msg.conversation_id);
+  if (convForOffer?.listing_id) {
+    const { data: listingRow } = await supabase
+      .from("listings")
+      .select("price, currency")
+      .eq("id", convForOffer.listing_id)
+      .maybeSingle();
+    if (listingRow) {
+      offerCurrency = listingRow.currency || "NGN";
+      if (decision === "accepted") {
+        const asking = Number(listingRow.price);
+        if (Number.isFinite(asking) && asking > 0 && Number(msg.offer_amount) > asking) {
+          lastGateError = `The seller lowered the price to ${formatMoney(asking, offerCurrency)} — this offer of ${formatMoney(msg.offer_amount, offerCurrency)} is above it now.`;
+          dbError(lastGateError, "respond to offer");
+          return false;
+        }
+      }
+    }
+  }
   // Milestone 20 (M-24): answer the offer in ONE database move —
   // the respond_offer RPC flips the offer and sets (or clears)
   // conversations.agreed_price in a single transaction, so an
@@ -854,7 +957,7 @@ export async function respondOffer(messageId, decision) {
     notifyUser(msg.sender_id, {
       kind: "message",
       title: decision === "accepted" ? "Offer accepted" : "Offer declined",
-      body: `Your offer of ₦${Number(msg.offer_amount || 0).toLocaleString("en-NG")} was ${decision}.`,
+      body: `Your offer of ${formatMoney(msg.offer_amount, offerCurrency)} was ${decision}.`,
       link: `/chat/${msg.conversation_id}`,
       conversationId: msg.conversation_id,
     });
@@ -945,13 +1048,22 @@ async function respondOfferLegacy(msg, decision) {
 }
 
 export async function markRead(conversationId, userId) {
-  if (!supabase || !conversationId || !userId) return false;
+  if (!supabase || !conversationId) return false;
+  // Night deep check 2026-11-29: the caller used to pass ANY userId
+  // and clear the OTHER participant's unread badge. The id now
+  // comes from the signed-in session — a passed id that is not the
+  // caller is ignored. (The parameter stays so existing callers do
+  // not break; it is only a hint.)
+  const me = await currentUserId();
+  if (!me) return false;
+  const effectiveId = me;
+  void userId;
   const conv = await fetchConversation(conversationId);
   if (!conv) return false;
   const patch =
-    conv.buyer_id === userId
+    conv.buyer_id === effectiveId
       ? { buyer_last_read_at: new Date().toISOString() }
-      : conv.seller_id === userId
+      : conv.seller_id === effectiveId
         ? { seller_last_read_at: new Date().toISOString() }
         : null;
   if (!patch) return false;

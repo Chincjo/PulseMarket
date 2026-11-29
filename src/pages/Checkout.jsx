@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, STATES, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
-import { fetchListing, fetchVerificationRow } from "../lib/listings";
+import { fetchListing, fetchVerificationRow, visibleTo } from "../lib/listings";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
@@ -23,7 +23,12 @@ export default function Checkout() {
   const [buyerState, setBuyerState] = useState("");
   // Milestone 25: the buyer's country (and region for ordinary
   // users) — students keep the university state as today.
-  const [buyerCountry, setBuyerCountry] = useState("Nigeria");
+  // Night deep check 2026-11-29: starts UNKNOWN (""), not
+  // "Nigeria" — a failed verification read used to leave the
+  // Nigerian default in place and price a domestic shipping zone
+  // for a buyer who may be anywhere. shippingZone() treats "" as
+  // international (team-confirmed) until the read settles.
+  const [buyerCountry, setBuyerCountry] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [deliveryMethod, setDeliveryMethod] = useState("meetup");
   const [meetupSpot, setMeetupSpot] = useState("");
@@ -173,7 +178,12 @@ export default function Checkout() {
   );
   // Approximate conversion into the buyer's own currency, always
   // labelled an estimate (static reference rates, never live).
-  const buyerCurrency = currencyForCountry(countryByName(buyerCountry)?.code);
+  // Unknown buyer country: no conversion is shown until the
+  // verification read settles (night deep check 2026-11-29 — the
+  // old code defaulted an unknown buyer to USD).
+  const buyerCurrency = buyerCountry
+    ? currencyForCountry(countryByName(buyerCountry)?.code)
+    : listingCurrency;
   const approxInBuyerCurrency =
     fees && buyerCurrency !== listingCurrency
       ? convertApprox(fees.total, listingCurrency, buyerCurrency)
@@ -210,6 +220,25 @@ export default function Checkout() {
   // they submit shipping proof.
   const listingTransport = listing?.courier || null;
 
+  // Night deep check 2026-11-29: the listing's own meetup spot may
+  // not be in either spot list — without it as an option the select
+  // showed the first list option while the order recorded the custom
+  // spot. Prepend it when it is missing.
+  const spotList = listing?.university ? SAFE_MEETUP_SPOTS : GENERIC_MEETUP_SPOTS;
+  const meetupOptions =
+    listing?.meetup_spot && !spotList.includes(listing.meetup_spot)
+      ? [listing.meetup_spot, ...spotList]
+      : spotList;
+
+  // Night deep check 2026-11-29: ListingDetail hides the Buy button
+  // for a known out-of-state buyer, but a direct link here let them
+  // fill the whole form and only fail at Reserve. Warn early and
+  // disable Reserve — the server still refuses it (createOrder),
+  // this just stops the wasted effort. Unknown country/state fails
+  // open (no warning until the verification read settles).
+  const hiddenByState =
+    !!listing && !!user && !!buyerCountry && !visibleTo(listing, buyerState || null, buyerCountry || null);
+
   async function retryConversation() {
     if (!user) return;
     setConvFailed(false);
@@ -244,11 +273,27 @@ export default function Checkout() {
     // reservingRef.current = true, so a validation error left the
     // guard set and the Reserve button dead until a page reload.
     setError("");
+    // Night deep check 2026-11-29: this item is not for this buyer
+    // (same-state-only listing, buyer in another state/country).
+    // Refuse here in plain words — the server refuses it too.
+    if (hiddenByState) {
+      setError(
+        `This item is only for buyers in ${listing.state || listing.country || "the seller's area"} — you are in ${buyerState || buyerCountry}.`
+      );
+      return;
+    }
     // Shipping with no destination state used to sail through and
     // silently fall back to the buyer's state (or none at all) —
     // the order then had nowhere to ship to.
     if (deliveryMethod === "shipping" && !shipToState && !buyerState) {
       setError("Choose the state to ship to.");
+      return;
+    }
+    // Night deep check 2026-11-29: an unknown buyer country ("")
+    // means the verification read never settled — do not reserve a
+    // shipping order with nowhere to ship to.
+    if (deliveryMethod === "shipping" && !buyerCountry) {
+      setError("Could not confirm your country — check your connection and try again.");
       return;
     }
     // Cash is paid face to face, so it needs a meetup — on a
@@ -442,7 +487,7 @@ export default function Checkout() {
           <label className="block text-sm font-semibold">
             Safe meetup spot
             <select value={meetupSpot} onChange={(e) => setMeetupSpot(e.target.value)} className={`${inputCls} mt-1`}>
-              {(listing.university ? SAFE_MEETUP_SPOTS : GENERIC_MEETUP_SPOTS).map((s) => (
+              {meetupOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -454,7 +499,7 @@ export default function Checkout() {
           <div className="space-y-2">
             {buyerCountry !== "Nigeria" ? (
               <label className="block text-sm font-semibold">
-                Ship to (state / region in {buyerCountry})
+                Ship to (state / region{buyerCountry ? ` in ${buyerCountry}` : ""})
                 <input
                   value={shipToState}
                   onChange={(e) => setShipToState(e.target.value)}
@@ -490,7 +535,7 @@ export default function Checkout() {
             </p>
             {zone && (
               <p className="text-sm text-neutral-500">
-                Shipping zone: {zone.label} — {formatMoney(zone.fee, listingCurrency)}
+                Shipping zone: {zone.label} — {zone.teamConfirmed ? "to be confirmed by the team" : formatMoney(zone.fee, listingCurrency)}
                 {zone.isEstimate ? " (estimate — the exact fee is confirmed by the team when the parcel is booked)" : ""}
               </p>
             )}
@@ -524,7 +569,15 @@ export default function Checkout() {
           <div className="flex justify-between">
             <dt>Shipping {zone?.isEstimate ? "(estimate)" : ""}</dt>
             <dd className="font-semibold">
-              {deliveryMethod === "shipping" && !zone ? "—" : formatMoney(shippingFee, listingCurrency)}
+              {/* Night deep check 2026-11-29: an international order
+                  used to show "Shipping $0" next to a note saying
+                  no fee is shown yet — the buyer could read the
+                  total as final. Show "To be confirmed" instead. */}
+              {deliveryMethod === "shipping" && !zone
+                ? "—"
+                : zone?.teamConfirmed
+                  ? "To be confirmed"
+                  : formatMoney(shippingFee, listingCurrency)}
             </dd>
           </div>
           {zone?.teamConfirmed ? (
@@ -533,7 +586,7 @@ export default function Checkout() {
             </p>
           ) : null}
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
-            <dt>Total to pay</dt>
+            <dt>Total to pay{zone?.teamConfirmed ? " (+ shipping, confirmed by the team)" : ""}</dt>
             <dd>{formatMoney(total, listingCurrency)}</dd>
           </div>
           {approxInBuyerCurrency !== null ? (
@@ -566,7 +619,13 @@ export default function Checkout() {
 
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
-      <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
+      {hiddenByState && (
+        <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+          This item is only for buyers in {listing?.state || listing?.country || "the seller's area"} — you are in {buyerState || buyerCountry}. You cannot reserve it.
+        </p>
+      )}
+
+      <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
         {reserving ? "Reserving…" : convPending ? "Checking your agreed price…" : "Reserve — Put on Hold"}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">

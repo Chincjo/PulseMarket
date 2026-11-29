@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchConversations, fetchParticipantsVerified } from "../lib/chat";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -68,7 +68,12 @@ export default function Chat({ verification }) {
     setLoadingMore(true);
     try {
       const page = await fetchConversations(user.id, { before });
-      setConversations((prev) => [...prev, ...(page || [])]);
+      // The cursor is `<=` (see lib/chat.js) — dedupe by id so the
+      // overlap row is never shown twice.
+      setConversations((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        return [...prev, ...(page || []).filter((c) => !seen.has(c.id))];
+      });
       setHasMore(page?.hasMore === true);
       pagesLoaded.current += 1;
     } catch {
@@ -141,9 +146,9 @@ export default function Chat({ verification }) {
       <h1 className="text-2xl font-bold">Chat</h1>
       {!verification ? (
         <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
-          <p className="font-bold text-brown-dark">Only verified students can chat</p>
+          <p className="font-bold text-brown-dark">Only verified people can chat</p>
           <p className="mt-1 text-brown-dark/80">
-            Verify your student status first, then you can message sellers and buyers.
+            Get verified first, then you can message sellers and buyers.
           </p>
           <Link to="/verify" className="mt-3 inline-block">
             <PrimaryButton>Get verified</PrimaryButton>
@@ -175,7 +180,7 @@ export default function Chat({ verification }) {
             const other = isBuyer ? c.seller_label : "Buyer";
             const preview =
               c.lastMessage?.kind === "offer"
-                ? `Offer: ${formatNaira(c.lastMessage.offer_amount)}`
+                ? `Offer: ${formatMoney(c.lastMessage.offer_amount, c.listing_currency || "NGN")}`
                 : c.lastMessage?.body || "Chat started";
             return (
               <li key={c.id}>
@@ -188,7 +193,7 @@ export default function Chat({ verification }) {
                       <p className="truncate font-semibold">{c.listing_title || "Listing"}</p>
                       <p className="mt-0.5 text-sm text-neutral-500">
                         {isBuyer ? `Seller: ${other}` : "You are the seller"} ·{" "}
-                        {formatNaira(c.agreed_price ?? c.listing_price)}
+                        {formatMoney(c.agreed_price ?? c.listing_price, c.listing_currency || "NGN")}
                         {c.agreed_price ? " (agreed price)" : ""}
                       </p>
                       {/* Milestone 19: buyer-side only — the other

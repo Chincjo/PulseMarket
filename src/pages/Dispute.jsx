@@ -23,7 +23,7 @@ import {
   uploadEvidence,
   useSignedEvidenceUrls,
 } from "../lib/evidence";
-import { DISPUTE_CATEGORIES, fileDispute, fetchMyDisputes } from "../lib/disputes";
+import { DISPUTE_CATEGORIES, fetchMyOpenDisputeForOrder, fileDispute } from "../lib/disputes";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
 const DISPUTE_RULE = EVIDENCE_RULES.dispute;
@@ -90,16 +90,13 @@ export default function Dispute() {
     setLoading(true);
     setError("");
     try {
-      const [foundOrder, rows, mine] = await Promise.all([
+      const [foundOrder, rows, open] = await Promise.all([
         fetchOrder(orderId),
         fetchEvidenceForOrder(orderId),
-        fetchMyDisputes(user.id),
+        fetchMyOpenDisputeForOrder(orderId, user.id),
       ]);
       setOrder(foundOrder);
       setEvidence(rows || []);
-      const open = (mine || []).find(
-        (d) => d.order_id === orderId && (d.status === "open" || d.status === "under_review")
-      );
       if (open) setExistingTicket(open.ticket_id);
     } catch (err) {
       setError(err?.message || "Could not load this order.");

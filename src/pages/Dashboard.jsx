@@ -2,7 +2,7 @@
 // edit / duplicate / mark sold / mark reserved / delete.
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
@@ -84,7 +84,12 @@ export default function Dashboard() {
       const last = orders[orders.length - 1];
       const rows = await fetchMyOrders(user.id, { before: last.created_at });
       if (mounted.current) {
-        setOrders((prev) => [...prev, ...(rows || [])]);
+        // The cursor is `<=` (see lib/orders.js) — dedupe by id so
+        // the overlap row is never shown twice.
+        setOrders((prev) => {
+          const seen = new Set(prev.map((o) => o.id));
+          return [...prev, ...(rows || []).filter((o) => !seen.has(o.id))];
+        });
         setHasMoreOrders(rows?.hasMore === true);
       }
     } catch (err) {
@@ -104,7 +109,12 @@ export default function Dashboard() {
       const last = listings[listings.length - 1];
       const rows = await fetchMyListings(user.id, { before: last.created_at });
       if (mounted.current) {
-        setListings((prev) => [...prev, ...rows]);
+        // The cursor is `<=` (see lib/listings.js) — dedupe by id so
+        // the overlap row is never shown twice.
+        setListings((prev) => {
+          const seen = new Set(prev.map((d) => d.id));
+          return [...prev, ...rows.filter((d) => !seen.has(d.id))];
+        });
         setHasMoreListings(rows.hasMore === true);
       }
     } catch (err) {
@@ -124,7 +134,17 @@ export default function Dashboard() {
   }, [user]);
 
   const active = listings.filter((l) => l.status === "active");
-  const totalValue = active.reduce((s, d) => s + (d.price || 0), 0);
+  // Night deep check 2026-11-29: the total used to add every
+  // currency together and label it ₦. Sum per currency instead.
+  const totalValueByCurrency = active.reduce((acc, d) => {
+    const cur = d.currency || "NGN";
+    acc[cur] = (acc[cur] || 0) + (d.price || 0);
+    return acc;
+  }, {});
+  const totalValueText = Object.entries(totalValueByCurrency)
+    .sort(([a], [b]) => (a === "NGN" ? -1 : b === "NGN" ? 1 : a.localeCompare(b)))
+    .map(([cur, amt]) => formatMoney(amt, cur))
+    .join(" + ");
 
   async function setStatus(listing, status) {
     // No busy guard before: a double-tap fired two status updates and
@@ -229,7 +249,7 @@ export default function Dashboard() {
           <p className="text-xs text-neutral-500">Sold</p>
         </div>
         <div className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
-          <p className="text-xl font-bold">{formatNaira(totalValue)}</p>
+          <p className="text-xl font-bold">{totalValueText || formatMoney(0, "NGN")}</p>
           <p className="text-xs text-neutral-500">Active value</p>
         </div>
       </div>
@@ -254,7 +274,7 @@ export default function Dashboard() {
                   Order {o.code} · {o.buyer_id === user?.id ? "You bought" : "You sold"}
                 </p>
                 <p className="text-sm text-neutral-500">
-                  {formatNaira(o.total)} · <span className="capitalize">{o.status}</span>
+                  {formatMoney(o.total, o.currency)} · <span className="capitalize">{o.status}</span>
                   {o.payment_method === "cash" ? " · Cash" : " · Held"}
                 </p>
               </div>
@@ -311,7 +331,7 @@ export default function Dashboard() {
                   <Link to={`/listing/${d.id}`} className="text-sm font-semibold underline-offset-2 hover:underline">
                     {d.title}
                   </Link>
-                  <p className="text-sm text-neutral-500">{formatNaira(d.price)} · {d.condition} · {d.state}</p>
+                  <p className="text-sm text-neutral-500">{formatMoney(d.price, d.currency)} · {d.condition} · {d.state}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-neutral-500">
                       {d.status === "active" ? "Live" : d.status === "reserved" ? "Reserved" : "Sold"}

@@ -24,7 +24,7 @@ import { useAuth } from "../lib/auth";
 import { fetchMyOrders } from "../lib/orders";
 import { fetchMyListings } from "../lib/listings";
 import { getSettings } from "../lib/store";
-import { formatNaira } from "../lib/fees";
+import { formatMoney } from "../lib/fees";
 import { OWNER_EMAIL } from "../lib/payments";
 import { autoReleaseDue } from "../lib/autoRelease";
 import {
@@ -255,7 +255,7 @@ export default function Notifications() {
                 <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
                   {isBuyer
                     ? releaseReminder(order, hoursLeft)
-                    : `The buyer confirmed delivery. ${formatNaira(order.item_price)} + shipping releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first.`}
+                    : `The buyer confirmed delivery. ${formatMoney(order.item_price, order.currency)} + shipping releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first.`}
                 </p>
                 <p className="mt-2 text-sm">
                   <Link to={`/order/${order.id}`} className="font-semibold text-brown underline">
