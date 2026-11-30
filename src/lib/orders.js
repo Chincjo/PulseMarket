@@ -566,7 +566,14 @@ export async function markPaid(orderId, userId) {
   if (order.payment_method === "cash") {
     throw new Error("Cash orders are paid face to face — nothing to transfer.");
   }
-  if (userId && order.buyer_id !== userId) {
+  // Night deep check 2026-11-30: the buyer check used to be skipped
+  // when no userId was passed — every page caller passes user.id and
+  // the M28 trigger is the backstop, but a direct lib call without
+  // one bypassed the app-side check. Require it.
+  if (!userId) {
+    throw new Error("Missing buyer — sign in and try again.");
+  }
+  if (order.buyer_id !== userId) {
     throw new Error("Only the buyer can mark this order as paid.");
   }
   if (order.status !== "reserved") {
@@ -736,7 +743,12 @@ async function requireUnboxingEvidence(order) {
 export async function confirmDelivery(orderId, userId) {
   const order = await readOrder(orderId);
   if (!order) throw new Error("Order not found.");
-  if (userId && order.buyer_id !== userId) {
+  // Night deep check 2026-11-30: same as markPaid — the buyer check
+  // used to be skipped when no userId was passed. Require it.
+  if (!userId) {
+    throw new Error("Missing buyer — sign in and try again.");
+  }
+  if (order.buyer_id !== userId) {
     throw new Error("Only the buyer can confirm delivery.");
   }
   // A frozen order (open dispute) cannot be confirmed delivered

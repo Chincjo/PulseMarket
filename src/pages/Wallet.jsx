@@ -98,6 +98,10 @@ export default function Wallet() {
         return [...prev, ...(rows || []).filter((r) => !seen.has(r.id))];
       });
       setLedgerHasMore(rows.hasMore === true);
+    } catch {
+      // Night deep check 2026-11-30: a failed page read used to
+      // throw an unhandled rejection from this button handler.
+      setLoadFailed(true);
     } finally {
       setLoadingMore(false);
     }

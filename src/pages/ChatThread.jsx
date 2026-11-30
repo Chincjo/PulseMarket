@@ -78,10 +78,10 @@ export default function ChatThread({ verification }) {
   // when the account type is known, so an ordinary user never saves
   // a campus spot by default.
   const spotOptions =
-    verification?.account_type === "ordinary" ? GENERIC_MEETUP_SPOTS : SAFE_MEETUP_SPOTS;
+    verification?.accountType === "ordinary" ? GENERIC_MEETUP_SPOTS : SAFE_MEETUP_SPOTS;
   useEffect(() => {
     setSpot((prev) => (spotOptions.includes(prev) ? prev : spotOptions[0]));
-  }, [verification?.account_type]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [verification?.accountType]); // eslint-disable-line react-hooks/exhaustive-deps
   // Poll guards: one load at a time (a slow fetch must never stack
   // up overlapping polls), no polling while the tab is hidden, and
   // markRead only when a new message actually arrived — the old code

@@ -50,6 +50,11 @@ export default function Checkout() {
   // Reserve stays disabled — a failed read used to look exactly
   // like no agreed price, so the buyer silently paid full price.
   const [convFailed, setConvFailed] = useState(false);
+  // Night deep check 2026-11-30: the verification read used to have
+  // no .catch() — a failed read was an unhandled rejection AND
+  // hiddenByState failed open (it needs buyerCountry), so a meetup
+  // order could reserve with an unknown buyer state/country.
+  const [verifFailed, setVerifFailed] = useState(false);
   // Morning deep check 2026-11-28: whether the agreed-price read
   // is still in flight. `loading` clears when the *listing* fetch
   // resolves, but the conversation read runs in parallel — without
@@ -135,6 +140,8 @@ export default function Checkout() {
           // state…" while the summary already charged a fee.
           setShipToState((prev) => prev || state);
         }
+      }).catch(() => {
+        if (!cancelled) setVerifFailed(true);
       });
     }
     if (user) {
@@ -269,6 +276,14 @@ export default function Checkout() {
     // (belt and braces with the disabled button below).
     if (convFailed) {
       setError("Could not check your agreed price — check your connection and try again.");
+      return;
+    }
+    // Night deep check 2026-11-30: a failed verification read must
+    // never reserve either — the same-state rule cannot be checked
+    // without the buyer's state/country (the server refuses it too,
+    // but the buyer deserves the plain error up front).
+    if (verifFailed) {
+      setError("Could not check your verification — check your connection and try again.");
       return;
     }
     // Still waiting on the agreed-price read: reserving now would
@@ -635,6 +650,15 @@ export default function Checkout() {
         </p>
       )}
 
+      {verifFailed && (
+        <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+          Could not check your verification — check your connection and try again.{" "}
+          <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">
+            Try again
+          </button>
+        </p>
+      )}
+
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {hiddenByState && (
@@ -643,7 +667,7 @@ export default function Checkout() {
         </p>
       )}
 
-      <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
+      <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
         {reserving ? "Reserving…" : convPending ? "Checking your agreed price…" : "Reserve — Put on Hold"}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">

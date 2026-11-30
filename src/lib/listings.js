@@ -1493,12 +1493,29 @@ export async function confirmBoostPurchase(row) {
   // below, so it can never silently report success for a boost
   // that has since expired.
   if (claimed) {
-    const { data: purchaseRow } = await supabase
+    const { data: purchaseRow, error: stampError } = await supabase
       .from("boost_purchases")
       .select("boost_applied_at")
       .eq("id", row.id)
       .maybeSingle();
-    if (purchaseRow?.boost_applied_at) {
+    // Night deep check 2026-11-30: a failed stamp read used to fall
+    // through silently — with a live boost on the listing the guard
+    // below then threw "Refund the buyer instead" for a boost that
+    // is live and correctly paid for. A failed read must say so
+    // plainly and invite a retry instead. The one exception is a
+    // missing column (M26 not run yet): then there is no stamp to
+    // read, and the old fall-through to the apply below is right.
+    if (stampError) {
+      const stampMsg = String(stampError.message || "");
+      const missingColumn =
+        stampError.code === "42703" ||
+        /column .*boost_applied_at.*does not exist/i.test(stampMsg);
+      if (!missingColumn) {
+        throw new Error(
+          "Could not check whether this boost applied — try confirming again."
+        );
+      }
+    } else if (purchaseRow?.boost_applied_at) {
       return true;
     }
   }
@@ -1528,9 +1545,40 @@ export async function confirmBoostPurchase(row) {
     // team can apply a new boost by hand if one is really needed.
     // (A failed apply leaves no such trace on the listing, so a
     // genuine retry still reaches the apply below.)
-    throw new Error(
-      "This boost was already confirmed and its boost has ended — confirming again would grant a new boost for free. Apply a new boost by hand if one is needed."
-    );
+    // Night deep check 2026-11-30: the listing trace alone does
+    // NOT prove this purchase was the one that applied — an earlier
+    // purchase of the same tier leaves the exact same trace after
+    // it expires, and refusing then leaves a paid seller with no
+    // boost. Only refuse when this row carries the apply stamp
+    // (M26 trigger stamped it), or when no other purchase for this
+    // listing carries one (the trace then most likely came from
+    // this row's own first confirm, before M26). When another
+    // purchase row carries the stamp, the expired boost was theirs
+    // and this purchase never got its boost — fall through and
+    // apply it. A failed stamp read refuses too (safe direction:
+    // no free boost; the team retries).
+    const { data: thisStamp } = await supabase
+      .from("boost_purchases")
+      .select("boost_applied_at")
+      .eq("id", row.id)
+      .maybeSingle();
+    if (thisStamp?.boost_applied_at) {
+      throw new Error(
+        "This boost was already confirmed and its boost has ended — confirming again would grant a new boost for free. Apply a new boost by hand if one is needed."
+      );
+    }
+    const { data: otherStamps } = await supabase
+      .from("boost_purchases")
+      .select("id")
+      .eq("listing_id", row.listing_id)
+      .neq("id", row.id)
+      .not("boost_applied_at", "is", null)
+      .limit(1);
+    if (!(otherStamps || []).length) {
+      throw new Error(
+        "This boost was already confirmed and its boost has ended — confirming again would grant a new boost for free. Apply a new boost by hand if one is needed."
+      );
+    }
   }
   try {
     await updateListing(

@@ -18,7 +18,7 @@ import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
-import { createListingRow, uploadListingPhotos } from "../lib/listings";
+import { createListingRow, maxPriceFor, uploadListingPhotos } from "../lib/listings";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured } from "../lib/supabase";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
@@ -123,7 +123,11 @@ export default function Sell({ verification }) {
       case 1: {
         const n = Math.round(Number(price) || 0);
         if (!price || n <= 0) return ["Your price (above 0)"];
-        if (n > 50000000) return ["Your price (under 50,000,000)"];
+        // Night deep check 2026-11-30: the cap is currency-aware
+        // (maxPriceFor) — the old flat ₦50,000,000 let a USD seller
+        // pass the form at e.g. $40,000 and only fail at publish.
+        const cap = maxPriceFor(currency);
+        if (n > cap) return [`Your price (under ${formatMoney(cap, currency)})`];
         return [];
       }
       case 2: {

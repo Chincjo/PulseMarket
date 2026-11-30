@@ -45,6 +45,12 @@ export default function ListingDetail() {
   const [notice, setNotice] = useState("");
   const [chatting, setChatting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
+  // Night deep check 2026-11-30: synchronous double-tap guards for
+  // chat / watchlist / boost — state alone lets two taps in the
+  // same tick double-fire before re-render disables the button.
+  const chatRef = useRef(false);
+  const watchRef = useRef(false);
+  const boostRef = useRef(false);
   // The signed-in buyer's state, from the server-checked
   // verification row — Home/Search hide same-state-only listings
   // from out-of-state buyers, but this page used to show every
@@ -98,6 +104,11 @@ export default function ListingDetail() {
 
   async function chatSeller() {
     if (!user || !listing) return;
+    // Night deep check 2026-11-30: synchronous ref guard — the
+    // state-only guard let two taps in the same tick double-fire
+    // startConversation (same pattern as Sell's publishingRef).
+    if (chatRef.current) return;
+    chatRef.current = true;
     setError("");
     setChatting(true);
     try {
@@ -108,6 +119,7 @@ export default function ListingDetail() {
       }
       navigate(`/chat/${conversation.id}`);
     } finally {
+      chatRef.current = false;
       setChatting(false);
     }
   }
@@ -160,19 +172,30 @@ export default function ListingDetail() {
 
   async function toggleWatch() {
     if (!user) return;
+    // Night deep check 2026-11-30: synchronous ref guard — two taps
+    // in the same tick flipped the watchlist twice (ending unchanged).
+    if (watchRef.current) return;
+    watchRef.current = true;
     setSavingWatch(true);
     setError("");
-    const ok = await setWatchlisted(user.id, id, !saved);
-    if (ok) setSaved(!saved);
-    else setError("Could not save to your watchlist. Try again.");
-    setSavingWatch(false);
+    try {
+      const ok = await setWatchlisted(user.id, id, !saved);
+      if (ok) setSaved(!saved);
+      else setError("Could not save to your watchlist. Try again.");
+    } finally {
+      watchRef.current = false;
+      setSavingWatch(false);
+    }
   }
 
   async function doBoost(amount) {
     // No busy guard before: two fast taps called boostListing twice
     // (two purchase_boost RPC calls / two pending rows). The button
     // only disables after re-render.
-    if (boosting) return;
+    // Night deep check 2026-11-30: the state-only guard above was
+    // replaced with a synchronous ref — same one-tick hole as chat.
+    if (boostRef.current) return;
+    boostRef.current = true;
     setBoosting(true);
     setError("");
     try {
@@ -196,6 +219,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not boost this listing. Try again.");
     } finally {
+      boostRef.current = false;
       setBoosting(false);
     }
   }
