@@ -620,18 +620,21 @@ do $$
 begin
   update public.listings set university = null where id = 'da222222-2222-2222-2222-222222222222';
   raise notice 'T40 FAIL: UPDATE nulling a student listing university was accepted';
--- T40 part 1 accepts EITHER error message: the M25 guard's own message
--- ('A student listing must keep its university.') OR the pre-existing M24
+-- T40 part 1 accepts any of three messages: the M25 guard's own message
+-- ('A student listing must keep its university.'), the pre-existing M24
 -- trigger's message ('A listing's seller, university, state and view count
--- cannot be changed.'). pm_validate_listing_update_trg (M24, §13) fires
--- before pm_validate_listing_values_update_trg (M25 guard) alphabetically,
--- so on a direct UPDATE the older message surfaces and the M25 guard's
--- message can never be seen that way. The M25 guard remains as
--- defense-in-depth. What matters is the behaviour — refusal + university
--- unchanged (parts 2 and 3) — not which message fires.
+-- cannot be changed.'), or the M28 wording of that message, which adds
+-- country and currency ('A listing's seller, university, state, country,
+-- currency and view count cannot be changed.'). pm_validate_listing_update_trg
+-- fires before pm_validate_listing_values_update_trg (M25 guard)
+-- alphabetically, so on a direct UPDATE the older message surfaces and
+-- the M25 guard's message can never be seen that way. The M25 guard
+-- remains as defense-in-depth. What matters is the behaviour — refusal
+-- + university unchanged (parts 2 and 3) — not which message fires.
 exception when others then
   if sqlerrm like '%A student listing must keep its university.%'
-     or sqlerrm like '%A listing''s seller, university, state and view count cannot be changed.%' then raise notice 'T40 PASS (part 1): student listing university-nulling UPDATE refused';
+     or sqlerrm like '%A listing''s seller, university, state and view count cannot be changed.%'
+     or sqlerrm like '%A listing''s seller, university, state, country, currency and view count cannot be changed.%' then raise notice 'T40 PASS (part 1): student listing university-nulling UPDATE refused';
   else raise notice 'T40 FAIL: wrong error: %', sqlerrm; end if;
 end $$;
 do $$

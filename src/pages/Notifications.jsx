@@ -160,7 +160,13 @@ export default function Notifications() {
       const rows = await fetchNotifications(user.id, {
         before: items[items.length - 1].created_at,
       });
-      setItems((prev) => [...prev, ...(rows || [])]);
+      // Morning deep check 2026-11-30: the cursor is `lte` on
+      // created_at, so the boundary notification comes back again —
+      // dedupe by id, like Dashboard does.
+      setItems((prev) => {
+        const seen = new Set(prev.map((n) => n.id));
+        return [...prev, ...(rows || []).filter((n) => !seen.has(n.id))];
+      });
       setItemsHasMore(rows.hasMore === true);
     } catch {
       setError("Could not load older notifications. Try again.");

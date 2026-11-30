@@ -1485,6 +1485,7 @@ export default function Verify({ onVerified, initialVerification }) {
           </p>
         ) : null}
         <PrimaryButton
+          type="submit"
           className="w-full"
           disabled={busy || !email || !password || !confirm}
         >

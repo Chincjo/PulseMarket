@@ -491,13 +491,31 @@ export default function OrderDetail() {
           </>
         )}
         {isBuyer && order.payment_method === "cash" && order.status === "reserved" && (
-          <PrimaryButton
-            className="w-full py-3"
-            disabled={busy !== "" || order.frozen}
-            onClick={() => run("delivered", () => confirmDelivery(order.id, user.id))}
-          >
-            {busy === "delivered" ? "Saving…" : "Confirm meetup — I received the item"}
-          </PrimaryButton>
+          <>
+            {/* Morning deep check 2026-11-30 (M13): the button used
+                to stay live when the tap could never succeed — a
+                meetup whose handoff is not complete. Disable it and
+                say why, like the held-order button above, instead of
+                a wasted tap, a refused error and a delivery_blocked
+                security-log entry for doing what the UI invited. */}
+            <PrimaryButton
+              className="w-full py-3"
+              disabled={
+                busy !== "" ||
+                order.frozen ||
+                (order.delivery_method === "meetup" && !handoffComplete(order))
+              }
+              onClick={() => run("delivered", () => confirmDelivery(order.id, user.id))}
+            >
+              {busy === "delivered" ? "Saving…" : "Confirm meetup — I received the item"}
+            </PrimaryButton>
+            {order.delivery_method === "meetup" && !handoffComplete(order) && (
+              <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+                Finish the handoff first — scan the seller code and take handover photos on the{" "}
+                <Link to={`/handoff/${order.id}`} className="font-semibold text-brown underline">Handoff page</Link>, then confirm the meetup here.
+              </p>
+            )}
+          </>
         )}
         {isOwner && order.status === "paid" && (
           <PrimaryButton
@@ -526,13 +544,28 @@ export default function OrderDetail() {
                   : "The 48 hours after delivery are up — the money will be released to the seller automatically the next time the app checks."}
               </p>
             )}
+            {/* Morning deep check 2026-11-30 (M13): same as the
+                confirm button above — a meetup release with an
+                incomplete handoff can never succeed (the lib refuses
+                it and logs a release_blocked event), so disable it
+                and say why. A delivered meetup order normally always
+                has a complete handoff; this is the backstop. */}
             <PrimaryButton
               className="w-full py-3"
-              disabled={busy !== ""}
+              disabled={
+                busy !== "" ||
+                (order.delivery_method === "meetup" && !handoffComplete(order))
+              }
               onClick={() => run("released", () => releaseOrder(order.id, user))}
             >
               {busy === "released" ? "Saving…" : "Release to seller"}
             </PrimaryButton>
+            {order.delivery_method === "meetup" && !handoffComplete(order) && (
+              <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+                Finish the handoff first — scan the seller code and take handover photos on the{" "}
+                <Link to={`/handoff/${order.id}`} className="font-semibold text-brown underline">Handoff page</Link>, then release the money here.
+              </p>
+            )}
           </>
         )}
         {/* Cancel — Milestone 18 §8: the database already allows

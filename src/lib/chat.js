@@ -289,11 +289,17 @@ export async function startConversation(listing) {
   // pm_validate_conversation_insert.)
   const { data: freshListing, error: listingError } = await supabase
     .from("listings")
-    .select("id, seller_id, title, price, seller_label")
+    .select("id, seller_id, title, price, seller_label, status")
     .eq("id", listing.id)
     .maybeSingle();
   if (listingError || !freshListing) {
     dbError(listingError, "read listing for chat");
+    return { conversation: null, error: "That listing is no longer available." };
+  }
+  // Morning deep check 2026-11-30 (L11): a sold or reserved listing
+  // can no longer open a NEW chat — the listing is re-read above,
+  // but only its existence was checked.
+  if (freshListing.status && freshListing.status !== "active") {
     return { conversation: null, error: "That listing is no longer available." };
   }
   if (buyerId === freshListing.seller_id) {
@@ -643,12 +649,19 @@ async function insertMessage(conversationId, row) {
   // used to keep messaging in an existing conversation, because only
   // startConversation checked the block list.
   const conv = await fetchConversation(conversationId);
-  if (conv) {
-    const otherId = conv.buyer_id === senderId ? conv.seller_id : conv.buyer_id;
-    if (otherId && (await isBlockedBetween(senderId, otherId))) {
-      console.error("[PulseMarket] send message: you cannot message this student.");
-      return null;
-    }
+  // Morning deep check 2026-11-30 (H4): fail CLOSED when the
+  // conversation cannot be read or the sender is not a participant
+  // — the old code skipped the checks when conv was null and went
+  // on to insert anyway, leaving the messages RLS policy as the
+  // only backstop.
+  if (!conv || (conv.buyer_id !== senderId && conv.seller_id !== senderId)) {
+    console.error("[PulseMarket] send message: you are not part of this conversation.");
+    return null;
+  }
+  const otherId = conv.buyer_id === senderId ? conv.seller_id : conv.buyer_id;
+  if (otherId && (await isBlockedBetween(senderId, otherId))) {
+    console.error("[PulseMarket] send message: you cannot message this student.");
+    return null;
   }
   // Milestone 19: a student whose verification was rejected AFTER
   // the chat started (or who became flagged) cannot send new
@@ -869,6 +882,16 @@ export async function respondOffer(messageId, decision) {
   const me = await currentUserId();
   if (!me || msg.sender_id === me) {
     dbError("You cannot accept or decline your own offer.", "respond to offer");
+    return false;
+  }
+  // Morning deep check 2026-11-30 (H5): only a participant of the
+  // chat may answer an offer — the old code only refused the sender
+  // themselves, so a third user could accept someone else's offer.
+  // (The respond_offer RPC refuses it too, but the legacy
+  // direct-update path did not.)
+  const conv = await fetchConversation(msg.conversation_id);
+  if (!conv || (conv.buyer_id !== me && conv.seller_id !== me)) {
+    dbError("You are not part of this chat.", "respond to offer");
     return false;
   }
   // A blocked student cannot answer offers in an old chat either:
@@ -1184,6 +1207,13 @@ export async function fetchPickupTickets(conversationId) {
 
 export async function blockUser(blockerId, blockedId) {
   if (!supabase || !blockerId || !blockedId || blockerId === blockedId) return false;
+  // Morning deep check 2026-11-30 (H6): the blocker is always the
+  // signed-in user — a caller-supplied blockerId used to let one
+  // user block on behalf of another. (The blocked_users RLS policy
+  // backstops it, but refuse here first with a plain outcome
+  // instead of a raw database error.)
+  const me = await currentUserId();
+  if (!me || me !== blockerId) return false;
   const { error } = await supabase
     .from("blocked_users")
     .insert({ blocker_id: blockerId, blocked_id: blockedId });
@@ -1196,6 +1226,10 @@ export async function blockUser(blockerId, blockedId) {
 
 export async function unblockUser(blockerId, blockedId) {
   if (!supabase || !blockerId || !blockedId) return false;
+  // Morning deep check 2026-11-30 (H6): same as blockUser — the
+  // unblocker is always the signed-in user.
+  const me = await currentUserId();
+  if (!me || me !== blockerId) return false;
   const { error } = await supabase
     .from("blocked_users")
     .delete()

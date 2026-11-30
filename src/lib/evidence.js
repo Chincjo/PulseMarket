@@ -732,7 +732,11 @@ export async function deleteEvidence(id) {
   // file first — if the row delete then failed, the row survived
   // pointing at a deleted file. An orphaned file is harmless; a
   // dangling pointer is not. A failed file delete is only logged.
-  const { error } = await supabase.from("evidence").delete().eq("id", id);
+  // Morning deep check 2026-11-30 (L15): the delete itself also
+  // filters by the owner's id, so the ownership check above is not
+  // the only thing standing between a direct API call and someone
+  // else's evidence.
+  const { error } = await supabase.from("evidence").delete().eq("id", id).eq("user_id", user.id);
   if (error) throw error;
   const path = storagePathFromUrl(row.url);
   if (path) {

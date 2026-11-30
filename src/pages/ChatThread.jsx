@@ -204,17 +204,23 @@ export default function ChatThread({ verification }) {
     }
     setSending(true);
     setError("");
-    const sent = await sendMessage(id, draft);
-    setSending(false);
-    if (!sent) {
-      // Milestone 19: the lib keeps the plain reason a send was
-      // refused (e.g. the other student is no longer verified) —
-      // show that instead of a generic failure.
-      setError(getLastChatError() || "Could not send the message. Try again.");
-      return;
+    // Morning deep check 2026-11-30 (M12): a thrown send used to
+    // leave `sending` true forever, disabling Send until reload.
+    // handleRespond/handlePickup already use try/finally; match them.
+    try {
+      const sent = await sendMessage(id, draft);
+      if (!sent) {
+        // Milestone 19: the lib keeps the plain reason a send was
+        // refused (e.g. the other student is no longer verified) —
+        // show that instead of a generic failure.
+        setError(getLastChatError() || "Could not send the message. Try again.");
+        return;
+      }
+      setDraft("");
+      refreshMessages();
+    } finally {
+      setSending(false);
     }
-    setDraft("");
-    refreshMessages();
   }
 
   async function handleOffer(e) {
@@ -237,15 +243,21 @@ export default function ChatThread({ verification }) {
     }
     setSending(true);
     setError("");
-    const sent = await sendOffer(id, amount);
-    setSending(false);
-    if (!sent) {
-      setError(getLastChatError() || "Could not send the offer. Try again.");
-      return;
+    // Morning deep check 2026-11-30 (M12): same try/finally as
+    // handleSend above — a thrown offer used to disable Send until
+    // reload.
+    try {
+      const sent = await sendOffer(id, amount);
+      if (!sent) {
+        setError(getLastChatError() || "Could not send the offer. Try again.");
+        return;
+      }
+      setOfferAmount("");
+      setShowOffer(false);
+      refreshMessages();
+    } finally {
+      setSending(false);
     }
-    setOfferAmount("");
-    setShowOffer(false);
-    refreshMessages();
   }
 
   async function handleRespond(messageId, decision) {
@@ -348,10 +360,31 @@ export default function ChatThread({ verification }) {
     }
   }
 
-  if (loading) {
+  // Morning deep check 2026-11-30 (M11): a signed-out visit used
+  // to sit on "Loading…" forever — loading starts true and the load
+  // effect returns early with no user, so nothing ever cleared it.
+  // Gate the spinner on `user` so the sign-in prompt below shows
+  // instead (no setState-in-effect, which the linter flags).
+  if (loading && user) {
     return (
       <div className="space-y-5">
         <p className="text-sm text-neutral-500">Loading chat…</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="space-y-5">
+        <EmptyState
+          title="Sign in to see your chats"
+          body="You need to sign in first."
+          action={
+            <Link to="/signin">
+              <PrimaryButton>Sign in</PrimaryButton>
+            </Link>
+          }
+        />
       </div>
     );
   }

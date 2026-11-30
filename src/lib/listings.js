@@ -945,9 +945,11 @@ export async function createListingRow(row) {
   // A flagged account (5 wrong handoff codes) is under team review:
   // no new listings until the team clears it — the same rule as
   // startConversation in chat.js, and the same as the buyer side
-  // of the order rules. (The database listing trigger does not
-  // check flagged yet — see the Milestone 18 notes — so the app
-  // enforces it here and the trigger is the backstop to add.)
+  // of the order rules. The database listing-insert trigger checks
+  // flagged too (pm_validate_listing_insert, milestone-25 §5, kept
+  // in milestone-28 §5), so a direct API insert is refused as well.
+  // (Morning deep check 2026-11-30: the old comment here said the
+  // trigger did not check flagged yet — it has since milestone-25.)
   if (verification.flagged) {
     throw new Error(
       "Your account is under review — contact support before posting a new listing."
@@ -1344,17 +1346,22 @@ export async function duplicateListing(listing) {
 
 export async function bumpViews(listing) {
   if (!supabase || !listing?.id) return;
-  // Read the live count first: the views number the caller passes
-  // in is whatever the page last rendered, and a crafted call could
-  // pass views=999999 and jump the count in one write. (Two viewers
-  // at the same instant can still lose one increment — views are
-  // cosmetic, not money.)
-  const fresh = await fetchListing(listing.id);
-  const current = fresh?.views ?? listing.views ?? 0;
-  await supabase
-    .from("listings")
-    .update({ views: (current || 0) + 1 })
-    .eq("id", listing.id);
+  // Morning deep check 2026-11-30 (M6): the old read-then-write
+  // was RLS-dead for strangers (the listings UPDATE policy only
+  // permits seller/team/order participants) yet unlimited for the
+  // seller, and two viewers at once lost an increment. The M20
+  // bump_listing_view RPC counts one view per user per listing per
+  // day, server-side. Views are cosmetic: if the RPC is missing
+  // (M20 SQL not run yet) or the bump fails, just skip it — never
+  // fall back to a direct update.
+  try {
+    const { error } = await supabase.rpc("bump_listing_view", {
+      p_listing_id: listing.id,
+    });
+    if (error) throw error;
+  } catch {
+    return;
+  }
 }
 
 // Boost: records the tier and the expiry. No money moves yet — boost
@@ -1365,9 +1372,10 @@ export async function bumpViews(listing) {
 // confirms the payment in /admin, then the boost is applied), so a
 // seller can no longer set a free 72h boost by direct API and renew
 // it forever. The RPC lives in the Milestone 20 SQL; until that SQL
-// runs it does not exist, so fall back to the old direct update —
-// but ONLY when the RPC is missing (PGRST202 / 42883). Any other
-// error is re-thrown. On RPC success the listing is NOT boosted yet:
+// runs it does not exist, so the request is refused instead of
+// falling back to a direct update (the old fallback granted a free
+// boost with no payment — removed in the morning deep check
+// 2026-11-30). Any other error is re-thrown. On RPC success the listing is NOT boosted yet:
 // the plain message says so, and ListingDetail shows it instead of
 // "Boosted until …".
 export async function boostListing(id, tierAmount) {
@@ -1394,20 +1402,16 @@ export async function boostListing(id, tierAmount) {
       code === "42883" ||
       /could not find the function/i.test(message) ||
       /function .*purchase_boost.* does not exist/i.test(message);
-    if (!rpcMissing) throw err;
-    // RPC not switched on yet — the old direct update runs instead.
+    if (rpcMissing) {
+      // Morning deep check 2026-11-30 (M5): the old fallback
+      // granted a FREE boost by direct update whenever the RPC was
+      // missing — no payment, no active-status check, no live-boost
+      // check, and the expiry came from the phone's clock. Refuse
+      // instead; a boost is only ever granted through purchase_boost.
+      throw new Error("Boosts are not switched on yet — the team is setting them up. Try again soon.");
+    }
+    throw err;
   }
-  const boostedUntil = new Date(
-    Date.now() + tier.hours * 60 * 60 * 1000
-  ).toISOString();
-  return updateListing(
-    id,
-    {
-      boost_tier: tier.amount,
-      boosted_until: boostedUntil,
-    },
-    { allowBoost: true }
-  );
 }
 
 // Milestone 20 (M-2): the team's boost queue — pending
@@ -1476,6 +1480,27 @@ export async function confirmBoostPurchase(row) {
     throw new Error(
       "This listing no longer exists — the boost cannot be applied. Refund the buyer if they paid."
     );
+  }
+  // Morning deep check 2026-11-30 (H1): the M26 trigger
+  // pm_apply_paid_boost applies the boost the moment this row is
+  // marked paid — so on the normal first confirm the listing is
+  // ALREADY boosted when it is re-read below, and the old code
+  // threw "Refund the buyer instead" for a boost the seller already
+  // has. If the trigger stamped THIS purchase (boost_applied_at
+  // set), the boost is live and this confirm is done. Only when
+  // this confirm just claimed the row is the stamp read: a
+  // re-confirm of an older paid row falls through to the guards
+  // below, so it can never silently report success for a boost
+  // that has since expired.
+  if (claimed) {
+    const { data: purchaseRow } = await supabase
+      .from("boost_purchases")
+      .select("boost_applied_at")
+      .eq("id", row.id)
+      .maybeSingle();
+    if (purchaseRow?.boost_applied_at) {
+      return true;
+    }
   }
   if (
     listing.boosted_until &&

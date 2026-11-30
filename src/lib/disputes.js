@@ -506,6 +506,28 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     throw new Error("Keep the resolution note under 1,000 characters.");
   }
   const user = await requireOwner();
+  // Morning deep check 2026-11-30: resolving must never unfreeze
+  // money another dispute still holds. The database trigger
+  // unfreezes on a real open→resolved transition (safe — only one
+  // open dispute per order), but the app-side unfreeze below runs
+  // in a separate round-trip: a buyer can file a NEW dispute in
+  // that window, and re-resolving an old ticket (the retry branch)
+  // would unfreeze a freeze that belongs to the newer dispute.
+  // Refuse plainly so the team resolves the still-open one instead.
+  async function assertNoOtherOpenDispute(orderId) {
+    const { data, error } = await supabase
+      .from("disputes")
+      .select("id")
+      .eq("order_id", orderId)
+      .in("status", ["open", "under_review"])
+      .limit(1);
+    if (error) throw error;
+    if ((data || []).length > 0) {
+      throw new Error(
+        "Another dispute is still open for this order — resolve that one first. The money stays frozen until then."
+      );
+    }
+  }
   // Resolving twice used to re-run the unfreeze and write a second
   // 'dispute_resolved' log row for a dispute that was already closed.
   const current = await fetchDisputeDetail(disputeId);
@@ -522,6 +544,7 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       .eq("id", current.order_id)
       .maybeSingle();
     if (ord?.frozen) {
+      await assertNoOtherOpenDispute(current.order_id);
       const { error: unfreezeError } = await supabase
         .from("orders")
         .update({ frozen: false, updated_at: new Date().toISOString() })
@@ -560,6 +583,10 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // Unfreeze the order so the manual release/refund can run. If this
   // fails, throw — the dispute row is already resolved, and the owner
   // can resolve again (the update is idempotent) to retry the unfreeze.
+  // (Morning deep check 2026-11-30: check first that no NEW dispute
+  // was filed in the window after the resolve above — its freeze
+  // belongs to that dispute, not this one.)
+  await assertNoOtherOpenDispute(data.order_id);
   const { error: unfreezeError } = await supabase
     .from("orders")
     .update({ frozen: false, updated_at: new Date().toISOString() })

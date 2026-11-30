@@ -156,8 +156,22 @@ export default function Chat({ verification }) {
         </div>
       ) : null}
 
-      {loading ? (
+      {/* Morning deep check 2026-11-30 (M11): the spinner is gated
+          on `user` — a signed-out visit used to sit on "Loading…"
+          forever, because loading starts true and the load effect
+          returns early with no user. */}
+      {loading && user ? (
         <p className="text-sm text-neutral-500">Loading your chats…</p>
+      ) : !user ? (
+        <EmptyState
+          title="Sign in to see your chats"
+          body="You need to sign in first."
+          action={
+            <Link to="/signin">
+              <PrimaryButton>Sign in</PrimaryButton>
+            </Link>
+          }
+        />
       ) : conversations.length === 0 ? (
         <EmptyState
           title="No conversations yet"

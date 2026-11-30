@@ -341,7 +341,11 @@ export const COUNTRIES = [
     name: "Colombia",
     currency: "COP",
     symbol: "$",
-    ngnRate: 380
+    // Morning deep check 2026-11-30 (H8): was 380 — 1000x too high
+    // (1 COP is about ₦0.38, not ₦380). The database seed already
+    // says 0.38, so held COP orders were refused by the fee-mismatch
+    // trigger: the app priced fees at the wrong rate. Matches the seed.
+    ngnRate: 0.38
   },
   {
     code: "KM",
@@ -768,7 +772,14 @@ export const COUNTRIES = [
     name: "Libya",
     currency: "LYD",
     symbol: "LD",
-    ngnRate: 290
+    // Milestone 29: was 290 — the live rate is about ₦210 per LYD
+    // (Wise mid-market ~222, crawled Nov 22–25, 2026;
+    // exchange-rates.org 208.52, Nov 30, 2026 03:00 UTC). The
+    // database seed says 26, so held LYD orders were refused by
+    // the fee-mismatch trigger: the app priced fees at the wrong
+    // rate. Both sides move to 210 together (see milestone-29.sql
+    // §2) — never change one side alone.
+    ngnRate: 210
   },
   {
     code: "LI",

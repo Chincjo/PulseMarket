@@ -76,6 +76,15 @@ export default function Checkout() {
     setAgreedPrice(null);
     setConversationId(null);
     setConvFailed(false);
+    // Morning deep check 2026-11-30 (M8): the ship-to state and the
+    // payment method belong to THIS listing too — without this, a
+    // buyer who picked "Lagos" and "held" for item A got item B
+    // priced and shipped to Lagos, and "held" stuck on a later
+    // meetup listing. (The fetch below re-sets "held" for
+    // shipping-only listings, and the verification read re-fills
+    // the buyer's own state, so this reset cannot strand one.)
+    setShipToState("");
+    setPaymentMethod("cash");
     fetchListing(listingId)
       .then((row) => {
         if (cancelled) return;
@@ -586,8 +595,17 @@ export default function Checkout() {
             </p>
           ) : null}
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
-            <dt>Total to pay{zone?.teamConfirmed ? " (+ shipping, confirmed by the team)" : ""}</dt>
-            <dd>{formatMoney(total, listingCurrency)}</dd>
+            <dt>
+              Total to pay
+              {zone?.teamConfirmed ? " (+ shipping, confirmed by the team)" : ""}
+              {deliveryMethod === "shipping" && !zone ? " (+ shipping)" : ""}
+            </dt>
+            {/* Morning deep check 2026-11-30 (M9): with no shipping
+                destination chosen the total below excluded shipping
+                entirely, so the bold number read as final. Show "To
+                be confirmed" until a state is picked — the item,
+                service and secure rows above already show their parts. */}
+            <dd>{deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency)}</dd>
           </div>
           {approxInBuyerCurrency !== null ? (
             <div className="flex justify-between text-xs text-neutral-500">

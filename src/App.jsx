@@ -29,6 +29,7 @@ import { fetchVerificationRow, saveVerificationRow } from "./lib/listings";
 import { fetchUnreadCount } from "./lib/notifications";
 import { runAutoReleaseCheck, runReservationExpirySweep } from "./lib/autoRelease";
 import { AuthProvider, useAuth } from "./lib/auth";
+import { OWNER_EMAIL } from "./lib/payments";
 
 const TABS = [
   { to: "/", label: "Home", icon: "⌂" },
@@ -314,7 +315,14 @@ function Shell() {
   // 2) Account created but student verification not submitted yet — or
   // submitted and rejected, so the student is sent back to submit again:
   // the verification form only — still no bottom nav, no home page, no Sell.
-  if (!verification || verification.status === "rejected") {
+  // Morning deep check 2026-11-30 (M2): the OWNER bypasses this gate.
+  // If the owner's own verification row ever lapses, they could not
+  // open /admin to fix anything — including approving verifications.
+  // This only opens the app shell: Admin.jsx still refuses non-owners,
+  // and every privileged action (listing, order, release) is still
+  // refused server-side unless the verification row is approved.
+  const isOwner = user?.email === OWNER_EMAIL;
+  if (!isOwner && (!verification || verification.status === "rejected")) {
     return (
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
@@ -333,7 +341,8 @@ function Shell() {
   // here: the old plain screen never mounted Verify, so the replace
   // flow was unreachable dead code. The server-checked verification
   // is seeded in so the page never flashes the submit form first.
-  if (verification.status !== "approved") {
+  // (The owner bypass above applies here too — see branch 2.)
+  if (!isOwner && verification.status !== "approved") {
     return (
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">

@@ -130,7 +130,13 @@ export default function Wallet() {
         </div>
       )}
 
-      {currencies.length === 0 ? (
+      {/* Morning deep check 2026-11-30: while the wallet is still
+          loading, show a loading line — the old code flashed a big
+          ₦0 total first, which reads as "your money is gone". The
+          ₦0 empty state below only shows once the read has settled. */}
+      {loading ? (
+        <p className="text-sm text-neutral-500">Loading wallet…</p>
+      ) : currencies.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
           <p className="text-3xl font-bold">{formatMoney(0, "NGN")}</p>
           <p className="text-xs text-neutral-500">Total balance</p>

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSettings, saveSettings } from "../lib/store";
 import { inputCls } from "../components/ui";
-import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { fetchBlockedIds } from "../lib/chat";
 import {
@@ -41,7 +40,6 @@ export default function Settings({ applyAppearance }) {
   // are the display fallback until then.
   const [serverPrefs, setServerPrefs] = useState(null);
   const [prefsNote, setPrefsNote] = useState("");
-  const [chatNote, setChatNote] = useState("");
 
   // The old line here always said "Blocked users: none", even after
   // the student blocked someone in a chat. Read the real list.
@@ -108,39 +106,6 @@ export default function Settings({ applyAppearance }) {
     setSettings(next);
     saveSettings(next);
     applyAppearance(next);
-  }
-
-  // The verified-only chat toggle is enforced server-side (Milestone 5):
-  // the value lives on the verifications row so it follows the student to
-  // any phone. The device copy in pm-settings stays as the fallback.
-  // The toggle flips at once, but if the server save fails the toggle
-  // rolls back and says so — the old code only logged the failure,
-  // so the switch could show ON while the server still had it OFF.
-  async function toggleVerifiedOnlyChat() {
-    const prev = settings.verifiedOnlyChat;
-    const next = !prev;
-    setChatNote("");
-    update({ verifiedOnlyChat: next });
-    if (supabase && user) {
-      // Night deep check 2026-11-29: the update used to match 0 rows
-      // (no verification row yet) and return no error — the toggle
-      // stayed ON locally while the server stored nothing. Read the
-      // matched row back: nothing matched means nothing was saved.
-      const { data, error } = await supabase
-        .from("verifications")
-        .update({ chat_verified_only: next })
-        .eq("user_id", user.id)
-        .select("user_id");
-      if (error || !data || data.length === 0) {
-        console.error("[PulseMarket] save verified-only chat:", error?.message || "no verification row");
-        update({ verifiedOnlyChat: prev });
-        setChatNote(
-          error
-            ? "That setting could not be saved on the server — it is back to how it was. Check your connection and try again."
-            : "That setting needs a verification record first — finish verification, then set it again."
-        );
-      }
-    }
   }
 
   function toggleNotif(key) {
@@ -268,16 +233,13 @@ export default function Settings({ applyAppearance }) {
 
       <section className="space-y-3">
         <h2 className="font-bold">Privacy & safety</h2>
-        <label className="flex items-center justify-between text-sm">
-          Only verified people can message me
-          <input
-            type="checkbox"
-            checked={settings.verifiedOnlyChat}
-            onChange={toggleVerifiedOnlyChat}
-            className="h-5 w-5 accent-[#7d5027]"
-          />
-        </label>
-        {chatNote ? <p className="text-sm text-neutral-500">{chatNote}</p> : null}
+        {/* Milestone 29: the "Only verified people can message me"
+            toggle is gone — it was dead. The chat gate already
+            requires BOTH sides approved + unflagged for any chat
+            activity (verificationGateRefusal), so the toggle
+            promised nothing extra and its value was never read.
+            The verifications.chat_verified_only column stays in the
+            database (locked on resubmit by SQL) — UI removal only. */}
         <p className="text-sm text-neutral-500">
           Blocked users:{" "}
           {blockedCount === null

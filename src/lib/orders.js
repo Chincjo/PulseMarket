@@ -932,6 +932,33 @@ async function legacyReleaseOrder(order, user) {
   if (!allowed) {
     throw new Error("Only the buyer or the PulseMarket team can release this order.");
   }
+  // Morning deep check 2026-11-30: this legacy path has NO 48h
+  // check. A buyer or the team may release any time (that is the
+  // rule), but the SYSTEM caller (auto-release, email only, no user
+  // id) stands in for the seller's 48h window — and the only 48h
+  // gate then was the device clock in autoRelease.js, which a seller
+  // could set ahead. Refuse a system release unless the SERVER
+  // clock says 48h have passed since delivery, and fail closed
+  // when the server clock cannot be read.
+  if (!user?.id) {
+    let serverNowMs = null;
+    try {
+      const { data, error } = await supabase.rpc("pm_server_now");
+      if (!error && data) {
+        const ms = new Date(data).getTime();
+        if (!Number.isNaN(ms)) serverNowMs = ms;
+      }
+    } catch {
+      serverNowMs = null;
+    }
+    if (serverNowMs === null) {
+      throw new Error("Auto-release needs the server clock — try again when you are back online.");
+    }
+    const deliveredAt = order.delivered_at ? new Date(order.delivered_at).getTime() : NaN;
+    if (Number.isNaN(deliveredAt) || serverNowMs - deliveredAt < 48 * 60 * 60 * 1000) {
+      throw new Error("The 48 hours after delivery are not up yet — the money releases automatically once they are.");
+    }
+  }
   // Milestone 8 advance: part of the shipping fee may already sit in
   // the seller's available bucket. Release only what is still held,
   // so the seller is never paid the advance twice — same math as the

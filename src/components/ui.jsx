@@ -28,7 +28,8 @@ export function EmptyState({ title, body, action }) {
 export function PrimaryButton({ children, className = "", ...props }) {
   return (
     <button
-      className={`inline-flex items-center justify-center rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${className}`}
+      type="button"
+      className={`inline-flex items-center justify-center rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     >
       {children}
@@ -39,7 +40,8 @@ export function PrimaryButton({ children, className = "", ...props }) {
 export function GhostButton({ children, className = "", ...props }) {
   return (
     <button
-      className={`inline-flex items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold dark:border-neutral-700 ${className}`}
+      type="button"
+      className={`inline-flex items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
       {...props}
     >
       {children}

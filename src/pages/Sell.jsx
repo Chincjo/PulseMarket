@@ -14,7 +14,7 @@
 // until the whole form is valid. Milestone 13 adds the same rules as
 // database CHECK constraints, so a listing cannot be slipped in by
 // bypassing this form.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
@@ -75,6 +75,12 @@ export default function Sell({ verification }) {
   const [spot, setSpot] = useState("");
   const [published, setPublished] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  // Morning deep check 2026-11-30 (H1): synchronous double-tap
+  // guard for publish() — the `publishing` state only disables the
+  // button after React re-renders, so two fast taps could both run
+  // the debt gate, photo upload and createListingRow. A ref flips
+  // in the same tick (same pattern as Checkout's reservingRef).
+  const publishingRef = useRef(false);
   const [error, setError] = useState("");
 
   // Milestone 25: the listing belongs to the seller's verified
@@ -210,8 +216,11 @@ export default function Sell({ verification }) {
   async function publish() {
     // Busy guard first: the button only disables after re-render,
     // so two fast taps used to run publish twice — photos uploaded
-    // twice and two identical listings created.
-    if (publishing) return;
+    // twice and two identical listings created. The ref flips in the
+    // same tick, so the second tap sees it immediately. It is set
+    // below, after validation and before the first await — a tap
+    // that fails validation never sets it, so it can be retried.
+    if (publishing || publishingRef.current) return;
     setError("");
     // Defence in depth: never publish an incomplete listing, even if the
     // button state and this check ever disagree.
@@ -232,6 +241,7 @@ export default function Sell({ verification }) {
       setError("Your country is not set. Please finish verification first.");
       return;
     }
+    publishingRef.current = true;
     setPublishing(true);
     try {
       // Debt gate (Milestone 19): a seller who still owes money
@@ -272,6 +282,7 @@ export default function Sell({ verification }) {
         setError(msg || "Could not publish your listing. Check your connection and try again.");
       }
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
     }
   }

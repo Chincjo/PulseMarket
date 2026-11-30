@@ -208,6 +208,7 @@ export default function SignIn() {
             </p>
           ) : null}
           <PrimaryButton
+            type="submit"
             className="w-full"
             disabled={busy || !newPassword || !newConfirm}
           >
@@ -256,6 +257,7 @@ export default function SignIn() {
           </p>
         ) : null}
         <PrimaryButton
+          type="submit"
           className="w-full"
           disabled={busy || !email.trim() || !password}
         >

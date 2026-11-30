@@ -52,9 +52,10 @@ const SYSTEM_CALLER = { email: OWNER_EMAIL };
 // clock. A seller who set their clock >48h ahead and opened the
 // app could release themselves early, before the buyer had 48h to
 // inspect or raise an issue. The money-moving paths below now use
-// server time (pm_server_now(), supabase/milestone-26.sql) when it
-// exists and fall back to the device clock only until that SQL has
-// run. The countdown display (autoReleaseDue with no second
+// server time (pm_server_now(), supabase/milestone-26.sql) only.
+// Morning deep check 2026-11-30: when the server clock cannot be
+// read, both sweeps STOP instead of falling back to the device
+// clock. The countdown display (autoReleaseDue with no second
 // argument) still uses the device clock — display only, no money.
 async function fetchServerNowMs() {
   try {
@@ -154,7 +155,16 @@ export async function runAutoReleaseCheck(user) {
 
   // Server time for the due check (see fetchServerNowMs above):
   // the 48h window must not be measured on the phone's clock.
+  // Morning deep check 2026-11-30: when the server clock cannot
+  // be read, STOP — the old code fell back to the phone's clock,
+  // and a seller who set their clock ahead could release
+  // themselves early. The next hourly run retries; the money is
+  // safer waiting.
   const serverNowMs = await fetchServerNowMs();
+  if (serverNowMs === null) {
+    console.error("[PulseMarket] auto-release check: server time unavailable — skipping this run.");
+    return result;
+  }
 
   for (const order of orders || []) {
     if (order.status !== "delivered") continue;
@@ -182,7 +192,7 @@ export async function runAutoReleaseCheck(user) {
       });
       continue;
     }
-    if (!autoReleaseDue(order, serverNowMs ?? Date.now()).due) continue;
+    if (!autoReleaseDue(order, serverNowMs).due) continue;
     try {
       await releaseOrder(order.id, SYSTEM_CALLER);
       result.released.push(order.code);
@@ -259,9 +269,17 @@ export async function runReservationExpirySweep(user) {
 
   // Server time for the 48h cutoff (see fetchServerNowMs above):
   // the expiry window must not be measured on the phone's clock.
+  // Morning deep check 2026-11-30: same fail-closed rule as the
+  // release check above — a fast clock used to cancel the other
+  // party's reserved order early, and the sweep has no server-side
+  // backstop.
   const serverNowMs = await fetchServerNowMs();
+  if (serverNowMs === null) {
+    console.error("[PulseMarket] reservation sweep: server time unavailable — skipping this run.");
+    return result;
+  }
   const cutoff =
-    (serverNowMs ?? Date.now()) - RESERVATION_EXPIRY_HOURS * 60 * 60 * 1000;
+    serverNowMs - RESERVATION_EXPIRY_HOURS * 60 * 60 * 1000;
   for (const order of orders || []) {
     if (order.status !== "reserved") continue;
     if (!order.created_at) continue;
