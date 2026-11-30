@@ -555,9 +555,13 @@ export default function ChatThread({ verification }) {
           onChange={(e) => setDraft(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
           placeholder="Write a message…"
           maxLength={MAX_MESSAGE_LENGTH}
-          disabled={isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}
+          // Night deep check 2026-11-29: the box used to stay enabled
+          // for an unverified viewer even though the banner above
+          // says only verified people can chat — typing then failed
+          // on send. Disable it until verification is approved.
+          disabled={!verification || isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}
         />
-        <PrimaryButton type="submit" disabled={sending || !draft.trim() || isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}>
+        <PrimaryButton type="submit" disabled={sending || !draft.trim() || !verification || isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}>
           Send
         </PrimaryButton>
       </form>

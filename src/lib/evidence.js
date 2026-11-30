@@ -345,8 +345,24 @@ function contentTypeFor(ext, mediaType) {
   return ext === "mp4" ? "video/mp4" : "video/webm";
 }
 
-async function toBlob(fileOrBlob) {
+async function toBlob(fileOrBlob, mediaType) {
   if (typeof fileOrBlob === "string") {
+    // Night deep check 2026-11-29: this used to fetch() ANY string,
+    // so a direct caller could pass an https:// link to a video or
+    // photo on the web and upload it as "evidence" — a downloaded
+    // clip of the right length earned a verified tick and satisfied
+    // the delivery / dispute money gates, breaking the in-app
+    // camera-only rule (handoff.js and shipping.js already refuse
+    // anything that is not a data:image: URL). Only a data: URL
+    // captured in the app may come through as a string.
+    const prefix = mediaType === "photo" ? "data:image/" : "data:video/";
+    if (!fileOrBlob.startsWith(prefix)) {
+      throw new Error(
+        mediaType === "photo"
+          ? "Take a photo with the in-app camera first."
+          : "Record a video in the app first."
+      );
+    }
     const res = await fetch(fileOrBlob);
     return res.blob();
   }
@@ -499,7 +515,7 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
     throw new Error("Only the seller can record this evidence.");
   }
 
-  const blob = await toBlob(fileOrBlob);
+  const blob = await toBlob(fileOrBlob, mediaType);
   // A giant file stalls the upload and the storage bill — refuse it
   // plainly instead of uploading for minutes and failing.
   if (blob && blob.size > (mediaType === "photo" ? 10 : 100) * 1024 * 1024) {
@@ -636,14 +652,22 @@ export async function fetchMyEvidence(userId, { before } = {}) {
     .select("*")
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch my evidence");
     return [];
   }
-  const rows = data || [];
-  rows.hasMore = rows.length === 100;
+  // Night deep check 2026-11-29: `lte` (not `lt`) so a row stamped
+  // in the same instant as the cursor is not skipped for ever —
+  // the boundary row comes back twice, so dedupe by id here.
+  const seen = new Set();
+  const rows = (data || []).filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
+  rows.hasMore = (data || []).length === 100;
   return rows;
 }
 

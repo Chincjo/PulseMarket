@@ -205,13 +205,21 @@ export async function fetchRatingsForSeller(sellerId, { before } = {}) {
     .select("*")
     .eq("rated_id", sellerId)
     .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch ratings for seller");
     return [];
   }
-  const rows = data || [];
+  // Night deep check 2026-11-29: `lte` (not `lt`) so a rating
+  // stamped in the same instant as the cursor is not skipped for
+  // ever — the boundary row comes back twice, so dedupe by id here.
+  const seen = new Set();
+  const rows = (data || []).filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
   if (rows.length === 0) return [];
   const raterIds = [...new Set(rows.map((r) => r.rater_id).filter(Boolean))];
   const labels = {};

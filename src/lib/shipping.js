@@ -107,12 +107,18 @@ async function updateOrder(id, patch) {
 async function recordLedgerMove(order, moves) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const actor = (await currentUser())?.id || order.buyer_id;
+  // Night deep check 2026-11-29: ledger rows written here used to
+  // carry no currency, so a USD/GHS order's advance or refund
+  // relied entirely on the milestone-27 database backstop to stamp
+  // the right currency — and landed as NGN if that SQL had not run.
+  // Write the order's currency like orders.js does.
   const rows = moves.map((m) => ({
     order_id: order.id,
     user_id: m.userId,
     bucket: m.bucket,
     kind: m.kind,
     amount: m.amount,
+    currency: order.currency || "NGN",
     note: m.note || null,
     created_by: actor,
   }));
@@ -529,7 +535,7 @@ export async function submitShippingProof(
       shipped.shipping_advance_released || (await advanceAlreadyReleased(order.id)) > 0;
     if (alreadyAdvanced) {
       advanceReleased = true;
-      reason = `Proof recorded — the 50% shipping advance (${advanceAmount.toLocaleString("en-NG")} naira) was already in your available balance. The rest is released when the buyer confirms delivery.`;
+      reason = `Proof recorded — the 50% shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) was already in your available balance. The rest is released when the buyer confirms delivery.`;
     } else {
       try {
         await recordLedgerMove(shipped, [
@@ -549,7 +555,7 @@ export async function submitShippingProof(
           },
         ]);
         advanceReleased = true;
-        reason = `Proof complete — 50% of the shipping fee (${advanceAmount.toLocaleString("en-NG")} naira) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+        reason = `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
       } catch (err) {
         if (err?.code === "23505") {
           // Another device paid the advance a moment ago — but a
@@ -561,7 +567,7 @@ export async function submitShippingProof(
           // tracking page (which then reports the half-move plainly).
           if ((await advanceAlreadyReleased(order.id)) > 0) {
             advanceReleased = true;
-            reason = `Proof complete — 50% of the shipping fee (${advanceAmount.toLocaleString("en-NG")} naira) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+            reason = `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
           } else {
             advancePending = true;
             reason =
@@ -676,13 +682,13 @@ export async function retryShippingAdvance(orderId) {
     return {
       order: withoutDeliveryPin((await readOrder(orderId)) || order),
       advanceReleased: true,
-      reason: `The 50% shipping advance (${advanceAmount.toLocaleString("en-NG")} naira) is in your available balance. The tracking page will show it once the database update is run.`,
+      reason: `The 50% shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) is in your available balance. The tracking page will show it once the database update is run.`,
     };
   }
   return {
     order: withoutDeliveryPin((await readOrder(orderId)) || order),
     advanceReleased: true,
-    reason: `Proof complete — 50% of the shipping fee (${advanceAmount.toLocaleString("en-NG")} naira) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
+    reason: `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
   };
 }
 
@@ -1257,12 +1263,14 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       );
     }
     note =
-      `Seller fault: the buyer gets ${total} naira back (the full total — item price + shipping + fees). ` +
+      // Night deep check 2026-11-29: the note used to say "naira"
+      // with raw amounts even on a USD/GHS order.
+      `Seller fault: the buyer gets ${formatMoney(total, order.currency || "NGN")} back (the full total — item price + shipping + fees). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to seller fault first. `
         : "") +
       (advance > 0
-        ? `The seller owes the ${advance} naira shipping advance back — it is recorded as a debt on the seller's wallet until they settle it, and the seller pays the return shipping.`
+        ? `The seller owes the ${formatMoney(advance, order.currency || "NGN")} shipping advance back — it is recorded as a debt on the seller's wallet until they settle it, and the seller pays the return shipping.`
         : `No shipping advance was ever released, so the seller owes nothing back. The seller pays the return shipping.`);
   } else {
     const moves = [
@@ -1300,11 +1308,13 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       throw err;
     }
     note =
-      `Buyer fault: the buyer gets the item price back only (${itemPrice} naira). ` +
+      // Night deep check 2026-11-29: the note used to say "naira"
+      // with raw amounts even on a USD/GHS order.
+      `Buyer fault: the buyer gets the item price back only (${formatMoney(itemPrice, order.currency || "NGN")}). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to buyer fault first. `
         : "") +
-      `The seller keeps the shipping advance${advance > 0 ? ` (${advance} naira)` : ""} and the rest of the shipping fee, and the buyer pays the return shipping.`;
+      `The seller keeps the shipping advance${advance > 0 ? ` (${formatMoney(advance, order.currency || "NGN")})` : ""} and the rest of the shipping fee, and the buyer pays the return shipping.`;
   }
 
   // Record how the return was proven, so the team can audit it
@@ -1454,6 +1464,10 @@ export async function recordSellerDebt(orderId, amount, note) {
       bucket: "available",
       kind: "debt",
       amount: -owed,
+      // Night deep check 2026-11-29: same currency fix as
+      // recordLedgerMove above — a debt with no currency reads as
+      // NGN in the per-currency wallet sums.
+      currency: order.currency || "NGN",
       note: note || `Seller debt for order ${order.code}`,
       // Milestone 22: the team records the debt, so the team is the
       // actor — the old code blamed the buyer (see recordLedgerMove).

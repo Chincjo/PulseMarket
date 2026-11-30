@@ -110,6 +110,11 @@ export default function Admin() {
   // Which openDispute() call is the latest — an older call that
   // lands late must not overwrite the dispute now on screen.
   const disputeRequest = useRef(0);
+  // Night deep check 2026-11-29: `busyAction` (state) only disables
+  // the buttons AFTER a re-render, so a fast double-tap fired the
+  // same team action twice. This ref is the synchronous entry guard
+  // — handlers below take it first and release it in `finally`.
+  const actionRef = useRef("");
   const [loadingDispute, setLoadingDispute] = useState(false);
   // Orders already nudged once this visit — a nudge sends a real
   // notification, so the button must not send it twice.
@@ -323,6 +328,8 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
+    if (actionRef.current) return;
+    actionRef.current = `cancel-paid-${order.id}`;
     setBusyAction(`cancel-paid-${order.id}`);
     try {
       await cancelOrder(order.id, user);
@@ -331,6 +338,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not cancel this order.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -349,6 +357,8 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
+    if (actionRef.current) return;
+    actionRef.current = `boost-${row.id}`;
     setBusyAction(`boost-${row.id}`);
     try {
       await confirmBoostPurchase(row);
@@ -357,6 +367,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not confirm this boost.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -385,6 +396,8 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
+    if (actionRef.current) return;
+    actionRef.current = `refund-${order.id}`;
     setBusyAction(`refund-${order.id}`);
     try {
       const { note } = await refundHeldOrder(order.id, user);
@@ -393,14 +406,25 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not refund this order.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
 
   // Locked handoff: 5 wrong codes bricked the meetup, so the held
   // money can neither be delivered nor released. Unlocking resets
-  // the attempt count; it does not unflag the buyer.
+  // the attempt count; it does not unflag the buyer. Confirm first:
+  // one stray tap used to reset the lock with no warning.
   async function handleUnlockHandoff(order) {
+    if (
+      !window.confirm(
+        `Unlock the handoff for order ${order.code}? The buyer gets 5 fresh tries at the seller code.`
+      )
+    ) {
+      return;
+    }
+    if (actionRef.current) return;
+    actionRef.current = `unlock-${order.id}`;
     setError("");
     setNotice("");
     setBusyAction(`unlock-${order.id}`);
@@ -411,6 +435,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not unlock this handoff.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -600,6 +625,8 @@ export default function Admin() {
   // money move. reconcileOrder() re-runs the matching idempotent
   // action — the money is never moved twice.
   async function handleReconcile(order) {
+    if (actionRef.current) return;
+    actionRef.current = `reconcile-${order.id}`;
     setError("");
     setNotice("");
     setBusyAction(`reconcile-${order.id}`);
@@ -610,6 +637,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not reconcile this order.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }

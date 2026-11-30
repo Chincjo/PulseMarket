@@ -375,7 +375,12 @@ export async function saveVerificationRow(userId, rec) {
     student_id: isOrdinary ? null : rec.studentId,
     student_email: isOrdinary ? null : rec.studentEmail || null,
     country: isOrdinary ? rec.country : "Nigeria",
-    currency: rec.currency || "NGN",
+    // Night deep check 2026-11-29: a student row used to save
+    // whatever currency the caller passed, unchecked — a crafted
+    // call could price a Nigerian student's listings in USD. Only
+    // ordinary rows carry a country-mapped currency; students are
+    // always NGN.
+    currency: isOrdinary ? rec.currency || "NGN" : "NGN",
     full_name: isOrdinary ? rec.fullName : null,
     face_photo_url: isOrdinary ? rec.facePhotoUrl || null : null,
     gov_id_front_url: isOrdinary ? rec.govIdFrontUrl || null : null,

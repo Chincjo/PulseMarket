@@ -128,6 +128,37 @@ async function requireDisputeEvidence(orderId, buyerId, minCreatedAt = null) {
   );
 }
 
+// Night deep check 2026-11-29: the Dispute page's "video ready"
+// check used to count ANY verified dispute video on the order —
+// including the seller's, or one already used for a resolved
+// report — and then fileDispute refused the send. Mirror the
+// fileDispute gate here (buyer's video, recorded after the last
+// resolved dispute on this order) so the page only promises what
+// the send can do. Returns { ready, lastResolvedAt }.
+export async function fetchDisputeVideoReady(orderId, buyerId) {
+  if (!supabase || !orderId) return { ready: false, lastResolvedAt: null };
+  let lastResolvedAt = null;
+  const { data: resolved } = await supabase
+    .from("disputes")
+    .select("resolved_at")
+    .eq("order_id", orderId)
+    .eq("status", "resolved")
+    .order("resolved_at", { ascending: false })
+    .limit(1);
+  lastResolvedAt = resolved?.[0]?.resolved_at || null;
+  const rows = await fetchEvidenceForOrder(orderId);
+  const ready = (rows || []).some(
+    (r) =>
+      r.kind === "dispute" &&
+      r.verified === true &&
+      (!buyerId || r.user_id === buyerId) &&
+      (!lastResolvedAt ||
+        (r.created_at &&
+          new Date(r.created_at).getTime() > new Date(lastResolvedAt).getTime()))
+  );
+  return { ready, lastResolvedAt };
+}
+
 export async function fileDispute(orderId, { category, explanation, email }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");

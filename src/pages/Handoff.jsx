@@ -337,7 +337,7 @@ export default function Handoff() {
               </p>
               {qrUrl && (
                 <div className="mt-3 flex justify-center">
-                  <img src={qrUrl} alt={`QR code for seller code ${status.code}`} className="h-60 w-60 rounded-xl border border-neutral-200 bg-white p-2 dark:border-neutral-800" />
+                  <img src={qrUrl} alt="QR code for the seller code" className="h-60 w-60 rounded-xl border border-neutral-200 bg-white p-2 dark:border-neutral-800" />
                 </div>
               )}
               <p className="mt-2 text-xs text-neutral-500">

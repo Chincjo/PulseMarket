@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { autoReleaseDue } from "../lib/autoRelease";
+import { handoffComplete } from "../lib/handoff";
 import { fetchListing } from "../lib/listings";
 import { fetchEvidenceForOrderChecked } from "../lib/evidence";
 import {
@@ -442,13 +443,36 @@ export default function OrderDetail() {
         )}
         {isBuyer && ["held", "shipped"].includes(order.status) && (
           <>
+            {/* Night deep check 2026-11-29: the button used to stay
+                live when the tap could never succeed — a shipping
+                order still in 'held' (delivery needs 'shipped'
+                first), or a meetup whose handoff is not complete.
+                Disable it and say why, instead of a wasted tap and
+                a refused error. */}
             <PrimaryButton
               className="w-full py-3"
-              disabled={busy !== "" || unboxingMissing || order.frozen}
+              disabled={
+                busy !== "" ||
+                unboxingMissing ||
+                order.frozen ||
+                (order.delivery_method === "shipping" && order.status === "held") ||
+                (order.delivery_method === "meetup" && !handoffComplete(order))
+              }
               onClick={() => run("delivered", () => confirmDelivery(order.id, user.id))}
             >
               {busy === "delivered" ? "Saving…" : "Confirm delivery — I received the item"}
             </PrimaryButton>
+            {order.delivery_method === "shipping" && order.status === "held" && (
+              <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+                This order has not shipped yet — delivery can only be confirmed once the seller ships it.
+              </p>
+            )}
+            {order.delivery_method === "meetup" && !handoffComplete(order) && (
+              <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+                Finish the handoff first — scan the seller code and take handover photos on the{" "}
+                <Link to={`/handoff/${order.id}`} className="font-semibold text-brown underline">Handoff page</Link>, then confirm delivery here.
+              </p>
+            )}
             {evidenceFailed && (
               <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
                 Could not check your unboxing video — the check itself failed.{" "}

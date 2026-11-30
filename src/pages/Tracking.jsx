@@ -506,9 +506,18 @@ export default function Tracking() {
         <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Journey</h2>
           {lastCheckpoint ? (
-            <p className="mt-2 inline-block rounded-full bg-brown px-3 py-1 text-sm font-semibold text-white">
-              In Transit — Last stop: {lastCheckpoint.location || CHECKPOINT_LABELS[lastCheckpoint.status] || lastCheckpoint.status}, {timeAgo(lastCheckpoint.created_at)}
-            </p>
+            // Night deep check 2026-11-29: this used to say "In
+            // Transit" even after the order was delivered or
+            // released, because it never checked the order status.
+            ["delivered", "released"].includes(order.status) ? (
+              <p className="mt-2 inline-block rounded-full bg-brown px-3 py-1 text-sm font-semibold text-white">
+                Delivered — Last stop: {lastCheckpoint.location || CHECKPOINT_LABELS[lastCheckpoint.status] || lastCheckpoint.status}, {timeAgo(lastCheckpoint.created_at)}
+              </p>
+            ) : (
+              <p className="mt-2 inline-block rounded-full bg-brown px-3 py-1 text-sm font-semibold text-white">
+                In Transit — Last stop: {lastCheckpoint.location || CHECKPOINT_LABELS[lastCheckpoint.status] || lastCheckpoint.status}, {timeAgo(lastCheckpoint.created_at)}
+              </p>
+            )
           ) : order.status === "shipped" ? (
             <p className="mt-2 text-sm text-neutral-500">
               Shipped — waiting for the first stop update from the seller.

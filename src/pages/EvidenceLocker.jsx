@@ -439,7 +439,13 @@ export default function EvidenceLocker() {
       if (hasMoreOrders && orders.length > 0) {
         const last = orders[orders.length - 1];
         const rows = await fetchMyOrders(user.id, { before: last.created_at });
-        setOrders((prev) => [...prev, ...(rows || [])]);
+        // Night deep check 2026-11-29: dedupe by id, like the
+        // evidence page below — the `lte` cursor returns the
+        // boundary row again, so it used to render twice.
+        setOrders((prev) => {
+          const seen = new Set(prev.map((o) => o.id));
+          return [...prev, ...(rows || []).filter((o) => !seen.has(o.id))];
+        });
         setHasMoreOrders(rows?.hasMore === true);
         const listingIds = [...new Set((rows || []).map((o) => o.listing_id).filter(Boolean))];
         if (listingIds.length > 0) {

@@ -615,13 +615,23 @@ export async function fetchMessages(conversationId, { before } = {}) {
     .select("*")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false });
-  if (before) query = query.lt("created_at", before);
+  if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(500);
   if (error) {
     dbError(error, "fetch messages");
     return [];
   }
-  const rows = (data || []).reverse();
+  // Night deep check 2026-11-29: `lte` (not `lt`) so a message
+  // stamped in the same instant as the cursor is not skipped for
+  // ever — the boundary row comes back twice, so dedupe by id here.
+  const seen = new Set();
+  const rows = (data || [])
+    .filter((r) => {
+      if (seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    })
+    .reverse();
   rows.hasMore = (data || []).length === 500;
   return rows;
 }

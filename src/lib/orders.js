@@ -25,8 +25,8 @@
 //     Milestone 12) cannot be confirmed or released until the team
 //     resolves it.
 import { supabase } from "./supabase";
-import { feeBreakdown } from "./fees";
-import { fetchVerificationRowChecked, updateListing } from "./listings";
+import { feeBreakdown, formatMoney } from "./fees";
+import { fetchListing, fetchVerificationRowChecked, updateListing } from "./listings";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
@@ -233,6 +233,17 @@ export async function createOrder({
 }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!listing || !buyerId) throw new Error("Missing listing or buyer.");
+  // Night deep check 2026-11-29: the listing used to be trusted
+  // exactly as the caller passed it — a stale copy could charge an
+  // old higher price after the seller lowered it, or order a
+  // listing that was already reserved. Re-read the row first, like
+  // startConversation does in chat.js; the order-insert trigger is
+  // the backstop, but a stale read must never reach it.
+  const freshListing = await fetchListing(listing.id);
+  if (!freshListing) {
+    throw new Error("Could not check this item — try again.");
+  }
+  listing = freshListing;
   if (listing.seller_id === buyerId) {
     throw new Error("You cannot buy your own listing.");
   }
@@ -1343,9 +1354,11 @@ export async function refundHeldOrder(orderId, user) {
     }
   }
   return closeOut(
-    `Refunded — the buyer gets ${refundToBuyer} naira back (item + shipping; the fees stay with PulseMarket). The listing is active again.` +
+    // Night deep check 2026-11-29: the note used to say "naira"
+    // with a raw amount even on a USD/GHS order.
+    `Refunded — the buyer gets ${formatMoney(refundToBuyer, order.currency || "NGN")} back (item + shipping; the fees stay with PulseMarket). The listing is active again.` +
       (advance > 0
-        ? ` The seller owes the ${advance} naira shipping advance back.`
+        ? ` The seller owes the ${formatMoney(advance, order.currency || "NGN")} shipping advance back.`
         : "")
   );
 }
@@ -1510,11 +1523,15 @@ export async function fetchStuckMoneyOrders(user) {
     const page = orders || [];
     if (page.length === 0) break;
     const ids = page.map((o) => o.id);
-    const { data: legs } = await supabase
+    const { data: legs, error: legsError } = await supabase
       .from("wallet_ledger")
       .select("order_id, kind, bucket")
       .in("order_id", ids)
       .in("kind", ["hold", "release", "refund"]);
+    // Night deep check 2026-11-29: a failed legs read used to fall
+    // through as "no legs", so the team saw "all clear" when the
+    // read had actually failed. Fail loudly instead.
+    if (legsError) throw legsError;
     const kindsByOrder = new Map();
     for (const row of legs || []) {
       if (!kindsByOrder.has(row.order_id)) kindsByOrder.set(row.order_id, new Set());
@@ -1611,11 +1628,14 @@ export async function reconcileOrder(orderId, user) {
       note: "Cash orders hold no money — there is nothing to reconcile.",
     };
   }
-  const { data: legs } = await supabase
+  const { data: legs, error: legsError } = await supabase
     .from("wallet_ledger")
     .select("kind, bucket")
     .eq("order_id", order.id)
     .in("kind", ["hold", "release", "refund"]);
+  // Night deep check 2026-11-29: a failed legs read used to fall
+  // through as "no half-finished move" — fail loudly instead.
+  if (legsError) throw legsError;
   const has = (kind, bucket) =>
     (legs || []).some((r) => r.kind === kind && r.bucket === bucket);
   // SQL review 2026-11-28 (M3): a `paid` order carrying a refund
@@ -1806,7 +1826,9 @@ export async function cancelOrder(orderId, user, opts = {}) {
       order.id,
       userId,
       "paid_order_cancelled",
-      `Manual return — order ${order.code} was paid (₦${Number(order.total || 0).toLocaleString("en-NG")}) and cancelled by ${isTeam ? "the PulseMarket team" : isBuyer ? "the buyer" : "the seller"}. The team returns the transfer to the buyer by hand.`
+      // Night deep check 2026-11-29: the log used to say ₦ with a
+      // raw amount even on a USD/GHS order.
+      `Manual return — order ${order.code} was paid (${formatMoney(order.total, order.currency || "NGN")}) and cancelled by ${isTeam ? "the PulseMarket team" : isBuyer ? "the buyer" : "the seller"}. The team returns the transfer to the buyer by hand.`
     );
   }
   // Night deep check 2026-11-28: a RESERVED order cancelled by hand

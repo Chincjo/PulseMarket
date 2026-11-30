@@ -23,7 +23,7 @@ import {
   uploadEvidence,
   useSignedEvidenceUrls,
 } from "../lib/evidence";
-import { DISPUTE_CATEGORIES, fetchMyOpenDisputeForOrder, fileDispute } from "../lib/disputes";
+import { DISPUTE_CATEGORIES, fetchDisputeVideoReady, fetchMyOpenDisputeForOrder, fileDispute } from "../lib/disputes";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
 const DISPUTE_RULE = EVIDENCE_RULES.dispute;
@@ -51,6 +51,12 @@ export default function Dispute() {
   // fallback until then.
   const signedEvidenceUrls = useSignedEvidenceUrls(evidence.map((e) => e.url));
   const [existingTicket, setExistingTicket] = useState(null);
+  // Night deep check 2026-11-29: whether a dispute video the
+  // send can actually use exists — the buyer's own verified video,
+  // recorded after the last resolved report (see
+  // fetchDisputeVideoReady in lib/disputes.js). Counting any video
+  // on the order used to say "ready" and then the send was refused.
+  const [videoReady, setVideoReady] = useState(false);
   const [category, setCategory] = useState(DISPUTE_CATEGORIES[0]);
   const [explanation, setExplanation] = useState("");
   const [email, setEmail] = useState("");
@@ -90,13 +96,15 @@ export default function Dispute() {
     setLoading(true);
     setError("");
     try {
-      const [foundOrder, rows, open] = await Promise.all([
+      const [foundOrder, rows, open, video] = await Promise.all([
         fetchOrder(orderId),
         fetchEvidenceForOrder(orderId),
         fetchMyOpenDisputeForOrder(orderId, user.id),
+        fetchDisputeVideoReady(orderId, user.id),
       ]);
       setOrder(foundOrder);
       setEvidence(rows || []);
+      setVideoReady(video?.ready === true);
       if (open) setExistingTicket(open.ticket_id);
     } catch (err) {
       setError(err?.message || "Could not load this order.");
@@ -303,10 +311,10 @@ export default function Dispute() {
   // the button, so the student is not left tapping "Send report"
   // only to be refused. The server-side checks in fileDispute stay
   // as the backstop: a packing or unboxing video does NOT count
-  // here, only a verified dispute video does.
-  const hasVerifiedDisputeVideo = evidence.some(
-    (r) => r.kind === "dispute" && r.verified === true
-  );
+  // here, only a verified dispute video does — and it must be the
+  // buyer's own, recorded after the last resolved report (see
+  // videoReady above, loaded in load()).
+  const hasVerifiedDisputeVideo = videoReady;
   const explanationOk = explanation.trim().length >= 20;
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const canSend = explanationOk && emailValid && hasVerifiedDisputeVideo;

@@ -48,6 +48,23 @@ function applyAppearance(s) {
   root.setAttribute("data-bg", s.background);
 }
 
+// Night deep check 2026-11-29: an unknown URL used to silently
+// render Home, so a mistyped order link landed the buyer on the
+// home page with no explanation.
+function NotFound() {
+  return (
+    <div className="py-10 text-center">
+      <h1 className="text-2xl font-bold">Page not found</h1>
+      <p className="mt-2 text-sm text-neutral-500">
+        That link does not lead anywhere in PulseMarket — check the address and try again.
+      </p>
+      <Link to="/" className="mt-4 inline-block rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white">
+        Back to home
+      </Link>
+    </div>
+  );
+}
+
 function Shell() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
@@ -383,7 +400,7 @@ function Shell() {
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
           <Route path="/settings" element={<Settings applyAppearance={applyAppearance} />} />
           <Route path="/verify" element={<Verify onVerified={setVerification} />} />
-          <Route path="*" element={<Home user={user} verification={verification} />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
 
         <footer className="mt-12 border-t border-neutral-200 pt-6 text-sm text-neutral-500 dark:border-neutral-800">
