@@ -841,6 +841,25 @@ export default function Verify({ onVerified, initialVerification }) {
     }
     setReplacing(true);
     try {
+      // Morning deep check 2026-12-01 (m27): check the server row
+      // first, like the face-photo flow below — only a row still
+      // 'pending review' may replace. A failed check refuses
+      // plainly instead of looking like a first-timer, and an
+      // approved or rejected row is refused instead of swapping
+      // photos on a row the team has already decided.
+      const checked = await fetchVerificationRowChecked(user.id);
+      if (checked.failed || !checked.row) {
+        setReplaceError("Could not check your verification — check your connection and try again.");
+        return;
+      }
+      if (checked.row.status !== "pending review") {
+        setReplaceError(
+          checked.row.status === "approved"
+            ? "Your verification is already approved — nothing to replace."
+            : "Your verification is no longer under review — submit again from the form instead."
+        );
+        return;
+      }
       const photoPaths = await replaceVerificationPhotos(
         user.id,
         replaceFrontFile,
@@ -1017,10 +1036,16 @@ export default function Verify({ onVerified, initialVerification }) {
         </div>
       );
     }
-    // Under review (or any status that is not approved or rejected):
-    // plain waiting state, no way into the app from here, and no
-    // second submit — the team already has this one. "Check again"
-    // asks the server in case they have approved it since.
+    // Under review: plain waiting state, no way into the app from
+    // here, and no second submit — the team already has this one.
+    // "Check again" asks the server in case they have approved it
+    // since.
+    // Morning deep check 2026-12-01 (m26): this used to render for
+    // ANY status that was not approved or rejected — an unknown
+    // status (a stale device copy, a new server value) showed as
+    // "under review". Only the statuses the code actually uses
+    // ('pending review', set on submit and on replace) get the
+    // waiting screen; anything else gets a plain error below.
     // Milestone 19 (Decision 2): a student still waiting CAN
     // replace their ID photos — e.g. they realised the first ones
     // were blurry. The new photos go up first and the server swaps
@@ -1030,7 +1055,39 @@ export default function Verify({ onVerified, initialVerification }) {
     // replace_face_verification_photos RPC.
     // A rejected student does NOT land here: they fall through to
     // the form below and submit again with new photos.
-    if (saved.status !== "rejected") {
+    // Morning deep check 2026-12-01 (m26): an unknown status is not
+    // "under review" — say so plainly and offer a re-check instead
+    // of showing the waiting screen for a state nobody recognises.
+    if (
+      saved.status !== "approved" &&
+      saved.status !== "rejected" &&
+      saved.status !== "pending review"
+    ) {
+      return (
+        <div className="space-y-4 pt-4">
+          <h1 className="text-2xl font-bold">We could not tell the state of your verification</h1>
+          <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
+            <p>
+              Your verification is in a state we do not recognise — it is not approved, rejected
+              or under review. Your details are safe; the team has not lost them.
+            </p>
+            <p className="mt-2 text-neutral-500">
+              Check again, or email the PulseMarket team at pulsemarketsupport@gmail.com and tell
+              them your account email.
+            </p>
+          </div>
+          <PrimaryButton className="w-full" disabled={checking} onClick={checkStatus}>
+            {checking ? "Checking…" : "Check again"}
+          </PrimaryButton>
+          {checkNote ? (
+            <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+              {checkNote}
+            </p>
+          ) : null}
+        </div>
+      );
+    }
+    if (saved.status === "pending review") {
       return (
         <div className="space-y-4 pt-4">
           <h1 className="text-2xl font-bold">Your verification is under review</h1>

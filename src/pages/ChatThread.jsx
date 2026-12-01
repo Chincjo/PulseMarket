@@ -61,6 +61,13 @@ export default function ChatThread({ verification }) {
   const [hasOpenOrder, setHasOpenOrder] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  // Morning deep check 2026-12-01 (m8): a failed fetch is not "not
+  // found" — a network blip used to show "Chat not found". Keep the
+  // two apart so a failure gets a retry instead of a dead end.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [messagesError, setMessagesError] = useState("");
+  // Re-run the load effect (retry button below).
+  const [retryTick, setRetryTick] = useState(0);
   const [draft, setDraft] = useState("");
   const [offerAmount, setOfferAmount] = useState("");
   const [showOffer, setShowOffer] = useState(false);
@@ -88,6 +95,16 @@ export default function ChatThread({ verification }) {
   // rewrote the read timestamp on every 10s tick, even with nothing new.
   const loadRunning = useRef(false);
   const lastMarkedId = useRef(null);
+  // Morning deep check 2026-12-01 (M1/m7): synchronous one-tick
+  // guards. The `sending` / `respondingId` / `savingPickup` state
+  // flags only disable buttons AFTER a re-render, so two taps in
+  // the same tick both passed and the lib 2s throttle only stamps
+  // lastSendAt after the insert resolves — duplicates landed.
+  // These refs are checked-and-set before the await and cleared
+  // in finally. Cap/throttle values are unchanged.
+  const sendRef = useRef(false);
+  const respondRef = useRef(false);
+  const pickupRef = useRef(false);
 
   const isParticipant =
     conversation &&
@@ -113,7 +130,10 @@ export default function ChatThread({ verification }) {
           conv = await fetchConversation(id);
         } catch {
           if (!cancelled) {
-            setNotFound(true);
+            // Morning deep check 2026-12-01 (m8): a throw is a
+            // failed fetch, not a missing chat — show the retry
+            // state, not "Chat not found".
+            setLoadFailed(true);
             setLoading(false);
           }
           return;
@@ -124,22 +144,39 @@ export default function ChatThread({ verification }) {
           setLoading(false);
           return;
         }
-        // A transient fetch failure above sets notFound — clear it
-        // on a good fetch, or one bad poll latches "Chat not found"
+        // A transient fetch failure above sets loadFailed — clear
+        // it on a good fetch, or one bad poll latches the error
         // forever even after later polls succeed.
         setNotFound(false);
+        setLoadFailed(false);
         setConversation(conv);
-        setLoading(false);
-        if (conv.buyer_id !== user.id && conv.seller_id !== user.id) return;
-        const [msgs, tks, blocked] = await Promise.all([
-          fetchMessages(id),
-          fetchPickupTickets(id),
-          fetchBlockedIds(user.id),
-        ]);
-        if (cancelled) return;
-        setMessages(msgs);
-        setTickets(tks);
-        setBlockedIds(blocked);
+        if (conv.buyer_id !== user.id && conv.seller_id !== user.id) {
+          setLoading(false);
+          return;
+        }
+        // Morning deep check 2026-12-01 (m8): this Promise.all used
+        // to have no catch, and loading was cleared before it
+        // finished, so a failed messages read flashed "No messages
+        // yet". Loading now clears only after the messages read
+        // settles, and a failure shows a retry note instead.
+        try {
+          const [msgs, tks, blocked] = await Promise.all([
+            fetchMessages(id),
+            fetchPickupTickets(id),
+            fetchBlockedIds(user.id),
+          ]);
+          if (cancelled) return;
+          setMessages(msgs);
+          setTickets(tks);
+          setBlockedIds(blocked);
+          setMessagesError("");
+        } catch {
+          if (!cancelled) {
+            setMessagesError("Could not load the messages — check your connection and try again.");
+          }
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
         // Milestone 19: when the viewer is the BUYER, ask whether
         // the seller is still verified. The check is skipped for
         // the seller's own view (the note is buyer-only) and an
@@ -180,7 +217,7 @@ export default function ChatThread({ verification }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [user, id]);
+  }, [user, id, retryTick]);
 
   async function refreshMessages() {
     // Milestone 20 (APP-13): a failed refresh after a send must
@@ -202,6 +239,10 @@ export default function ChatThread({ verification }) {
       setError(`Message is too long — keep it under ${MAX_MESSAGE_LENGTH} characters.`);
       return;
     }
+    // Morning deep check 2026-12-01 (M1): synchronous ref guard —
+    // see sendRef above.
+    if (sendRef.current) return;
+    sendRef.current = true;
     setSending(true);
     setError("");
     // Morning deep check 2026-11-30 (M12): a thrown send used to
@@ -219,6 +260,7 @@ export default function ChatThread({ verification }) {
       setDraft("");
       refreshMessages();
     } finally {
+      sendRef.current = false;
       setSending(false);
     }
   }
@@ -241,6 +283,11 @@ export default function ChatThread({ verification }) {
       setError(`Offer is too high — keep it under ${formatMoney(offerCap, conversation?.listing_currency || "NGN")}.`);
       return;
     }
+    // Morning deep check 2026-12-01 (M1): same shared synchronous
+    // guard as handleSend — one ref for both, so a message and an
+    // offer cannot race each other in the same tick either.
+    if (sendRef.current) return;
+    sendRef.current = true;
     setSending(true);
     setError("");
     // Morning deep check 2026-11-30 (M12): same try/finally as
@@ -256,6 +303,7 @@ export default function ChatThread({ verification }) {
       setShowOffer(false);
       refreshMessages();
     } finally {
+      sendRef.current = false;
       setSending(false);
     }
   }
@@ -265,7 +313,11 @@ export default function ChatThread({ verification }) {
     // the second call failed (offer no longer pending), showing a
     // misleading "Could not update the offer" error for a tap that
     // had already worked.
-    if (respondingId) return;
+    // Morning deep check 2026-12-01 (m7): synchronous ref guard —
+    // the state-only respondingId let two taps in the same tick
+    // both pass (see respondRef above).
+    if (respondingId || respondRef.current) return;
+    respondRef.current = true;
     setRespondingId(messageId);
     setError("");
     try {
@@ -282,6 +334,7 @@ export default function ChatThread({ verification }) {
       if (conv) setConversation(conv);
       refreshMessages();
     } finally {
+      respondRef.current = false;
       setRespondingId(null);
     }
   }
@@ -316,9 +369,11 @@ export default function ChatThread({ verification }) {
       setError("Pick a date within the next 90 days.");
       return;
     }
-    // No busy guard before: a double-tap saved the same pickup twice
-    // (there is no uniqueness rule on pickup_tickets).
-    if (savingPickup) return;
+    // Morning deep check 2026-12-01 (m7): synchronous ref guard —
+    // the state-only savingPickup let two taps in the same tick
+    // save the same pickup twice (see pickupRef above).
+    if (savingPickup || pickupRef.current) return;
+    pickupRef.current = true;
     setSavingPickup(true);
     setError("");
     try {
@@ -332,6 +387,7 @@ export default function ChatThread({ verification }) {
       setTime("");
       setShowPickup(false);
     } finally {
+      pickupRef.current = false;
       setSavingPickup(false);
     }
   }
@@ -383,6 +439,30 @@ export default function ChatThread({ verification }) {
             <Link to="/signin">
               <PrimaryButton>Sign in</PrimaryButton>
             </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  // Morning deep check 2026-12-01 (m8): a failed fetch gets its
+  // own retry state — it is not "Chat not found". Only a first
+  // load with no conversation on screen takes the full-screen
+  // retry; a failed later poll shows the small note below instead
+  // of blanking a chat that is already open.
+  if (loadFailed && !conversation) {
+    return (
+      <div className="space-y-5">
+        <EmptyState
+          title="Could not load this chat"
+          body="Check your connection and try again — the chat is still there."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => setRetryTick((t) => t + 1)}>Try again</PrimaryButton>
+              <Link to="/chat">
+                <GhostButton>Back to chats</GhostButton>
+              </Link>
+            </div>
           }
         />
       </div>
@@ -493,6 +573,22 @@ export default function ChatThread({ verification }) {
       ) : null}
 
       {error ? <p className="text-sm font-semibold text-red-700">{error}</p> : null}
+      {loadFailed ? (
+        <p className="text-sm text-neutral-500">
+          Could not refresh this chat — check your connection. It will try again on its own.
+        </p>
+      ) : null}
+
+      {/* Morning deep check 2026-12-01 (m8): a failed messages
+          read shows a retry note instead of "No messages yet". */}
+      {messagesError ? (
+        <p className="text-sm text-neutral-500">
+          {messagesError}{" "}
+          <button type="button" className="font-semibold text-brown underline" onClick={() => setRetryTick((t) => t + 1)}>
+            Try again
+          </button>
+        </p>
+      ) : null}
 
       {/* Messages */}
       <div className="space-y-3">

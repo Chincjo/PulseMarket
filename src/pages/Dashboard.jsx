@@ -253,6 +253,15 @@ export default function Dashboard() {
           <p className="text-xs text-neutral-500">Active value</p>
         </div>
       </div>
+      {/* Morning deep check 2026-12-01 (m37): the tiles above count
+          only the loaded page, while the list below says "Showing
+          the first N listings" — without this note the tiles read as
+          full totals. */}
+      {hasMoreListings && (
+        <p className="text-xs text-neutral-500">
+          Totals above cover the {listings.length} listings shown — load more below for the rest.
+        </p>
+      )}
 
       <h2 className="text-lg font-bold">My orders</h2>
       {loading ? (
@@ -340,22 +349,27 @@ export default function Dashboard() {
                   </div>
                 </div>
               </div>
+              {/* Morning deep check 2026-12-01 (m38): every action
+                  button is disabled while any action is running —
+                  before, only the busy listing's buttons were
+                  disabled, so tapping another listing's button mid-
+                  action silently did nothing. */}
               <div className="mt-2 flex flex-wrap gap-2 pl-1">
                 <GhostButton onClick={() => setEditingId(editingId === d.id ? null : d.id)}>
                   {editingId === d.id ? "Close edit" : "Edit"}
                 </GhostButton>
-                <GhostButton onClick={() => duplicate(d)} disabled={busyId === d.id}>
+                <GhostButton onClick={() => duplicate(d)} disabled={busyId !== null}>
                   {busyId === d.id ? "Duplicating…" : "Duplicate"}
                 </GhostButton>
                 {d.status === "active" ? (
                   <>
-                    <GhostButton disabled={busyId === d.id} onClick={() => setStatus(d, "reserved")}>Mark reserved</GhostButton>
-                    <GhostButton disabled={busyId === d.id} onClick={() => setStatus(d, "sold")}>Mark sold</GhostButton>
+                    <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "reserved")}>Mark reserved</GhostButton>
+                    <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "sold")}>Mark sold</GhostButton>
                   </>
                 ) : (
-                  <GhostButton disabled={busyId === d.id} onClick={() => reactivate(d)}>Back to active</GhostButton>
+                  <GhostButton disabled={busyId !== null} onClick={() => reactivate(d)}>Back to active</GhostButton>
                 )}
-                <GhostButton disabled={busyId === d.id} onClick={() => remove(d)}>Delete</GhostButton>
+                <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>
               </div>
               {editingId === d.id ? (
                 <div className="mt-2">

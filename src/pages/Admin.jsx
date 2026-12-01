@@ -41,6 +41,7 @@ import {
   resolveDispute,
 } from "../lib/disputes";
 import {
+  BOOST_TIERS,
   confirmBoostPurchase,
   fetchBoostRequests,
   fetchPendingVerifications,
@@ -61,6 +62,22 @@ function timeAgo(iso) {
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
   return new Date(iso).toLocaleDateString("en-NG");
+}
+
+// Morning deep check 2026-12-01 (m6): a boost request's tier
+// field is a tier AMOUNT (500 / 1000 — see confirmBoostPurchase),
+// but a tier label stored in the same field used to be coerced
+// through formatMoney into ₦0. Show the tier's label when the
+// amount matches a tier, the amount when it is a plain number,
+// and the stored text as-is otherwise — never ₦0 for a label.
+function boostRequestLabel(row) {
+  const raw = row?.boost_tier ?? row?.tier ?? row?.amount ?? row?.tier_amount ?? null;
+  if (raw == null || raw === "") return "Boost";
+  const tier = BOOST_TIERS.find((t) => t.amount === Number(raw));
+  if (tier) return tier.label;
+  const num = Number(raw);
+  if (Number.isFinite(num)) return formatMoney(num, "NGN");
+  return String(raw);
 }
 
 // Milestone 19, Decision 3 — fixed rejection reasons for the
@@ -284,12 +301,17 @@ export default function Admin() {
     if (!selectedId) return;
     // Entry guard: the button only disables after a re-render, so
     // a double-tap (or Enter while resolving) ran resolve twice.
-    if (resolving) return;
+    // Morning deep check 2026-12-01 (M2): the state-only guard is
+    // now backed by the shared synchronous actionRef, like the
+    // refund/cancel/boost handlers below.
+    if (resolving || actionRef.current) return;
+    actionRef.current = `resolve-${selectedId}`;
     // Milestone 20 (APP-16): a resolution note is required — the
     // team must say how a dispute was decided. The lib refuses a
     // note under 5 characters too; this stops the click early with
     // the same plain words.
     if (resolutionNote.trim().length < 5) {
+      actionRef.current = "";
       setError("Write a short note saying how this was resolved (at least 5 characters).");
       return;
     }
@@ -307,6 +329,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not resolve this dispute.");
     } finally {
+      actionRef.current = "";
       setResolving(false);
     }
   }
@@ -509,6 +532,11 @@ export default function Admin() {
     ) {
       return;
     }
+    // Morning deep check 2026-12-01 (M2): synchronous actionRef
+    // guard — this handler had no entry guard at all, so a fast
+    // double-tap approved twice.
+    if (actionRef.current) return;
+    actionRef.current = `approved-${row.user_id}`;
     setError("");
     setNotice("");
     setBusyAction(`approved-${row.user_id}`);
@@ -520,6 +548,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not update this verification.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -538,7 +567,10 @@ export default function Admin() {
     if (!rejectFor || !rejectReason) return;
     // Entry guard: the button only disables after a re-render, so
     // a double-tap rejected the same student twice.
-    if (busyAction) return;
+    // Morning deep check 2026-12-01 (M2): the state-only busyAction
+    // check is now backed by the shared synchronous actionRef.
+    if (actionRef.current) return;
+    actionRef.current = `rejected-${rejectFor.user_id}`;
     setError("");
     setNotice("");
     setBusyAction(`rejected-${rejectFor.user_id}`);
@@ -575,6 +607,7 @@ export default function Admin() {
           : err?.message || "Could not update this verification."
       );
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -589,7 +622,10 @@ export default function Admin() {
   async function handleNudgeBuyer(order) {
     // Entry guard: the button only disables after a re-render, so
     // a double-tap sent the same nudge notification twice.
-    if (busyAction) return;
+    // Morning deep check 2026-12-01 (M2): the state-only busyAction
+    // check is now backed by the shared synchronous actionRef.
+    if (actionRef.current) return;
+    actionRef.current = `nudge-${order.id}`;
     setError("");
     setNotice("");
     setBusyAction(`nudge-${order.id}`);
@@ -617,6 +653,7 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not send the nudge.");
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -947,24 +984,47 @@ export default function Admin() {
                           <p className="mt-1 text-sm text-neutral-500">No evidence on this order.</p>
                         ) : (
                           <ul className="mt-1 space-y-1">
-                            {selectedEvidence.map((item) => (
+                            {selectedEvidence.map((item) => {
+                              // Morning deep check 2026-12-01 (m5):
+                              // the link used to fall back to the raw
+                              // stored URL while the signed URL was
+                              // still minting (or had failed) — the
+                              // stored URL stops working once the
+                              // evidence bucket goes private. No link
+                              // renders until a signed URL exists; a
+                              // mint that fell back to the stored URL
+                              // shows an error instead of a dead link.
+                              const signedUrl = signedEvidenceUrls.get(item.url);
+                              const mintFailed = signedUrl != null && signedUrl === item.url;
+                              return (
                               <li key={item.id} className="text-sm">
-                                <a
-                                  href={signedEvidenceUrls.get(item.url) || item.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="font-semibold text-brown-dark underline"
-                                >
-                                  {item.kind} — {item.media_type}
-                                  {item.media_type === "video" ? ` · ${item.duration_seconds ?? "?"}s` : ""}
-                                </a>{" "}
+                                {signedUrl && !mintFailed ? (
+                                  <a
+                                    href={signedUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="font-semibold text-brown-dark underline"
+                                  >
+                                    {item.kind} — {item.media_type}
+                                    {item.media_type === "video" ? ` · ${item.duration_seconds ?? "?"}s` : ""}
+                                  </a>
+                                ) : mintFailed ? (
+                                  <span className="font-semibold text-red-600">
+                                    {item.kind} — {item.media_type} · link could not be made — reopen this dispute to try again
+                                  </span>
+                                ) : (
+                                  <span className="font-semibold text-neutral-500">
+                                    {item.kind} — {item.media_type} · preparing a secure link…
+                                  </span>
+                                )}{" "}
                                 <span className="text-xs text-neutral-500">
                                   {item.verified ? "Verified ✓" : `Not verified — ${item.verified_reason || ""}`}
                                   {" · "}
                                   {timeAgo(item.created_at)}
                                 </span>
                               </li>
-                            ))}
+                              );
+                            })}
                           </ul>
                         )}
 
@@ -1137,9 +1197,7 @@ export default function Admin() {
                   >
                     <span className="font-bold">{r.listing_id || "Listing"}</span>
                     {" · "}
-                    {r.boost_tier ?? r.tier ?? r.amount
-                      ? formatMoney(r.boost_tier ?? r.tier ?? r.amount, "NGN")
-                      : "Boost"}
+                    {boostRequestLabel(r)}
                     {" · "}
                     {timeAgo(r.created_at)}
                     <div className="mt-2">

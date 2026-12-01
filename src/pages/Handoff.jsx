@@ -129,14 +129,22 @@ export default function Handoff() {
     try {
       const updated = await fn();
       if (updated) setOrder(updated);
-      const st = await getHandoffStatus(orderId);
-      setStatus(st);
-      if (st?.code) {
-        try {
-          setQrUrl(await QRCode.toDataURL(st.code, { width: 240, margin: 1 }));
-        } catch {
-          setQrUrl("");
+      // Morning deep check 2026-12-01 (m36): the status refresh is
+      // best-effort — a failed refresh used to report as if the
+      // action itself had failed, overwriting a success. The action
+      // above already ran; a stale status is fixed by the next load.
+      try {
+        const st = await getHandoffStatus(orderId);
+        setStatus(st);
+        if (st?.code) {
+          try {
+            setQrUrl(await QRCode.toDataURL(st.code, { width: 240, margin: 1 }));
+          } catch {
+            setQrUrl("");
+          }
         }
+      } catch {
+        // Refresh failed — the action itself succeeded.
       }
       setNotice("Done.");
     } catch (err) {
@@ -167,10 +175,20 @@ export default function Handoff() {
     setBusy("photo");
     try {
       const dataUrl = await fileToDataUrl(file);
-      setMyPhotoPreview(dataUrl);
       await uploadHandoffPhoto(orderId, role, dataUrl);
-      const st = await getHandoffStatus(orderId);
-      setStatus(st);
+      // Morning deep check 2026-12-01 (m35): the preview used to be
+      // set before the upload, so it stayed on screen after a
+      // failed save — set it only once the upload succeeds.
+      setMyPhotoPreview(dataUrl);
+      // Morning deep check 2026-12-01 (m36): the status refresh is
+      // best-effort — a failed refresh must not report the saved
+      // photo as a failure.
+      try {
+        const st = await getHandoffStatus(orderId);
+        setStatus(st);
+      } catch {
+        // Refresh failed — the photo itself saved.
+      }
       setNotice("Photo saved.");
     } catch (err) {
       setError(err?.message || "Could not save the photo. Try again.");
@@ -303,11 +321,20 @@ export default function Handoff() {
 
       {complete && !locked && (
         <section className="rounded-2xl border border-brown bg-brown-soft p-4">
-          <h2 className="text-lg font-bold">Handoff complete — money can now be released</h2>
+          {/* Morning deep check 2026-12-01 (m34): the banner used to
+              promise a money release unconditionally — but a cash
+              order has no held money. Vary it by payment method. */}
+          <h2 className="text-lg font-bold">
+            {order.payment_method === "cash"
+              ? "Handoff complete"
+              : "Handoff complete — money can now be released"}
+          </h2>
           <p className="mt-1 text-sm">
             The code was scanned, both photos were taken and both sides
-            confirmed. The buyer can now confirm delivery and release the
-            held money to the seller.
+            confirmed.{" "}
+            {order.payment_method === "cash"
+              ? "You paid cash face to face, so there is no held money to release."
+              : "The buyer can now confirm delivery and release the held money to the seller."}
           </p>
           <div className="mt-3">
             <Link to={`/order/${order.id}`}>

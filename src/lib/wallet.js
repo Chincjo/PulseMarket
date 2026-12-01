@@ -9,12 +9,14 @@ function dbError(err, where) {
   return null;
 }
 
-// Morning deep check 2026-11-28: the same reads as getBalances /
-// fetchLedger, but the caller can tell a FAILED read apart from an
-// empty wallet. The old functions returned 0 / [] on ANY error, so
-// a network blip or a missing table made a funded wallet look
-// empty — and a seller could think they had nothing to withdraw.
-// Wallet.jsx uses these; other callers keep the lenient versions.
+// Morning deep check 2026-11-28: these reads let the caller tell a
+// FAILED read apart from an empty wallet. The old lenient versions
+// returned 0 / [] on ANY error, so a network blip or a missing table
+// made a funded wallet look empty — and a seller could think they
+// had nothing to withdraw. Wallet.jsx uses these; the lenient
+// versions were deleted in the morning deep check 2026-12-01
+// (no live callers left) so no future caller can silently show ₦0
+// for a funded wallet.
 //
 // Night deep check 2026-11-29: balances are PER CURRENCY. The old
 // code summed every ledger row into one ₦ number — a $100 held
@@ -78,59 +80,17 @@ export async function getBalancesChecked(userId) {
   return { balances: { byCurrency }, failed: false };
 }
 
-export async function getBalances(userId) {
-  // Same per-currency shape as getBalancesChecked; Wallet.jsx uses
-  // the checked version. Kept for any other caller — the old flat
-  // { held, available } shape mixed currencies into one ₦ number.
-  const { balances } = await getBalancesChecked(userId);
-  return balances;
-}
-
 // Newest first, at most 200 rows per page. Pass `before` (a
 // created_at value from the last row) to fetch the next page —
 // without it a student with more than 200 ledger rows silently
-// sees only the newest 200. The returned array carries `hasMore`
-// (true when a full page came back, so another page may exist).
-// Night deep check 2026-11-29: the cursor is `created_at <= before`
-// (not `<`), because paired ledger legs are written in one insert
-// and share a timestamp — a strict `<` skipped the second leg of a
-// move when it landed on the page boundary. Callers dedupe by id,
-// so the overlap row is never shown twice.
-export async function fetchLedger(userId, { before } = {}) {
-  if (!supabase || !userId) return [];
-  let query = supabase
-    .from("wallet_ledger")
-    .select("*, orders(code)")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
-  const { data, error } = await query.limit(200);
-  if (error) {
-    dbError(error, "fetch wallet ledger");
-    return [];
-  }
-  const rows = (data || []).map((row) => ({
-    id: row.id,
-    orderId: row.order_id,
-    orderCode: row.orders?.code || null,
-    userId: row.user_id,
-    bucket: row.bucket,
-    kind: row.kind,
-    amount: row.amount,
-    // Night deep check 2026-11-29: the currency used to be dropped
-    // here, so every ledger row rendered as ₦ even on a USD order.
-    currency: row.currency || "NGN",
-    note: row.note,
-    createdAt: row.created_at,
-  }));
-  rows.hasMore = (data || []).length === 200;
-  return rows;
-}
-
-// Morning deep check 2026-11-28: checked version of fetchLedger —
-// the caller can tell a failed read apart from an empty ledger
-// (the plain version returns [] on error).
+// sees only the newest 200. The returned object carries `rows` and
+// `failed`, and `rows.hasMore` is true when a full page came back,
+// so another page may exist. Night deep check 2026-11-29: the
+// cursor is `created_at <= before` (not `<`), because paired ledger
+// legs are written in one insert and share a timestamp — a strict
+// `<` skipped the second leg of a move when it landed on the page
+// boundary. Callers dedupe by id, so the overlap row is never
+// shown twice.
 export async function fetchLedgerChecked(userId, { before } = {}) {
   if (!supabase || !userId) return { rows: [], failed: true };
   let query = supabase

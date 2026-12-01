@@ -73,6 +73,18 @@ function fileToDataUrl(file) {
   });
 }
 
+// Morning deep check 2026-12-01 (m22): the same image check
+// Verify.jsx uses — an SVG passes an "image/*" accept but is XML,
+// not a photo, and a file with no image type is not a photo either.
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"];
+function isImageFile(f) {
+  if (!f) return false;
+  const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".svg")) return false;
+  if (f.type) return f.type.startsWith("image/") && f.type !== "image/svg+xml";
+  return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
 function Check({ done, label, hint }) {
   return (
     <li className="flex items-start gap-2 text-sm">
@@ -230,6 +242,21 @@ export default function Tracking() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id]);
 
+  // Morning deep check 2026-12-01 (m23): what each action means
+  // for the money, shown when the lib returns no reason or note
+  // of its own.
+  const ACTION_NOTICES = {
+    pin: "Delivery confirmed — the held money is released to the seller.",
+    proof: "Shipping proof submitted.",
+    advance: "Shipping advance released — 50% of the shipping fee is in your available balance.",
+    checkpoint: "Stop added.",
+    rider: "Rider details saved.",
+    return: "Return opened — the PulseMarket team will review it.",
+    "resolve-seller": "Return resolved — full refund to the buyer.",
+    "resolve-buyer": "Return resolved — item price refunded to the buyer.",
+    "reject-return": "Return rejected — the order carries on as normal.",
+  };
+
   async function run(action, fn, onDone) {
     // Entry guard: `busy` only disables the buttons AFTER a
     // re-render, so two taps in the same tick (or two different
@@ -244,6 +271,10 @@ export default function Tracking() {
       if (result?.order) setOrder(result.order);
       if (result?.reason) setNotice(result.reason);
       else if (result?.note) setNotice(result.note);
+      // Morning deep check 2026-12-01 (m23): a bare "Done." said
+      // nothing about what just happened to the money — each
+      // action names its own outcome when the lib returns none.
+      else if (ACTION_NOTICES[action]) setNotice(ACTION_NOTICES[action]);
       else setNotice("Done.");
       if (onDone) onDone(result);
       await load();
@@ -260,6 +291,14 @@ export default function Tracking() {
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
       setError("That photo is too big — keep photos under 10MB.");
+      e.target.value = "";
+      return;
+    }
+    // Morning deep check 2026-12-01 (m22): size alone is not a
+    // photo check — accept="image/*" lets an SVG or a renamed
+    // non-image through. Refuse those before reading the file.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
       e.target.value = "";
       return;
     }
@@ -484,11 +523,20 @@ export default function Tracking() {
               <PrimaryButton
                 className="w-full py-3"
                 disabled={busy !== "" || !riderName.trim() || !riderPhone.trim()}
-                onClick={() =>
+                onClick={() => {
+                  // Morning deep check 2026-12-01 (m21): the rider
+                  // phone was saved with only .trim(), while the
+                  // driver phone on this page is regex-checked —
+                  // use the same check here so a bad number never
+                  // reaches the buyer as a "call rider" link.
+                  if (!/^\+?[0-9][0-9 ()-]{6,14}$/.test(riderPhone.trim())) {
+                    setError("That rider phone number does not look right.");
+                    return;
+                  }
                   run("rider", () =>
                     updateRiderDetails(order.id, { riderName: riderName.trim(), riderPhone: riderPhone.trim() })
-                  )
-                }
+                  );
+                }}
               >
                 {busy === "rider" ? "Saving…" : order.rider_name ? "Update rider details" : "Save rider details"}
               </PrimaryButton>
@@ -502,7 +550,13 @@ export default function Tracking() {
       )}
 
       {/* ---- Interstate: checkpoint stops timeline, no map ---- */}
-      {isInterstate && order.delivery_method === "shipping" && (
+      {/* Morning deep check 2026-12-01 (m24): isInterstate is true
+          whenever the listing failed to load (isSameCity needs the
+          listing), so a failed listing fetch used to mislabel a
+          same-city order as interstate. The Journey section renders
+          only once the listing has loaded; until then it says the
+          journey is unknown. */}
+      {listing && isInterstate && order.delivery_method === "shipping" && (
         <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Journey</h2>
           {lastCheckpoint ? (
@@ -532,6 +586,19 @@ export default function Tracking() {
             live map. Delivery time depends on the transport and the distance — ask the seller
             in chat if you need a date.
           </p>
+        </section>
+      )}
+
+      {!listing && isInterstate && order.delivery_method === "shipping" && (
+        <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <h2 className="text-lg font-bold">Journey</h2>
+          <p className="mt-2 text-sm text-neutral-500">
+            Could not load the item for this order, so the journey is unknown right now — the
+            order may be same-city or interstate.
+          </p>
+          <div className="mt-3">
+            <GhostButton onClick={() => load()}>Try again</GhostButton>
+          </div>
         </section>
       )}
 

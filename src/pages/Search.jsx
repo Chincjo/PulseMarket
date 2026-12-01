@@ -7,7 +7,7 @@ import { useSearchParams, Link } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, COUNTRIES, STATES, UNIVERSITY_NAMES, ngnRateFor, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton, inputCls } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
-import { fetchActiveListings, sortListings, visibleTo } from "../lib/listings";
+import { fetchActiveListingsChecked, sortListings, visibleTo } from "../lib/listings";
 
 // A search must never cost more than an offer can — the same
 // ₦50,000,000 ceiling as MAX_OFFER_NAIRA in src/lib/chat.js.
@@ -27,6 +27,11 @@ export default function Search({ verification }) {
   const [sort, setSort] = useState("newest");
   const [all, setAll] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Morning deep check 2026-12-01 (M5): a failed fetch is not "no
+  // listings match" — a network blip used to show the empty state.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Re-run the load effect (retry button below).
+  const [retryTick, setRetryTick] = useState(0);
 
   // The buyer's state comes from the server-checked verification
   // App.jsx passes in — never from the device copy in localStorage,
@@ -39,15 +44,26 @@ export default function Search({ verification }) {
     let cancelled = false;
     // Milestone 20 (APP-16): capped at 200 rows — the page never
     // needs more than a screenful of candidates to filter and sort.
-    fetchActiveListings(200)
-      .then((rows) => {
+    // Morning deep check 2026-12-01 (M5): the checked fetch tells
+    // a failed read apart from "no listings" — the old .catch set
+    // the list to [], so a network blip rendered "No listings
+    // match yet".
+    fetchActiveListingsChecked(200)
+      .then(({ rows, failed }) => {
         if (!cancelled) {
-          setAll(rows);
+          if (failed) {
+            setLoadFailed(true);
+            setAll([]);
+          } else {
+            setLoadFailed(false);
+            setAll(rows);
+          }
           setLoading(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
+          setLoadFailed(true);
           setAll([]);
           setLoading(false);
         }
@@ -55,7 +71,7 @@ export default function Search({ verification }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [retryTick]);
 
   // Keep the URL in sync when a category pill is tapped from Home.
   useEffect(() => {
@@ -162,6 +178,10 @@ export default function Search({ verification }) {
           {loading
             ? "Loading listings…"
             : `${results.length} result${results.length === 1 ? "" : "s"}`}
+          {/* Morning deep check 2026-12-01 (m18): the count comes
+              from a fetch capped at 200 rows — say so when the cap
+              is hit, or the count reads as the whole marketplace. */}
+          {!loading && all.length === 200 ? " — from the first 200 listings" : ""}
         </p>
         {priceRangeBad ? (
           <p className="text-sm font-semibold text-red-700">
@@ -182,7 +202,17 @@ export default function Search({ verification }) {
           Listings that only sell in {state} are hidden — you are in {myState}, so only listings from {state} that ship nationwide can reach you.
         </p>
       ) : null}
-      {!loading && results.length === 0 ? (
+      {/* Morning deep check 2026-12-01 (M5): a failed load gets a
+          retry — it is not "no listings match". */}
+      {loadFailed && !loading ? (
+        <EmptyState
+          title="Could not load listings"
+          body="Check your connection and try again — the listings are still there."
+          action={
+            <PrimaryButton onClick={() => setRetryTick((t) => t + 1)}>Try again</PrimaryButton>
+          }
+        />
+      ) : !loading && results.length === 0 ? (
         <EmptyState
           title="No listings match yet"
           body="Listings from verified sellers around the world will appear here. Try a different search or post the item yourself."

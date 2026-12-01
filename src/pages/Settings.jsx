@@ -81,7 +81,17 @@ export default function Settings({ applyAppearance }) {
         saveSettings(next);
         setSettings(next);
       })
-      .catch(() => {});
+      .catch(() => {
+        // Morning deep check 2026-12-01 (m30): a load failure was
+        // silent, so the toggles showed device values with no hint
+        // that the server copy never arrived. Say so, as
+        // toggleServerPref already does on save failure.
+        if (alive) {
+          setPrefsNote(
+            "Could not load your notification settings from the server — the toggles below show this device's values for now."
+          );
+        }
+      });
     return () => {
       alive = false;
     };

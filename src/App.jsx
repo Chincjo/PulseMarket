@@ -94,6 +94,19 @@ function Shell() {
     applyAppearance(getSettings());
   }, []);
 
+  // Morning deep check 2026-12-01: the verification check runs on
+  // sign-in and on retry, but never again when connectivity comes
+  // back — a forged device copy (or a later rejection) could keep
+  // the full app open for the session, since nothing re-runs the
+  // server check until sign-out/in. Re-run it when the browser
+  // comes back online; bumping verifyNonce re-runs the check above
+  // (it early-returns while signed out, so this is harmless then).
+  useEffect(() => {
+    const onOnline = () => setVerifyNonce((n) => n + 1);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   // Milestone 3: when a student signs in, check the server for their
   // verification record. If it exists, it wins (and is saved on this device
   // too) — including its status: Milestone 17 gates the whole app on

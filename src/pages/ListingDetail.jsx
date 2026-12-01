@@ -1,6 +1,7 @@
 // Listing detail — photos, seller card, delivery, automatic fee breakdown,
-// watchlist save, and boost (owner only). Chat and Make Offer live here
-// too — the buyer opens a chat or makes an offer from this page.
+// watchlist save, and boost (owner only). Chat lives here too — the
+// buyer opens a chat from this page and makes an offer inside the
+// chat, once it opens.
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { SHIPPING_ZONES, ngnRateFor, universityState } from "../lib/data";
@@ -11,7 +12,7 @@ import {
   bumpViews,
   deleteListing,
   duplicateListing,
-  fetchListing,
+  fetchListingChecked,
   fetchOpenOrderCount,
   fetchVerificationRowChecked,
   fetchWatchlistIds,
@@ -51,6 +52,21 @@ export default function ListingDetail() {
   const chatRef = useRef(false);
   const watchRef = useRef(false);
   const boostRef = useRef(false);
+  // Morning deep check 2026-12-01 (M3): synchronous double-tap
+  // guards for the owner status actions and duplicate — the
+  // state-only statusBusy / duplicating flags let two taps in the
+  // same tick double-fire before re-render disables the buttons.
+  const statusRef = useRef(false);
+  const duplicateRef = useRef(false);
+  // Morning deep check 2026-12-01 (M5): a failed listing fetch is
+  // not "no longer available" — a network blip used to show that.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Re-run the load effect (retry button below).
+  const [retryTick, setRetryTick] = useState(0);
+  // Morning deep check 2026-12-01 (m14): a signed-out tap on Chat
+  // or Save used to do nothing at all — the note below points the
+  // visitor at sign-in instead.
+  const [signinNote, setSigninNote] = useState("");
   // The signed-in buyer's state, from the server-checked
   // verification row — Home/Search hide same-state-only listings
   // from out-of-state buyers, but this page used to show every
@@ -103,7 +119,13 @@ export default function ListingDetail() {
   }, [listing?.seller_id]);
 
   async function chatSeller() {
-    if (!user || !listing) return;
+    // Morning deep check 2026-12-01 (m14): a signed-out tap used
+    // to return silently — say so and point at sign-in instead.
+    if (!user) {
+      setSigninNote("Sign in to chat with the seller.");
+      return;
+    }
+    if (!listing) return;
     // Night deep check 2026-11-30: synchronous ref guard — the
     // state-only guard let two taps in the same tick double-fire
     // startConversation (same pattern as Sell's publishingRef).
@@ -133,9 +155,20 @@ export default function ListingDetail() {
     // photo 3 of one listing then opening another kept the old index
     // and a 1-photo listing rendered a broken image.
     setPhoto(0);
-    fetchListing(id)
-      .then((row) => {
+    // Morning deep check 2026-12-01 (M5): the checked fetch tells
+    // a failed read apart from a missing listing — the old .catch
+    // set the listing to null, so a network blip rendered "no
+    // longer available".
+    fetchListingChecked(id)
+      .then(({ row, failed }) => {
         if (cancelled) return;
+        if (failed) {
+          setListing(null);
+          setLoadFailed(true);
+          setLoading(false);
+          return;
+        }
+        setLoadFailed(false);
         setListing(row);
         setLoading(false);
         if (row && row.id !== bumpedListingId.current && (!user || row.seller_id !== user.id)) {
@@ -146,6 +179,7 @@ export default function ListingDetail() {
       .catch(() => {
         if (!cancelled) {
           setListing(null);
+          setLoadFailed(true);
           setLoading(false);
         }
       });
@@ -168,10 +202,15 @@ export default function ListingDetail() {
     return () => {
       cancelled = true;
     };
-  }, [id, user]);
+  }, [id, user, retryTick]);
 
   async function toggleWatch() {
-    if (!user) return;
+    // Morning deep check 2026-12-01 (m14): a signed-out tap used
+    // to return silently — say so and point at sign-in instead.
+    if (!user) {
+      setSigninNote("Sign in to save this item to your watchlist.");
+      return;
+    }
     // Night deep check 2026-11-30: synchronous ref guard — two taps
     // in the same tick flipped the watchlist twice (ending unchanged).
     if (watchRef.current) return;
@@ -226,7 +265,11 @@ export default function ListingDetail() {
 
   async function setStatus(status) {
     // No busy guard before: a double-tap fired two status updates.
-    if (statusBusy) return;
+    // Morning deep check 2026-12-01 (M3): the state-only
+    // statusBusy flag let two taps in the same tick both pass —
+    // the synchronous statusRef below is the real guard.
+    if (statusBusy || statusRef.current) return;
+    statusRef.current = true;
     setStatusBusy(true);
     setError("");
     try {
@@ -252,6 +295,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
+      statusRef.current = false;
       setStatusBusy(false);
     }
   }
@@ -259,7 +303,10 @@ export default function ListingDetail() {
   async function doReactivate() {
     // "Back to active" on a reserved listing with an open order
     // used to flip it live mid-order (see reactivateListing).
-    if (statusBusy) return;
+    // Morning deep check 2026-12-01 (M3): synchronous ref guard,
+    // same one-tick hole as setStatus above.
+    if (statusBusy || statusRef.current) return;
+    statusRef.current = true;
     setStatusBusy(true);
     setError("");
     try {
@@ -269,6 +316,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
+      statusRef.current = false;
       setStatusBusy(false);
     }
   }
@@ -280,7 +328,10 @@ export default function ListingDetail() {
     }
     // No busy guard before: rapid taps after confirming fired delete
     // twice, and the second call's error replaced the navigation.
-    if (statusBusy) return;
+    // Morning deep check 2026-12-01 (M3): synchronous ref guard,
+    // same one-tick hole as setStatus above.
+    if (statusBusy || statusRef.current) return;
+    statusRef.current = true;
     setStatusBusy(true);
     try {
       await deleteListing(id);
@@ -291,12 +342,17 @@ export default function ListingDetail() {
       setConfirmDelete(false);
       setError(err?.message || "Could not delete the listing. Try again.");
     } finally {
+      statusRef.current = false;
       setStatusBusy(false);
     }
   }
 
   async function doDuplicate() {
-    if (duplicating) return;
+    // Morning deep check 2026-12-01 (M3): the state-only
+    // duplicating flag let two taps in the same tick create two
+    // copies — the synchronous duplicateRef is the real guard.
+    if (duplicating || duplicateRef.current) return;
+    duplicateRef.current = true;
     setDuplicating(true);
     setError("");
     try {
@@ -305,6 +361,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {
+      duplicateRef.current = false;
       setDuplicating(false);
     }
   }
@@ -314,6 +371,24 @@ export default function ListingDetail() {
   }
 
   if (!listing) {
+    // Morning deep check 2026-12-01 (M5): a failed fetch gets a
+    // retry — it is not "no longer available".
+    if (loadFailed) {
+      return (
+        <EmptyState
+          title="Could not load this listing"
+          body="Check your connection and try again — the listing is still there."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => setRetryTick((t) => t + 1)}>Try again</PrimaryButton>
+              <Link to="/search">
+                <GhostButton>Browse listings</GhostButton>
+              </Link>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <EmptyState
         title="This listing is no longer available"
@@ -509,6 +584,16 @@ export default function ListingDetail() {
               {error}
             </p>
           ) : null}
+          {/* Morning deep check 2026-12-01 (m14): a signed-out tap
+              on Chat or Save shows this, with a way to sign in. */}
+          {signinNote ? (
+            <p className="rounded-xl bg-brown-soft px-3 py-2 text-sm text-brown-dark">
+              {signinNote}{" "}
+              <Link to="/signin" className="font-semibold underline">
+                Sign in
+              </Link>
+            </p>
+          ) : null}
           <button
             onClick={toggleWatch}
             disabled={savingWatch}
@@ -532,7 +617,11 @@ export default function ListingDetail() {
             </p>
           ) : (
             <p className="text-center text-xs text-neutral-500">
-              Chat to ask questions or make an offer. Buying puts the money on
+              {/* Morning deep check 2026-12-01 (m14): the old copy
+                  said "make an offer" here, but there is no offer
+                  form on this page — offers are made inside the
+                  chat, once it opens. */}
+              Chat to ask questions — you can make an offer once the chat opens. Buying puts the money on
               hold until you confirm the item.
             </p>
           )}

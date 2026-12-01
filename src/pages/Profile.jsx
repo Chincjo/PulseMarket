@@ -1,9 +1,23 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 
 export default function Profile({ user, verification }) {
   const { signOut } = useAuth();
+  // Morning deep check 2026-12-01 (m17): the sign-out button had no
+  // busy guard — a double-tap fired sign-out twice.
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -81,10 +95,11 @@ export default function Profile({ user, verification }) {
             </>
           ) : null}
           <button
-            onClick={() => signOut()}
-            className="w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-semibold dark:border-neutral-700"
+            onClick={handleSignOut}
+            disabled={signingOut}
+            className="w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-semibold disabled:opacity-50 dark:border-neutral-700"
           >
-            Sign out
+            {signingOut ? "Signing out…" : "Sign out"}
           </button>
         </div>
       )}

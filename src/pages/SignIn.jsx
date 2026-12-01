@@ -16,7 +16,11 @@ function friendlyError(err) {
     return "Google sign-in is not switched on yet — please use your email and password for now.";
   if (/network|fetch failed/i.test(msg))
     return "Could not reach the server. Check your connection and try again.";
-  return msg || "Something went wrong. Please try again.";
+  // Morning deep check 2026-12-01 (m29): an unmapped auth error
+  // used to surface Supabase's raw message here — technical wording
+  // the student cannot act on. Fall back to the plain generic
+  // message instead of showing the raw text.
+  return "Something went wrong. Please try again.";
 }
 
 export default function SignIn() {
@@ -68,6 +72,10 @@ export default function SignIn() {
 
   async function saveNewPassword(e) {
     e.preventDefault();
+    // Morning deep check 2026-12-01 (m28): entry guard, like
+    // submit() and google() below — `busy` is only set after the
+    // validation above, so two fast taps both ran the update.
+    if (busy) return;
     setError("");
     if (newPassword.length < 6) {
       setError("Password must be at least 6 characters.");

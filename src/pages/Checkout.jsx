@@ -35,6 +35,11 @@ export default function Checkout() {
   const [shipToState, setShipToState] = useState("");
   const [reserving, setReserving] = useState(false);
   const [error, setError] = useState("");
+  // Morning deep check 2026-12-01 (m4): the listing fetch had no
+  // timeout — on a dead connection the spinner hung for ever. A
+  // ~15s ceiling (same pattern as App.jsx) gives way to a retry
+  // screen instead.
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
   // The price the buyer and seller agreed in chat (an accepted
   // offer), when there is one — the buyer pays the agreed price,
   // not the original asking price. It only counts when it is a
@@ -73,6 +78,13 @@ export default function Checkout() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadTimedOut(false);
+    // Morning deep check 2026-12-01 (m4): ~15s ceiling on the
+    // listing fetch — if it fires, the loading screen below gives
+    // way to a retry screen.
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) setLoadTimedOut(true);
+    }, 15000);
     // The agreed price belongs to THIS listing's conversation. Reset
     // it on every load: without this, opening checkout for a second
     // listing kept the first listing's agreed price, and the buyer
@@ -93,6 +105,7 @@ export default function Checkout() {
     fetchListing(listingId)
       .then((row) => {
         if (cancelled) return;
+        clearTimeout(loadTimer);
         setListing(row);
         setLoading(false);
         if (row) {
@@ -120,6 +133,7 @@ export default function Checkout() {
       })
       .catch(() => {
         if (!cancelled) {
+          clearTimeout(loadTimer);
           setListing(null);
           setLoading(false);
         }
@@ -170,6 +184,7 @@ export default function Checkout() {
     }
     return () => {
       cancelled = true;
+      clearTimeout(loadTimer);
     };
   }, [listingId, user]);
 
@@ -197,12 +212,18 @@ export default function Checkout() {
   // Unknown buyer country: no conversion is shown until the
   // verification read settles (night deep check 2026-11-29 — the
   // old code defaulted an unknown buyer to USD).
+  // Morning deep check 2026-12-01 (m1): the estimate below used to
+  // convert fees.total (price + fees, no shipping) and then render
+  // it twice — under the item price (overstating it) and under the
+  // summary total (understating it by the shipping fee). Convert
+  // the item price for the item line and the full total (fees +
+  // shipping) for the summary line instead.
   const buyerCurrency = buyerCountry
     ? currencyForCountry(countryByName(buyerCountry)?.code)
     : listingCurrency;
-  const approxInBuyerCurrency =
-    fees && buyerCurrency !== listingCurrency
-      ? convertApprox(fees.total, listingCurrency, buyerCurrency)
+  const approxItemPrice =
+    effectivePrice !== null && buyerCurrency !== listingCurrency
+      ? convertApprox(effectivePrice, listingCurrency, buyerCurrency)
       : null;
   // No destination, no shipping fee: pricing the fee from an empty
   // state used to charge the same-state ₦1,500 before the buyer had
@@ -210,13 +231,22 @@ export default function Checkout() {
   // chosen.
   const zone = useMemo(
     () =>
-      deliveryMethod === "shipping" && listing && (shipToState || buyerState)
-        ? shippingZone(shipToState || buyerState, listing.state, buyerCountry, listingCountry, listingCurrency)
+      // Morning deep check 2026-12-01 (m2): a whitespace-only
+      // ship-to state is no destination — trim it here so the
+      // shipping zone is priced from a real state or none at all.
+      deliveryMethod === "shipping" && listing && (shipToState.trim() || buyerState)
+        ? shippingZone(shipToState.trim() || buyerState, listing.state, buyerCountry, listingCountry, listingCurrency)
         : null,
     [deliveryMethod, shipToState, buyerState, buyerCountry, listing, listingCountry, listingCurrency]
   );
   const shippingFee = zone ? zone.fee : 0;
   const total = fees ? fees.total + shippingFee : 0;
+  // Morning deep check 2026-12-01 (m1): the summary estimate is
+  // the FULL total (fees + shipping), not fees.total alone.
+  const approxTotalInBuyerCurrency =
+    fees && buyerCurrency !== listingCurrency
+      ? convertApprox(total, listingCurrency, buyerCurrency)
+      : null;
 
   // A listing with no delivery_methods on file (older rows) can be
   // bought either way — treating a missing field as "offers neither"
@@ -308,8 +338,9 @@ export default function Checkout() {
     }
     // Shipping with no destination state used to sail through and
     // silently fall back to the buyer's state (or none at all) —
-    // the order then had nowhere to ship to.
-    if (deliveryMethod === "shipping" && !shipToState && !buyerState) {
+    // the order then had nowhere to ship to. Morning deep check
+    // 2026-12-01 (m2): a whitespace-only state is no state at all.
+    if (deliveryMethod === "shipping" && !shipToState.trim() && !buyerState) {
       setError("Choose the state to ship to.");
       return;
     }
@@ -345,7 +376,7 @@ export default function Checkout() {
         paymentMethod,
         deliveryMethod,
         meetupSpot: deliveryMethod === "meetup" ? meetupSpot : null,
-        shipToState: deliveryMethod === "shipping" ? shipToState || buyerState : null,
+        shipToState: deliveryMethod === "shipping" ? shipToState.trim() || buyerState : null,
         // The transport is the seller's stated transport from the
         // listing; the buyer cannot change it here. transport_ref
         // stays null — the seller adds the plate / flight number
@@ -368,6 +399,17 @@ export default function Checkout() {
   }
 
   if (loading) {
+    // Morning deep check 2026-12-01 (m4): the fetch took longer
+    // than ~15s — offer a retry instead of a spinner for ever.
+    if (loadTimedOut) {
+      return (
+        <div className="space-y-3 py-10 text-center">
+          <p className="text-sm font-semibold">Checkout is taking too long to load</p>
+          <p className="text-sm text-neutral-500">Check your connection and try again.</p>
+          <GhostButton onClick={() => window.location.reload()}>Try again</GhostButton>
+        </div>
+      );
+    }
     return <p className="py-10 text-center text-sm text-neutral-500">Loading checkout…</p>;
   }
   if (!listing) {
@@ -423,9 +465,9 @@ export default function Checkout() {
           {listing.seller_label} · {listing.state} · {listing.condition}
         </p>
         <p className="mt-1 text-lg font-bold">{formatMoney(effectivePrice, listingCurrency)}</p>
-        {approxInBuyerCurrency !== null ? (
+        {approxItemPrice !== null ? (
           <p className="text-sm text-neutral-500">
-            About {formatMoney(approxInBuyerCurrency, buyerCurrency)} in your currency (estimate — rates are approximate).
+            About {formatMoney(approxItemPrice, buyerCurrency)} in your currency (estimate — rates are approximate).
           </p>
         ) : null}
         {effectivePrice !== null && effectivePrice < listing.price ? (
@@ -622,10 +664,10 @@ export default function Checkout() {
                 service and secure rows above already show their parts. */}
             <dd>{deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency)}</dd>
           </div>
-          {approxInBuyerCurrency !== null ? (
+          {approxTotalInBuyerCurrency !== null ? (
             <div className="flex justify-between text-xs text-neutral-500">
               <dt>About that in {buyerCurrency} (estimate)</dt>
-              <dd>{formatMoney(approxInBuyerCurrency, buyerCurrency)}</dd>
+              <dd>{formatMoney(approxTotalInBuyerCurrency, buyerCurrency)}</dd>
             </div>
           ) : null}
         </dl>
@@ -664,6 +706,18 @@ export default function Checkout() {
       {hiddenByState && (
         <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
           This item is only for buyers in {listing?.state || listing?.country || "the seller's area"} — you are in {buyerState || buyerCountry}. You cannot reserve it.
+        </p>
+      )}
+
+      {/* Morning deep check 2026-12-01 (m3): a signed-out visitor
+          used to get a dead disabled Reserve button with no
+          explanation — say plainly that signing in is the way in. */}
+      {!user && (
+        <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+          Sign in to reserve this item.{" "}
+          <Link to="/signin" className="font-semibold text-brown underline">
+            Sign in
+          </Link>
         </p>
       )}
 

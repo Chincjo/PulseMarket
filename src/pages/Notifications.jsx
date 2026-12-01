@@ -18,11 +18,11 @@
 //     stored rows when ratings exist). The toggles still gate
 //     CREATION of those rows — see src/lib/notifications.js.
 // Support: pulsemarketsupport@gmail.com.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { fetchMyOrders } from "../lib/orders";
-import { fetchMyListings } from "../lib/listings";
+import { fetchMyOrdersChecked } from "../lib/orders";
+import { fetchMyListingsChecked } from "../lib/listings";
 import { getSettings } from "../lib/store";
 import { formatMoney } from "../lib/fees";
 import { OWNER_EMAIL } from "../lib/payments";
@@ -30,6 +30,7 @@ import { autoReleaseDue } from "../lib/autoRelease";
 import {
   KIND_LABELS,
   fetchNotifications,
+  fetchNotificationsChecked,
   markAllRead,
   markRead,
 } from "../lib/notifications";
@@ -92,6 +93,10 @@ export default function Notifications() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Morning deep check 2026-12-01 (m13): synchronous ref guard
+  // for mark-all-read — the `busy` state only disables the button
+  // after a re-render, so two taps in the same tick both fired.
+  const markAllRef = useRef(false);
 
   const settings = getSettings();
   const disputesOn = settings?.notifications?.disputes !== false;
@@ -105,15 +110,37 @@ export default function Notifications() {
       // Clear a stale error from an earlier failed load, or the
       // banner stays up forever even after a later load succeeds.
       setError("");
-      const [notes, myOrders, myListings] = await Promise.all([
-        fetchNotifications(user.id),
-        fetchMyOrders(user.id),
-        fetchMyListings(user.id),
+      // Morning deep check 2026-12-01 (M5): the checked fetches
+      // tell a failed read apart from an empty list — the plain
+      // ones return [] on error, so the catch below never fired
+      // and a failure showed "No notifications yet" with the 48h
+      // countdown silently gone. Each list settles on its own: a
+      // failed list keeps what was already on screen.
+      const [notesRes, ordersRes, listingsRes] = await Promise.all([
+        fetchNotificationsChecked(user.id),
+        fetchMyOrdersChecked(user.id),
+        fetchMyListingsChecked(user.id),
       ]);
-      setItems(notes || []);
-      setItemsHasMore(notes?.hasMore === true);
-      setOrders(myOrders || []);
-      setListings(myListings || []);
+      let anyFailed = false;
+      if (notesRes.failed) {
+        anyFailed = true;
+      } else {
+        setItems(notesRes.rows || []);
+        setItemsHasMore(notesRes.rows?.hasMore === true);
+      }
+      if (ordersRes.failed) {
+        anyFailed = true;
+      } else {
+        setOrders(ordersRes.rows || []);
+      }
+      if (listingsRes.failed) {
+        anyFailed = true;
+      } else {
+        setListings(listingsRes.rows || []);
+      }
+      if (anyFailed) {
+        setError("Could not load notifications. Try again.");
+      }
     } catch (err) {
       setError(err?.message || "Could not load notifications. Try again.");
     } finally {
@@ -145,11 +172,19 @@ export default function Notifications() {
 
   async function onMarkAllRead() {
     if (!user) return;
+    // Morning deep check 2026-12-01 (m13): synchronous ref guard —
+    // see markAllRef above.
+    if (markAllRef.current) return;
+    markAllRef.current = true;
     setBusy(true);
-    const ok = await markAllRead(user.id);
-    setBusy(false);
-    if (ok) setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    else setError("Could not mark all as read. Try again.");
+    try {
+      const ok = await markAllRead(user.id);
+      if (ok) setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      else setError("Could not mark all as read. Try again.");
+    } finally {
+      markAllRef.current = false;
+      setBusy(false);
+    }
   }
 
   // Next page of stored notifications, from the last row's created_at.
@@ -206,7 +241,12 @@ export default function Notifications() {
       o.return_status !== "opened" &&
       !o.frozen
   );
-  const frozenOrders = orders.filter((o) => o.frozen);
+  // Morning deep check 2026-12-01 (m11): an order that is both
+  // frozen AND return-open used to appear twice (one frozen card
+  // and one return card) and counted twice. Return-open orders
+  // live only in the return list below, so each order is counted
+  // once.
+  const frozenOrders = orders.filter((o) => o.frozen && o.return_status !== "opened");
   const openReturns = orders.filter((o) => o.return_status === "opened");
   const boostsEndingSoon = listings.filter((l) => {
     if (!l.boosted_until || l.status !== "active") return false;
@@ -247,6 +287,26 @@ export default function Notifications() {
           {deliveredOrders.map((order) => {
             const { hoursLeft } = autoReleaseDue(order);
             const isBuyer = order.buyer_id === user.id;
+            // Morning deep check 2026-12-01 (m12): the seller copy
+            // used to say "item price + shipping" without showing
+            // either shipping amount — and it hid the 50/50 split:
+            // half the shipping fee already went out as the
+            // shipping advance when proof was submitted (see
+            // lib/shipping.js), so only the rest releases now.
+            const shippingFee = order.shipping_fee || 0;
+            const shippingAdvance = order.shipping_advance_released
+              ? Math.floor(shippingFee / 2)
+              : 0;
+            const shippingLeft = shippingFee - shippingAdvance;
+            const sellerReleaseText =
+              `The buyer confirmed delivery. ${formatMoney(order.item_price, order.currency)}` +
+              (shippingLeft > 0
+                ? ` + ${formatMoney(shippingLeft, order.currency)} shipping`
+                : "") +
+              (shippingAdvance > 0
+                ? ` (the other half of shipping, ${formatMoney(shippingAdvance, order.currency)}, is already in your available balance)`
+                : "") +
+              ` releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first.`;
             return (
               <div
                 key={order.id}
@@ -261,7 +321,7 @@ export default function Notifications() {
                 <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
                   {isBuyer
                     ? releaseReminder(order, hoursLeft)
-                    : `The buyer confirmed delivery. ${formatMoney(order.item_price, order.currency)} + shipping releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first.`}
+                    : sellerReleaseText}
                 </p>
                 <p className="mt-2 text-sm">
                   <Link to={`/order/${order.id}`} className="font-semibold text-brown underline">

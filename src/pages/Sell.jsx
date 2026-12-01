@@ -197,6 +197,13 @@ export default function Sell({ verification }) {
   }
 
   async function onPhotos(e) {
+    // Morning deep check 2026-12-01 (m16): at 4 photos the pick
+    // used to do nothing at all — no photo, no message. Say so.
+    if (photos.length >= 4) {
+      setError("You already have 4 photos — remove one to add another.");
+      e.target.value = "";
+      return;
+    }
     const files = [...e.target.files].slice(0, 4 - photos.length);
     const urls = [];
     for (const f of files) {
@@ -213,7 +220,13 @@ export default function Sell({ verification }) {
         setError(err?.message || "Could not read that photo. Try a different one.");
       }
     }
-    if (urls.length > 0) setPhotos((prev) => [...prev, ...urls]);
+    // Morning deep check 2026-12-01 (m16): a failed photo used to
+    // leave its error standing even after a later photo saved
+    // fine — a success clears it.
+    if (urls.length > 0) {
+      setPhotos((prev) => [...prev, ...urls]);
+      setError("");
+    }
     e.target.value = "";
   }
 
@@ -331,7 +344,7 @@ export default function Sell({ verification }) {
       {step === 0 && (
         <div className="space-y-3">
           <label className="block text-sm font-semibold">Item name
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Scientific calculator" className={`${inputCls} mt-1`} />
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="e.g. Scientific calculator" className={`${inputCls} mt-1`} />
           </label>
           <label className="block text-sm font-semibold">Condition
             <select value={condition} onChange={(e) => setCondition(e.target.value)} className={`${inputCls} mt-1`}>
@@ -351,7 +364,7 @@ export default function Sell({ verification }) {
       {step === 1 && (
         <div className="space-y-3">
           <label className="block text-sm font-semibold">What does it cost new? (optional)
-            <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} type="number" placeholder="e.g. 12000" className={`${inputCls} mt-1`} />
+            <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} type="number" max={maxPriceFor(currency)} placeholder="e.g. 12000" className={`${inputCls} mt-1`} />
           </label>
           {suggested !== null && suggested > 0 && (
             <p className="rounded-xl bg-brown-soft px-3 py-2 text-sm text-brown-dark">
@@ -361,7 +374,12 @@ export default function Sell({ verification }) {
           <label className="block text-sm font-semibold">Your price ({curSymbol})
             <input value={price} onChange={(e) => setPrice(e.target.value)} type="number" placeholder="e.g. 8500" className={`${inputCls} mt-1`} />
           </label>
-          {price && Number(price) > 0 ? (
+          {/* Morning deep check 2026-12-01 (m15): the fee box used
+              to render for any price above 0 — including above the
+              cap missingFor enforces, so the box showed fees for a
+              price the form then refused. Hide it over the cap and
+              say so inline instead. */}
+          {price && Number(price) > 0 && Math.round(Number(price) || 0) <= maxPriceFor(currency) ? (
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">What the buyer pays</p>
               <p className="mt-1 flex justify-between"><span>Item price</span><span>{formatMoney(fees.price, currency)}</span></p>
@@ -371,6 +389,11 @@ export default function Sell({ verification }) {
               <p className="mt-1 text-neutral-500">Shipping is charged on top at checkout when shipping is chosen — it is not part of this total.</p>
               <p className="mt-1 text-neutral-500">Cash face-to-face: no fees — buyer pays {formatMoney(fees.price, currency)}. You keep the full price either way.</p>
             </div>
+          ) : null}
+          {price && Math.round(Number(price) || 0) > maxPriceFor(currency) ? (
+            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              That price is over the {formatMoney(maxPriceFor(currency), currency)} limit — lower it to continue.
+            </p>
           ) : null}
         </div>
       )}
@@ -491,7 +514,7 @@ export default function Sell({ verification }) {
       {step === 5 && (
         <div className="space-y-3">
           <label className="block text-sm font-semibold">Description
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="Condition, what's included, any faults — be honest, it builds trust." className={`${inputCls} mt-1`} />
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} maxLength={2000} placeholder="Condition, what's included, any faults — be honest, it builds trust." className={`${inputCls} mt-1`} />
           </label>
           <p className="text-sm text-neutral-500">
             {description.trim().length} / 20 characters minimum

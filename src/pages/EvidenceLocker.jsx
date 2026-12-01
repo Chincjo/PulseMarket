@@ -31,7 +31,11 @@ const KIND_OPTIONS = [
   { value: "packing", label: "Packing video — 15–30s" },
   { value: "unboxing", label: "Unboxing video — max 60s" },
   { value: "dispute", label: "Dispute evidence — 10–20s" },
-  { value: "handoff", label: "Photo — Handoff" },
+  // Morning deep check 2026-12-01 (m31): no "handoff" entry —
+  // uploadEvidence in lib/evidence.js always refuses kind
+  // "handoff" (handoff photos go through the handover flow), so
+  // offering it here let the student pick a kind that could never
+  // save.
   { value: "waybill", label: "Photo — Waybill" },
   { value: "receipt", label: "Photo — Receipt" },
   { value: "return", label: "Photo — Return" },
@@ -56,7 +60,7 @@ function timeAgo(iso) {
 
 // One evidence item: thumbnail, kind, duration, brown ✓ when verified,
 // plain reason when not.
-function EvidenceItem({ item, onDeleted }) {
+function EvidenceItem({ item, onDeleted, showOrderLink }) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   // Milestone 20 (M-6): the evidence-media bucket goes private, so
@@ -118,6 +122,13 @@ function EvidenceItem({ item, onDeleted }) {
           </p>
         )}
         {error ? <p className="mt-1 text-xs text-red-600">{error}</p> : null}
+        {showOrderLink ? (
+          <p className="mt-1 text-xs">
+            <Link to={`/order/${item.order_id}`} className="font-semibold text-brown-dark underline">
+              View order →
+            </Link>
+          </p>
+        ) : null}
       </div>
       <button
         type="button"
@@ -503,6 +514,14 @@ export default function EvidenceLocker() {
     byOrder[row.order_id].push(row);
   }
 
+  // Morning deep check 2026-12-01 (m32): evidence is paged
+  // independently (100/page) from orders (200/page), so a recording
+  // whose order sits past the loaded orders page never rendered —
+  // it sat in byOrder under an order id nobody iterated. Those rows
+  // get their own section below instead of vanishing.
+  const loadedOrderIds = new Set(orders.map((o) => o.id));
+  const orphanEvidence = evidence.filter((row) => !loadedOrderIds.has(row.order_id));
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-6">
       <div className="flex items-start justify-between gap-3">
@@ -597,6 +616,24 @@ export default function EvidenceLocker() {
                 </section>
               );
             })}
+            {/* Morning deep check 2026-12-01 (m32): recordings whose
+                order is past the loaded orders page (see
+                orphanEvidence above) — shown here with a link to
+                their order instead of never rendering. */}
+            {orphanEvidence.length > 0 && (
+              <section className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                <h2 className="font-semibold">Evidence for other orders</h2>
+                <p className="mt-1 text-xs text-neutral-500">
+                  These recordings belong to older orders not shown above — load more
+                  orders below to see them grouped with their order.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {orphanEvidence.map((item) => (
+                    <EvidenceItem key={item.id} item={item} onDeleted={handleDeleted} showOrderLink />
+                  ))}
+                </ul>
+              </section>
+            )}
             {hasMoreOrders || hasMoreEvidence ? (
               <div className="pt-1 text-center">
                 {hasMoreOrders ? (

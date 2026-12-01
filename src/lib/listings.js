@@ -847,6 +847,25 @@ export async function fetchActiveListings(limit = 200) {
   return data || [];
 }
 
+// Morning deep check 2026-12-01: checked version of
+// fetchActiveListings — the caller can tell a FAILED read apart
+// from "no listings" (the plain version returns [] on error, so
+// Search showed "No listings match yet" on a network blip).
+export async function fetchActiveListingsChecked(limit = 200) {
+  if (!supabase) return { rows: [], failed: true };
+  const { data, error } = await supabase
+    .from("listings")
+    .select("*")
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
+  if (error) {
+    dbError(error, "fetch listings");
+    return { rows: [], failed: true };
+  }
+  return { rows: data || [], failed: false };
+}
+
 // One query for many listings (e.g. Evidence Locker titles) —
 // never one fetch per listing.
 export async function fetchListingsByIds(ids) {
@@ -874,6 +893,24 @@ export async function fetchListing(id) {
   return data;
 }
 
+// Morning deep check 2026-12-01: checked version of fetchListing
+// — the caller can tell a FAILED read apart from a missing listing
+// (the plain version returns null for both, so ListingDetail said
+// "no longer available" on a network blip).
+export async function fetchListingChecked(id) {
+  if (!supabase || !id) return { row: null, failed: true };
+  const { data, error } = await supabase
+    .from("listings")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch listing");
+    return { row: null, failed: true };
+  }
+  return { row: data || null, failed: false };
+}
+
 export async function fetchMyListings(userId, { before } = {}) {
   if (!supabase || !userId) return [];
   let query = supabase
@@ -896,6 +933,27 @@ export async function fetchMyListings(userId, { before } = {}) {
   // back, so another page may exist.
   rows.hasMore = rows.length === 200;
   return rows;
+}
+
+// Morning deep check 2026-12-01: checked version of fetchMyListings
+// — the caller can tell a FAILED read apart from "no listings".
+export async function fetchMyListingsChecked(userId, { before } = {}) {
+  if (!supabase || !userId) return { rows: [], failed: true };
+  let query = supabase
+    .from("listings")
+    .select("*")
+    .eq("seller_id", userId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  if (before) query = query.lte("created_at", before);
+  const { data, error } = await query.limit(200);
+  if (error) {
+    dbError(error, "fetch my listings");
+    return { rows: [], failed: true };
+  }
+  const rows = data || [];
+  rows.hasMore = rows.length === 200;
+  return { rows, failed: false };
 }
 
 export async function createListingRow(row) {

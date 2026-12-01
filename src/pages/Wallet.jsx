@@ -1,5 +1,5 @@
 // Milestone 6 — Wallet (rewrite). Balances come only from the ledger:
-// getBalances() sums wallet_ledger by bucket, so nothing here is a stored
+// getBalancesChecked() sums wallet_ledger by bucket, so nothing here is a stored
 // or demo number. Withdrawals are paid manually by the PulseMarket team —
 // asking for one changes nothing in the ledger; money leaves only when
 // the team actually pays.
@@ -36,7 +36,15 @@ export default function Wallet() {
   // look exactly like an empty wallet — ₦0 held, ₦0 available, no
   // error — so a funded seller could think they had nothing. The
   // checked reads below tell a failure apart from an empty wallet.
-  const [loadFailed, setLoadFailed] = useState(false);
+  // Morning deep check 2026-12-01 (m25): the balances and the
+  // ledger are two separate reads — a failed ledger read used to
+  // paint the banner as if the balances were wrong too ("the wallet
+  // is showing ₦0 instead of your real balance") when the balances
+  // were real. Track the failures separately and word the banner
+  // per case.
+  const [balanceFailed, setBalanceFailed] = useState(false);
+  const [ledgerFailed, setLedgerFailed] = useState(false);
+  const loadFailed = balanceFailed || ledgerFailed;
   // Bumped by the retry button so the load effect runs again.
   const [reloadKey, setReloadKey] = useState(0);
   const [showWithdraw, setShowWithdraw] = useState(false);
@@ -49,7 +57,8 @@ export default function Wallet() {
       return;
     }
     setLoading(true);
-    setLoadFailed(false);
+    setBalanceFailed(false);
+    setLedgerFailed(false);
     Promise.all([getBalancesChecked(user.id), fetchLedgerChecked(user.id)])
       .then(([b, l]) => {
         if (cancelled) return;
@@ -58,12 +67,14 @@ export default function Wallet() {
         setLedgerHasMore(l.rows.hasMore === true);
         // Either read failing means the numbers on screen cannot be
         // trusted — say so instead of showing ₦0.
-        setLoadFailed(b.failed || l.failed);
+        setBalanceFailed(b.failed);
+        setLedgerFailed(l.failed);
         setLoading(false);
       })
       .catch(() => {
         if (!cancelled) {
-          setLoadFailed(true);
+          setBalanceFailed(true);
+          setLedgerFailed(true);
           setLoading(false);
         }
       });
@@ -88,7 +99,7 @@ export default function Wallet() {
         before: ledger[ledger.length - 1].createdAt,
       });
       if (failed) {
-        setLoadFailed(true);
+        setLedgerFailed(true);
         return;
       }
       // The cursor is `<=` (see lib/wallet.js), so the last row of
@@ -101,7 +112,7 @@ export default function Wallet() {
     } catch {
       // Night deep check 2026-11-30: a failed page read used to
       // throw an unhandled rejection from this button handler.
-      setLoadFailed(true);
+      setLedgerFailed(true);
     } finally {
       setLoadingMore(false);
     }
@@ -124,9 +135,15 @@ export default function Wallet() {
 
       {loadFailed && (
         <div className="rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950">
-          <p className="text-sm font-semibold">Could not load your wallet — the numbers below may be wrong.</p>
+          <p className="text-sm font-semibold">
+            {ledgerFailed && !balanceFailed
+              ? "Could not load your money history — the balances below are fine."
+              : "Could not load your wallet — the numbers below may be wrong."}
+          </p>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
-            Your money is safe — the read itself failed, so the wallet is showing ₦0 instead of your real balance.{" "}
+            {ledgerFailed && !balanceFailed
+              ? "Your money is safe — only the list of money in / out failed to load, so it may be missing entries. "
+              : "Your money is safe — the read itself failed, so the wallet is showing ₦0 instead of your real balance. "}
             <button type="button" className="font-semibold text-brown underline" onClick={() => setReloadKey((k) => k + 1)}>
               Try again
             </button>

@@ -18,7 +18,7 @@ import { useAuth } from "../lib/auth";
 import { fetchOrder } from "../lib/orders";
 import {
   EVIDENCE_RULES,
-  fetchEvidenceForOrder,
+  fetchEvidenceForOrderChecked,
   recordVideo,
   uploadEvidence,
   useSignedEvidenceUrls,
@@ -57,6 +57,11 @@ export default function Dispute() {
   // fetchDisputeVideoReady in lib/disputes.js). Counting any video
   // on the order used to say "ready" and then the send was refused.
   const [videoReady, setVideoReady] = useState(false);
+  // Morning deep check 2026-12-01 (m42): whether the evidence read
+  // itself failed — fetchDisputeVideoReady builds on a read that
+  // returns [] on any error, so a failed read used to look exactly
+  // like "no verified video". A failure is not "no video".
+  const [evidenceFailed, setEvidenceFailed] = useState(false);
   const [category, setCategory] = useState(DISPUTE_CATEGORIES[0]);
   const [explanation, setExplanation] = useState("");
   const [email, setEmail] = useState("");
@@ -95,15 +100,17 @@ export default function Dispute() {
     }
     setLoading(true);
     setError("");
+    setEvidenceFailed(false);
     try {
-      const [foundOrder, rows, open, video] = await Promise.all([
+      const [foundOrder, checked, open, video] = await Promise.all([
         fetchOrder(orderId),
-        fetchEvidenceForOrder(orderId),
+        fetchEvidenceForOrderChecked(orderId),
         fetchMyOpenDisputeForOrder(orderId, user.id),
         fetchDisputeVideoReady(orderId, user.id),
       ]);
       setOrder(foundOrder);
-      setEvidence(rows || []);
+      setEvidence(checked.rows || []);
+      setEvidenceFailed(checked.failed);
       setVideoReady(video?.ready === true);
       if (open) setExistingTicket(open.ticket_id);
     } catch (err) {
@@ -321,7 +328,14 @@ export default function Dispute() {
   const sendBlockers = [
     !explanationOk ? "explain what happened (at least 20 characters)" : null,
     !emailValid ? "enter a valid email for the reply" : null,
-    !hasVerifiedDisputeVideo ? "record a verified dispute video below (10–20 seconds)" : null,
+    // Morning deep check 2026-12-01 (m42): when the evidence check
+    // itself failed, the blocker is the failed check — not "record
+    // a video", which the buyer may already have.
+    !hasVerifiedDisputeVideo
+      ? evidenceFailed
+        ? "check your evidence again below — the check failed, so we cannot tell if your video is ready"
+        : "record a verified dispute video below (10–20 seconds)"
+      : null,
   ].filter(Boolean);
 
   return (
@@ -402,6 +416,15 @@ export default function Dispute() {
             <p className="mt-2 text-sm font-semibold text-brown-dark">
               ✓ Verified dispute video ready — your report can be sent.
             </p>
+          ) : evidenceFailed ? (
+            <p className="mt-2 text-sm text-neutral-500">
+              Could not check your evidence — the check itself failed, so we cannot tell if
+              your video is ready. Check your connection and{" "}
+              <button type="button" className="font-semibold text-brown underline" onClick={() => load()}>
+                try again
+              </button>
+              .
+            </p>
           ) : (
             <p className="mt-2 text-sm text-neutral-500">
               No verified dispute video yet — record one below (10–20 seconds). Other videos or photos on this order do not count for a report.
@@ -409,9 +432,19 @@ export default function Dispute() {
           )}
 
           {evidence.length === 0 ? (
-            <p className="mt-2 text-sm text-neutral-500">
-              No evidence for this order yet — record a video below first.
-            </p>
+            evidenceFailed ? (
+              <p className="mt-2 text-sm text-neutral-500">
+                Could not load your evidence — check your connection and{" "}
+                <button type="button" className="font-semibold text-brown underline" onClick={() => load()}>
+                  try again
+                </button>
+                .
+              </p>
+            ) : (
+              <p className="mt-2 text-sm text-neutral-500">
+                No evidence for this order yet — record a video below first.
+              </p>
+            )
           ) : (
             <ul className="mt-2 space-y-2">
               {evidence.map((item) => (

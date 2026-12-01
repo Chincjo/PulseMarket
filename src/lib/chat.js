@@ -933,7 +933,7 @@ export async function respondOffer(messageId, decision) {
   if (convForOffer?.listing_id) {
     const { data: listingRow } = await supabase
       .from("listings")
-      .select("price, currency")
+      .select("price, currency, status")
       .eq("id", convForOffer.listing_id)
       .maybeSingle();
     if (listingRow) {
@@ -942,6 +942,30 @@ export async function respondOffer(messageId, decision) {
         const asking = Number(listingRow.price);
         if (Number.isFinite(asking) && asking > 0 && Number(msg.offer_amount) > asking) {
           lastGateError = `The seller lowered the price to ${formatMoney(asking, offerCurrency)} — this offer of ${formatMoney(msg.offer_amount, offerCurrency)} is above it now.`;
+          dbError(lastGateError, "respond to offer");
+          return false;
+        }
+        // Morning deep check 2026-12-01: accepting never checked
+        // whether the listing is still on the market — a second
+        // conversation could accept its offer after buyer A had
+        // already reserved the item, and the stale agreed price
+        // became usable if buyer A's order was later cancelled.
+        // Refuse the accept when the listing is not active or an
+        // open order already sits on it. A failed read fails open
+        // (the M30 respond_offer guard is the server backstop).
+        if (listingRow.status && listingRow.status !== "active") {
+          lastGateError = "This item is no longer available — the offer cannot be accepted.";
+          dbError(lastGateError, "respond to offer");
+          return false;
+        }
+        const { data: openOrder, error: openError } = await supabase
+          .from("orders")
+          .select("id")
+          .eq("listing_id", convForOffer.listing_id)
+          .in("status", ["reserved", "paid", "held", "shipped", "delivered"])
+          .limit(1);
+        if (!openError && openOrder && openOrder.length > 0) {
+          lastGateError = "This item already has an open order — the offer cannot be accepted.";
           dbError(lastGateError, "respond to offer");
           return false;
         }

@@ -138,7 +138,11 @@ export default function Home({ verification }) {
             myState ? (
               <EmptyState
                 title="Nothing listed near you yet"
-                body="Be the first seller on your campus — post your first item and students nearby will see it here."
+                // Morning deep check 2026-12-01 (m39): only the 60
+                // newest listings are fetched, so "nothing near you"
+                // only means nothing near you among those — say so
+                // instead of claiming the campus is empty.
+                body="No listings near you among the newest items yet. Be the first seller on your campus — post your first item and students nearby will see it here."
                 action={
                   <Link to="/sell">
                     <PrimaryButton>Post your first item</PrimaryButton>
@@ -149,10 +153,17 @@ export default function Home({ verification }) {
               // Night deep check 2026-11-28: ordinary (Milestone 25)
               // users have no university and never will — telling
               // them to wait for one is wrong. They get the area line.
+              // Morning deep check 2026-12-01 (m40): while the
+              // verification prop has not arrived yet (null), do not
+              // claim the university "is not set" — that line only
+              // shows once verification has loaded and has no
+              // university.
               <p className="text-sm text-neutral-500">
                 {verification?.accountType === "ordinary"
                   ? "Listings near you will appear here once items are listed in your area."
-                  : "Listings near you will appear here once your university is set."}
+                  : verification
+                    ? "Listings near you will appear here once your university is set."
+                    : "Sign in and get verified to see listings near you."}
               </p>
             )
           ) : (
@@ -178,8 +189,8 @@ export default function Home({ verification }) {
               title="Fresh listings land here"
               body={
                 verification?.status === "approved"
-                  ? "No listings yet. Post the item yourself and students across Nigeria will see it here."
-                  : "No listings yet. Get verified so you can buy and sell the moment items appear."
+                  ? "No listings among the newest items yet. Post the item yourself and students across Nigeria will see it here."
+                  : "No listings among the newest items yet. Get verified so you can buy and sell the moment items appear."
               }
               action={
                 verification?.status === "approved" ? (

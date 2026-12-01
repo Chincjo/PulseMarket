@@ -20,6 +20,13 @@ export default function Chat({ verification }) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Morning deep check 2026-12-01 (M4): a failed 20s poll used to
+  // wipe the whole chat list until the next poll. Keep the chats
+  // already on screen on a poll failure, and show a small note.
+  const [refreshError, setRefreshError] = useState("");
+  // True once the first load has landed — only a first-load
+  // failure may clear the list (there is nothing to keep yet).
+  const hasLoadedOnce = useRef(false);
   // Milestone 19: seller ids whose verification is no longer
   // approved, for the buyer-side conversations in the list. The
   // note shows only there — never for a buyer, never while the
@@ -95,6 +102,8 @@ export default function Chat({ verification }) {
           setConversations(rows);
           setHasMore(more);
           setLoading(false);
+          setRefreshError("");
+          hasLoadedOnce.current = true;
         }
         // Milestone 19: one batch check for the sellers in the
         // buyer-side conversations. An unknown answer (RPC not
@@ -122,8 +131,15 @@ export default function Chat({ verification }) {
         }
       } catch {
         if (!cancelled) {
-          setConversations([]);
-          setHasMore(false);
+          // Morning deep check 2026-12-01 (M4): a failed poll must
+          // never wipe the list — only the very first load clears
+          // it, and a later failure keeps the chats and says so.
+          if (!hasLoadedOnce.current) {
+            setConversations([]);
+            setHasMore(false);
+          } else {
+            setRefreshError("Could not refresh your chats — check your connection. They will refresh on their own.");
+          }
           setLoading(false);
         }
       } finally {
@@ -160,6 +176,14 @@ export default function Chat({ verification }) {
           on `user` — a signed-out visit used to sit on "Loading…"
           forever, because loading starts true and the load effect
           returns early with no user. */}
+      {/* Morning deep check 2026-12-01 (M4): a failed refresh
+          keeps the chats below and says so here. */}
+      {refreshError ? (
+        <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+          {refreshError}
+        </p>
+      ) : null}
+
       {loading && user ? (
         <p className="text-sm text-neutral-500">Loading your chats…</p>
       ) : !user ? (

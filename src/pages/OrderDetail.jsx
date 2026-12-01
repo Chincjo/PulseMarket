@@ -13,7 +13,7 @@ import {
   cancelOrder,
   confirmDelivery,
   confirmReceipt,
-  fetchOrder,
+  fetchOrderChecked,
   markPaid,
   releaseOrder,
 } from "../lib/orders";
@@ -66,6 +66,9 @@ export default function OrderDetail() {
   // "no video": the old code treated it as one and left the buyer
   // stuck with a disabled button, no error and no retry.
   const [evidenceFailed, setEvidenceFailed] = useState(false);
+  // Morning deep check 2026-12-01 (M5): a failed order fetch is
+  // not "Order not found" — a network blip used to show that.
+  const [loadFailed, setLoadFailed] = useState(false);
   // Entry guard for run(): `busy` is only a disabled prop AFTER a
   // re-render, so two taps in the same tick both fired.
   const busyRef = useRef("");
@@ -82,9 +85,28 @@ export default function OrderDetail() {
     !hasVerifiedUnboxing &&
     !evidenceFailed;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
+    // load() never sets loading true itself: loading starts true
+    // for a first load, a retry sets it from the tap, and a
+    // re-read after a money action (silent) must not flash the
+    // full-page "Loading order…" spinner over an order already on
+    // screen.
     try {
-      const row = await fetchOrder(id);
+      // Morning deep check 2026-12-01 (M5): the checked fetch
+      // tells a failed read apart from a missing order — the old
+      // code caught the failure, only logged it, and the page
+      // below rendered "Order not found".
+      const { row, failed } = await fetchOrderChecked(id);
+      if (failed) {
+        setLoadFailed(true);
+        // A failed silent re-read (after a money action) must not
+        // blank an order already on screen — the action's own
+        // notice already says what happened. Only a fresh load or
+        // a retry clears the order for the retry screen below.
+        if (!silent) setOrder(null);
+        return;
+      }
+      setLoadFailed(false);
       setOrder(row);
       if (row) {
         const item = await fetchListing(row.listing_id);
@@ -133,7 +155,25 @@ export default function OrderDetail() {
     try {
       const updated = await fn();
       setOrder(updated);
-      setNotice("Done.");
+      // Morning deep check 2026-12-01 (m9): every money action
+      // used to end with the same generic "Done." and the screen
+      // was never re-read, so it showed the old status until the
+      // next visit. Each action now gets its own notice (amount +
+      // new status + next step), and the page re-reads right away.
+      const next = updated || order;
+      const amount = next ? formatMoney(next.total, next.currency) : "";
+      const actionNotice = {
+        paid: "Marked as paid — the team will confirm the transfer arrived, then the money is held until delivery is confirmed.",
+        delivered:
+          next?.payment_method === "cash"
+            ? "Meetup confirmed — the deal is done. You can rate the seller below."
+            : "Delivery confirmed — the money releases to the seller in 48 hours unless a return is opened first.",
+        held: "Transfer confirmed — the money is now held until the buyer confirms delivery.",
+        released: `Released ${amount} to the seller — the deal is done.`,
+        cancelled: "Order cancelled.",
+      }[action];
+      setNotice(actionNotice || "Done.");
+      await load(true);
     } catch (err) {
       setError(err?.message || "Something went wrong. Please try again.");
     } finally {
@@ -146,6 +186,26 @@ export default function OrderDetail() {
     return <p className="py-10 text-center text-sm text-neutral-500">Loading order…</p>;
   }
   if (!order) {
+    // Morning deep check 2026-12-01 (M5): a failed fetch gets a
+    // retry — it is not "Order not found".
+    if (loadFailed) {
+      return (
+        <EmptyState
+          title="Could not load this order"
+          body="Check your connection and try again — the order is still there."
+          action={
+            <div className="flex flex-wrap gap-2">
+              {/* Retry sets the spinner itself (from this tap, not
+                  from inside load) and re-reads silently. */}
+              <PrimaryButton onClick={() => { setLoading(true); load(true); }}>Try again</PrimaryButton>
+              <Link to="/dashboard">
+                <GhostButton>Back to dashboard</GhostButton>
+              </Link>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <EmptyState
         title="Order not found"
@@ -236,14 +296,27 @@ export default function OrderDetail() {
             <dt>Item price (seller keeps this in full)</dt>
             <dd className="font-semibold">{formatMoney(order.item_price, order.currency)}</dd>
           </div>
-          <div className="flex justify-between">
-            <dt>Service fee</dt>
-            <dd className="font-semibold">{formatMoney(order.service_fee, order.currency)}</dd>
-          </div>
-          <div className="flex justify-between">
-            <dt>Secure payment fee</dt>
-            <dd className="font-semibold">{formatMoney(order.secure_fee, order.currency)}</dd>
-          </div>
+          {/* Morning deep check 2026-12-01 (m10): the fee rows used
+              to render for cash orders too, even though cash
+              face-to-face deals have no fee. Cash orders show one
+              "No fee — cash" row instead. */}
+          {order.payment_method === "cash" ? (
+            <div className="flex justify-between">
+              <dt>No fee — cash</dt>
+              <dd className="font-semibold">{formatMoney(0, order.currency)}</dd>
+            </div>
+          ) : (
+            <>
+              <div className="flex justify-between">
+                <dt>Service fee</dt>
+                <dd className="font-semibold">{formatMoney(order.service_fee, order.currency)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt>Secure payment fee</dt>
+                <dd className="font-semibold">{formatMoney(order.secure_fee, order.currency)}</dd>
+              </div>
+            </>
+          )}
           <div className="flex justify-between">
             <dt>Shipping</dt>
             <dd className="font-semibold">{formatMoney(order.shipping_fee, order.currency)}</dd>

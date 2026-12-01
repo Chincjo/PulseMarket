@@ -20,6 +20,10 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
   const priceCap = maxPriceFor(currency);
 
   async function save() {
+    // Morning deep check 2026-12-01 (m19): entry guard, like
+    // RatingForm.jsx — the button only disables after a re-render,
+    // so two fast taps both saved.
+    if (busy) return;
     setError("");
     const cleanTitle = title.trim();
     if (!cleanTitle) {
@@ -34,7 +38,16 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
     // too) and below the cap for this listing's currency — before
     // this fix a negative price silently became ₦0 and ₦999,999,999
     // sailed through.
-    const n = Math.round(Number(price));
+    // Morning deep check 2026-12-01 (m20): the typed price used to
+    // be silently rounded (8500.6 became 8501) and scientific
+    // notation (1e3) was accepted as 1000 — the seller never saw
+    // the change. Only plain whole digits are accepted now; anything
+    // else is refused in plain words before saving.
+    if (!/^\d+$/.test(price.trim())) {
+      setError("Enter a whole-number price — no decimals, commas or symbols.");
+      return;
+    }
+    const n = Number(price.trim());
     if (!price || price.toString().trim() === "" || !Number.isFinite(n) || n < 1) {
       setError(`Enter a price above ${priceSymbol}0.`);
       return;

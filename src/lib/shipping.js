@@ -1510,7 +1510,7 @@ export async function sellerDebtByCurrency(sellerId) {
   // Morning deep check 2026-11-28: the old read had no limit, so
   // PostgREST silently stopped at its 1000-row default and a
   // seller's debt was undercounted past 1000 rows. Page through
-  // every debt/repayment row (same pattern as getBalances).
+  // every debt/repayment row (same pattern as getBalancesChecked).
   const byCurrency = {};
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -1578,7 +1578,7 @@ export async function checkSellerDebtForPayout(sellerId) {
 //      debt check) before paying any withdrawal, and holds the payout
 //      while debt is outstanding.
 //   The wallet math already nets debt: a debt row is a negative
-//   'available' entry, so getBalances() already subtracts what is
+//   'available' entry, so getBalancesChecked() already subtracts what is
 //   owed — a seller cannot withdraw more than the net available
 //   balance. What the gate adds is stopping NEW earnings while a
 //   debt is unpaid, not fixing a double-spend.

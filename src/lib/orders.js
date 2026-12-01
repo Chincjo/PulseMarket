@@ -507,6 +507,26 @@ export async function fetchOrder(id) {
   return withoutPin(order, await currentUserId());
 }
 
+// Morning deep check 2026-12-01: checked version of fetchOrder —
+// the caller can tell a FAILED read apart from a missing order
+// (the plain version returns null for both, so OrderDetail showed
+// "Order not found" on a network blip). Same shape as
+// fetchEvidenceForOrderChecked.
+export async function fetchOrderChecked(id) {
+  if (!supabase || !id) return { row: null, failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch order");
+    return { row: null, failed: true };
+  }
+  if (!data) return { row: null, failed: false };
+  return { row: withoutPin(data, await currentUserId()), failed: false };
+}
+
 // Newest first, at most 200 rows per page. Pass `before` (a
 // created_at value from the last row) to fetch the next page —
 // without it a student with more than 200 orders silently sees
@@ -533,6 +553,29 @@ export async function fetchMyOrders(userId, { before } = {}) {
   const rows = (data || []).map((o) => withoutPin(o, userId));
   rows.hasMore = (data || []).length === 200;
   return rows;
+}
+
+// Morning deep check 2026-12-01: checked version of fetchMyOrders
+// — the caller can tell a FAILED read apart from "no orders" (the
+// plain version returns [] on error). Same shape as
+// fetchNotificationsChecked.
+export async function fetchMyOrdersChecked(userId, { before } = {}) {
+  if (!supabase || !userId) return { rows: [], failed: true };
+  let query = supabase
+    .from("orders")
+    .select("*")
+    .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+  if (before) query = query.lte("created_at", before);
+  const { data, error } = await query.limit(200);
+  if (error) {
+    dbError(error, "fetch my orders");
+    return { rows: [], failed: true };
+  }
+  const rows = (data || []).map((o) => withoutPin(o, userId));
+  rows.hasMore = (data || []).length === 200;
+  return { rows, failed: false };
 }
 
 export async function fetchOrdersForListing(listingId) {
@@ -1412,7 +1455,7 @@ export async function fetchHeldOrders(user) {
   // Morning deep check 2026-11-28: the old read had no limit, so
   // PostgREST silently stopped at its 1000-row default and the team
   // saw only the newest 1000 held orders. Page through all of them
-  // (same pattern as getBalances' fallback).
+  // (same pattern as getBalancesChecked's fallback).
   const all = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -1822,7 +1865,8 @@ export async function cancelOrder(orderId, user, opts = {}) {
       .from("wallet_ledger")
       .select("amount")
       .eq("order_id", order.id)
-      .eq("kind", "hold");
+      .eq("kind", "hold")
+      .eq("bucket", "held");
     const held = (data || []).reduce((sum, r) => sum + (r.amount || 0), 0);
     if (held !== 0) {
       // If a reversal was already written (the first cancel moved the

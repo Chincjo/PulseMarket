@@ -123,6 +123,25 @@ function dbError(err, where) {
   return null;
 }
 
+// Morning deep check 2026-12-01: the read functions below used to
+// trust the userId they were passed — a caller passing another
+// student's id could read (or mark read) their notifications, with
+// only RLS as the backstop. The signed-in id is the truth: refuse
+// on a CONFIRMED mismatch, and fail open when the session cannot
+// be read (RLS still refuses the rows then). notifyUser() is NOT
+// checked — it legitimately notifies OTHER users.
+async function currentUserId() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getUser();
+  return data?.user?.id || null;
+}
+
+async function userIdMatchesCaller(userId) {
+  const me = await currentUserId();
+  if (!me) return true;
+  return me === userId;
+}
+
 // Server-side notification prefs (Milestone 19, table
 // notification_prefs + RPCs in supabase/m19/04-notifications-release.sql).
 // The RPCs take no user id: they always read/write the CALLER's own
@@ -217,6 +236,7 @@ export async function notifyUser(userId, { kind, title, body, link, orderId, con
 // sees only the newest 100. The returned array carries `hasMore`.
 export async function fetchNotifications(userId, { before } = {}) {
   if (!supabase || !userId) return [];
+  if (!(await userIdMatchesCaller(userId))) return [];
   let query = supabase
     .from("notifications")
     .select("*")
@@ -241,8 +261,39 @@ export async function fetchNotifications(userId, { before } = {}) {
   return rows;
 }
 
+// Morning deep check 2026-12-01: checked version of
+// fetchNotifications — the caller can tell a FAILED read apart
+// from an empty inbox (the plain version returns [] on error, so
+// the Notifications page showed "No notifications yet" on a
+// network blip and hid the 48-hour countdown). Same shape as
+// fetchLedgerChecked / fetchEvidenceForOrderChecked.
+export async function fetchNotificationsChecked(userId, { before } = {}) {
+  if (!supabase || !userId) return { rows: [], failed: true };
+  if (!(await userIdMatchesCaller(userId))) return { rows: [], failed: true };
+  let query = supabase
+    .from("notifications")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (before) query = query.lte("created_at", before);
+  const { data, error } = await query.limit(100);
+  if (error) {
+    dbError(error, "fetch notifications");
+    return { rows: [], failed: true };
+  }
+  const seen = new Set();
+  const rows = (data || []).filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
+  rows.hasMore = (data || []).length === 100;
+  return { rows, failed: false };
+}
+
 export async function fetchUnreadCount(userId) {
   if (!supabase || !userId) return 0;
+  if (!(await userIdMatchesCaller(userId))) return 0;
   const { count, error } = await supabase
     .from("notifications")
     .select("id", { count: "exact", head: true })
@@ -257,6 +308,7 @@ export async function fetchUnreadCount(userId) {
 
 export async function markRead(id, userId) {
   if (!supabase || !id || !userId) return false;
+  if (!(await userIdMatchesCaller(userId))) return false;
   // Milestone 20 (APP-15): check the updated row count — the old
   // code returned true whenever the update did not error, even when
   // it matched nothing (already read, or someone else's row), so
@@ -277,6 +329,7 @@ export async function markRead(id, userId) {
 
 export async function markAllRead(userId) {
   if (!supabase || !userId) return false;
+  if (!(await userIdMatchesCaller(userId))) return false;
   const { error } = await supabase
     .from("notifications")
     .update({ is_read: true })

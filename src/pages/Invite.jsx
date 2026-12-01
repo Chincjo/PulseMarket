@@ -15,6 +15,10 @@ export default function Invite() {
   const { user } = useAuth();
   const [code, setCode] = useState(null);
   const [count, setCount] = useState(null);
+  // Morning deep check 2026-12-01 (m41): the referral count is a
+  // separate read from the invite code — a failed count read used
+  // to hide the code that had loaded fine.
+  const [countFailed, setCountFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [noVerification, setNoVerification] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -37,9 +41,16 @@ export default function Invite() {
           return;
         }
         setCode(inviteCode);
-        const joined = await fetchReferralCount(inviteCode);
-        if (!alive) return;
-        setCount(joined);
+        // Morning deep check 2026-12-01 (m41): the count read fails
+        // on its own — the code above still shows when it does.
+        try {
+          const joined = await fetchReferralCount(inviteCode);
+          if (!alive) return;
+          setCount(joined);
+        } catch {
+          if (!alive) return;
+          setCountFailed(true);
+        }
       } catch (err) {
         if (alive) setError(err?.message || "Could not load your invite code. Try again.");
       } finally {
@@ -184,7 +195,11 @@ export default function Invite() {
 
       <section className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-black">
         <p className="text-sm font-bold">Students who joined with your code</p>
-        {count === null ? (
+        {countFailed ? (
+          <p className="mt-1 text-sm text-neutral-500">
+            Could not load how many people joined — your code above still works. Try loading the page again.
+          </p>
+        ) : count === null ? (
           <p className="mt-1 text-sm text-neutral-500">
             Referral counting is not switched on yet — the PulseMarket team
             needs to run supabase/milestone-11.sql first.
