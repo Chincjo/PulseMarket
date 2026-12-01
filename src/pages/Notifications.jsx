@@ -29,7 +29,6 @@ import { OWNER_EMAIL } from "../lib/payments";
 import { autoReleaseDue } from "../lib/autoRelease";
 import {
   KIND_LABELS,
-  fetchNotifications,
   fetchNotificationsChecked,
   markAllRead,
   markRead,
@@ -192,9 +191,18 @@ export default function Notifications() {
     if (!user || loadingMore || !itemsHasMore || items.length === 0) return;
     setLoadingMore(true);
     try {
-      const rows = await fetchNotifications(user.id, {
+      // Night deep check 2026-12-01: the checked fetch tells a
+      // failed page apart from an empty one — the plain fetch
+      // returned [] on error, so pagination silently ended and the
+      // catch below never fired. A failed page shows an error and
+      // keeps hasMore, so Load more stays available.
+      const { rows, failed } = await fetchNotificationsChecked(user.id, {
         before: items[items.length - 1].created_at,
       });
+      if (failed) {
+        setError("Could not load older notifications. Try again.");
+        return;
+      }
       // Morning deep check 2026-11-30: the cursor is `lte` on
       // created_at, so the boundary notification comes back again —
       // dedupe by id, like Dashboard does.

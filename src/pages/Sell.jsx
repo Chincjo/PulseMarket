@@ -81,6 +81,12 @@ export default function Sell({ verification }) {
   // the debt gate, photo upload and createListingRow. A ref flips
   // in the same tick (same pattern as Checkout's reservingRef).
   const publishingRef = useRef(false);
+  // Night deep check 2026-12-01: in-flight guard for photo picks —
+  // the 4-photo cap below reads the `photos` state from this render,
+  // so two rapid picks both passed it while the first batch was still
+  // downscaling, and up to 8 photos landed. Same ref pattern as
+  // publishingRef above.
+  const photosBusyRef = useRef(false);
   const [error, setError] = useState("");
 
   // Milestone 25: the listing belongs to the seller's verified
@@ -102,7 +108,7 @@ export default function Sell({ verification }) {
   const [region, setRegion] = useState("");
   const state = isOrdinary ? region.trim() : universityState(university);
 
-  const suggested = newPrice && condition ? suggestPrice(newPrice, condition) : null;
+  const suggested = newPrice && condition ? suggestPrice(newPrice, condition, currency) : null;
   const fees = feeBreakdown(price, "held", currency);
   const labels = feeLabels(currency);
 
@@ -197,37 +203,53 @@ export default function Sell({ verification }) {
   }
 
   async function onPhotos(e) {
-    // Morning deep check 2026-12-01 (m16): at 4 photos the pick
-    // used to do nothing at all — no photo, no message. Say so.
-    if (photos.length >= 4) {
-      setError("You already have 4 photos — remove one to add another.");
+    // Night deep check 2026-12-01: a second pick while the first
+    // batch is still downscaling is refused — the cap below reads
+    // the stale render-closure `photos`, so two rapid picks both
+    // passed it and appended up to 8 photos. The input is cleared
+    // in finally either way, so the same files can be picked again.
+    if (photosBusyRef.current) {
+      setError("Still adding your photos — wait a moment, then pick again.");
       e.target.value = "";
       return;
     }
-    const files = [...e.target.files].slice(0, 4 - photos.length);
-    const urls = [];
-    for (const f of files) {
-      // Milestone 20 (APP-16): reject an oversized photo BEFORE
-      // reading it — a 30MB photo used to be read into memory and
-      // downscaled before anything complained.
-      if (f.size > 10 * 1024 * 1024) {
-        setError("That photo is too big — keep listing photos under 10MB.");
-        continue;
+    photosBusyRef.current = true;
+    try {
+      // Morning deep check 2026-12-01 (m16): at 4 photos the pick
+      // used to do nothing at all — no photo, no message. Say so.
+      if (photos.length >= 4) {
+        setError("You already have 4 photos — remove one to add another.");
+        return;
       }
-      try {
-        urls.push(await downscale(f));
-      } catch (err) {
-        setError(err?.message || "Could not read that photo. Try a different one.");
+      const files = [...e.target.files].slice(0, 4 - photos.length);
+      const urls = [];
+      for (const f of files) {
+        // Milestone 20 (APP-16): reject an oversized photo BEFORE
+        // reading it — a 30MB photo used to be read into memory and
+        // downscaled before anything complained.
+        if (f.size > 10 * 1024 * 1024) {
+          setError("That photo is too big — keep listing photos under 10MB.");
+          continue;
+        }
+        try {
+          urls.push(await downscale(f));
+        } catch (err) {
+          setError(err?.message || "Could not read that photo. Try a different one.");
+        }
       }
+      // Morning deep check 2026-12-01 (m16): a failed photo used to
+      // leave its error standing even after a later photo saved
+      // fine — a success clears it.
+      if (urls.length > 0) {
+        // Belt and braces: the guard above stops a second pick, but
+        // the list never grows past 4 photos whatever happens.
+        setPhotos((prev) => [...prev, ...urls].slice(0, 4));
+        setError("");
+      }
+    } finally {
+      photosBusyRef.current = false;
+      e.target.value = "";
     }
-    // Morning deep check 2026-12-01 (m16): a failed photo used to
-    // leave its error standing even after a later photo saved
-    // fine — a success clears it.
-    if (urls.length > 0) {
-      setPhotos((prev) => [...prev, ...urls]);
-      setError("");
-    }
-    e.target.value = "";
   }
 
   async function publish() {

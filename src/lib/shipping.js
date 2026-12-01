@@ -137,8 +137,15 @@ async function advanceAlreadyReleased(orderId) {
     .eq("kind", "shipping_advance")
     .eq("bucket", "available");
   if (error) {
+    // Night deep check 2026-12-01: fail closed — returning 0 on a
+    // failed read let release / refund math proceed as if no
+    // advance was ever paid. Throw a plain error instead;
+    // retryShippingAdvance and resolveReturn surface it, and
+    // submitShippingProof below reports the advance as pending
+    // (the order is already shipped there, so the proof must not
+    // fail over a read error).
     dbError(error, "read shipping advance");
-    return 0;
+    throw new Error("Could not check the shipping advance already paid — check your connection and try again.");
   }
   return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 }
@@ -531,12 +538,25 @@ export async function submitShippingProof(
   let advancePending = false;
   let reason;
   if (proofComplete && advanceAmount > 0) {
-    const alreadyAdvanced =
-      shipped.shipping_advance_released || (await advanceAlreadyReleased(order.id)) > 0;
-    if (alreadyAdvanced) {
+    // Night deep check 2026-12-01: the advance read can now throw
+    // (it fails closed instead of returning 0). The order is
+    // already shipped here, so a failed read must NOT throw the
+    // proof away — report the advance as pending and let the
+    // seller retry it from the tracking page.
+    let alreadyAdvanced = shipped.shipping_advance_released;
+    if (!alreadyAdvanced) {
+      try {
+        alreadyAdvanced = (await advanceAlreadyReleased(order.id)) > 0;
+      } catch {
+        advancePending = true;
+        reason =
+          "Proof recorded and the order is now shipped — but the 50% shipping advance could not be checked yet. Use “Retry shipping advance” on the tracking page to release it.";
+      }
+    }
+    if (!advancePending && alreadyAdvanced) {
       advanceReleased = true;
       reason = `Proof recorded — the 50% shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) was already in your available balance. The rest is released when the buyer confirms delivery.`;
-    } else {
+    } else if (!advancePending) {
       try {
         await recordLedgerMove(shipped, [
           {
@@ -565,10 +585,20 @@ export async function submitShippingProof(
           // retryShippingAdvance below. If it is missing, the
           // advance is pending and the seller retries it from the
           // tracking page (which then reports the half-move plainly).
-          if ((await advanceAlreadyReleased(order.id)) > 0) {
+          // Night deep check 2026-12-01: the re-check can now throw
+          // — a failed re-check is pending too, not a failed proof.
+          let rechecked = false;
+          try {
+            rechecked = (await advanceAlreadyReleased(order.id)) > 0;
+          } catch {
+            advancePending = true;
+            reason =
+              "Proof recorded and the order is now shipped — but the 50% shipping advance could not be checked yet. Use “Retry shipping advance” on the tracking page to release it.";
+          }
+          if (!advancePending && rechecked) {
             advanceReleased = true;
             reason = `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
-          } else {
+          } else if (!advancePending) {
             advancePending = true;
             reason =
               "Proof recorded and the order is now shipped — but the 50% shipping advance is only half recorded. Use “Retry shipping advance” on the tracking page to release it.";
@@ -818,6 +848,30 @@ export async function fetchTracking(orderId) {
   const safeOrder =
     viewer && order.buyer_id === viewer.id ? order : withoutDeliveryPin(order);
   return { order: safeOrder, checkpoints };
+}
+
+// Night deep check 2026-12-01: checked version of fetchTracking
+// — the caller can tell a FAILED read apart from a missing order
+// (the plain version returns null for both, so Tracking showed
+// "Order not found" on a network blip). Same shape as
+// fetchOrderChecked.
+export async function fetchTrackingChecked(orderId) {
+  if (!supabase || !orderId) return { order: null, checkpoints: [], failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch order");
+    return { order: null, checkpoints: [], failed: true };
+  }
+  if (!data) return { order: null, checkpoints: [], failed: false };
+  const checkpoints = await fetchCheckpoints(orderId);
+  const viewer = await currentUser();
+  const safeOrder =
+    viewer && data.buyer_id === viewer.id ? data : withoutDeliveryPin(data);
+  return { order: safeOrder, checkpoints, failed: false };
 }
 
 // ---------------------------------------------------------------------------

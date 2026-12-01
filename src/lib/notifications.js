@@ -171,6 +171,23 @@ export async function getNotificationPrefs() {
   return prefsRowToMap(data);
 }
 
+// Night deep check 2026-12-01: checked version of
+// getNotificationPrefs — the caller can tell a FAILED read apart
+// from "no prefs row yet" (the plain version returns null for both,
+// so Settings' load-failure note was dead code: the .catch it sat in
+// never ran). Same shape as fetchNotificationsChecked above.
+// { prefs: null, failed: false } means first run — no row yet —
+// and the device defaults show silently.
+export async function getNotificationPrefsChecked() {
+  if (!supabase) return { prefs: null, failed: true };
+  const { data, error } = await supabase.rpc("get_notification_prefs");
+  if (error) {
+    dbError(error, "fetch notification prefs");
+    return { prefs: null, failed: true };
+  }
+  return { prefs: prefsRowToMap(data), failed: false };
+}
+
 export async function setNotificationPrefs(patch) {
   if (!supabase || !patch) return null;
   const args = {};

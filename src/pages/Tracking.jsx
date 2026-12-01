@@ -28,7 +28,7 @@ import {
   RETURN_REASONS,
   addCheckpoint,
   confirmDeliveryWithPin,
-  fetchTracking,
+  fetchTrackingChecked,
   openReturn,
   rejectReturn,
   resolveReturn,
@@ -119,6 +119,12 @@ export default function Tracking() {
   ]);
   const [chatId, setChatId] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Night deep check 2026-12-01: whether the tracking read itself
+  // failed (as opposed to "no such order") — fetchTracking returns
+  // null on ANY error, so a network blip used to render "Order not
+  // found". load() returns true when the re-read fails, so run()
+  // below can say so after a money action too.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -186,8 +192,16 @@ export default function Tracking() {
 
   const load = useCallback(async () => {
     try {
-      const result = await fetchTracking(orderId);
-      if (result) {
+      setLoadFailed(false);
+      const result = await fetchTrackingChecked(orderId);
+      if (result.failed) {
+        setLoadFailed(true);
+        // A failed silent re-read (after a money action) must not
+        // blank an order already on screen — the action's own
+        // notice already says what happened.
+        return true;
+      }
+      if (result.order) {
         setOrder(result.order);
         setCheckpoints(result.checkpoints || []);
         const item = await fetchListing(result.order.listing_id);
@@ -215,8 +229,10 @@ export default function Tracking() {
           if (match) setChatId(match.id);
         }
       }
+      return false;
     } catch (err) {
       setError(err?.message || "Could not load tracking. Try again.");
+      return true;
     } finally {
       setLoading(false);
     }
@@ -277,7 +293,17 @@ export default function Tracking() {
       else if (ACTION_NOTICES[action]) setNotice(ACTION_NOTICES[action]);
       else setNotice("Done.");
       if (onDone) onDone(result);
-      await load();
+      // Night deep check 2026-12-01: a failed re-read after a money
+      // action used to be silent — the success notice stayed over a
+      // stale status. Say so when the refresh fails.
+      const refreshFailed = await load();
+      if (refreshFailed) {
+        setNotice((prev) =>
+          prev
+            ? `${prev} The page could not refresh — try reloading to see the latest status.`
+            : "Saved — but the page could not refresh. Try reloading to see the latest status."
+        );
+      }
     } catch (err) {
       setError(err?.message || "Something went wrong. Please try again.");
     } finally {
@@ -368,6 +394,25 @@ export default function Tracking() {
     return <p className="py-10 text-center text-sm text-neutral-500">Loading tracking…</p>;
   }
   if (!order) {
+    // Night deep check 2026-12-01: a failed read is not "Order not
+    // found" — it gets a retry; only a genuinely missing order
+    // keeps the not-found screen.
+    if (loadFailed) {
+      return (
+        <EmptyState
+          title="Could not load tracking"
+          body="Check your connection and try again — the order is still there."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+              <Link to="/dashboard">
+                <GhostButton>Back to dashboard</GhostButton>
+              </Link>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <EmptyState
         title="Order not found"
@@ -524,17 +569,17 @@ export default function Tracking() {
                 className="w-full py-3"
                 disabled={busy !== "" || !riderName.trim() || !riderPhone.trim()}
                 onClick={() => {
-                  // Morning deep check 2026-12-01 (m21): the rider
-                  // phone was saved with only .trim(), while the
-                  // driver phone on this page is regex-checked —
-                  // use the same check here so a bad number never
-                  // reaches the buyer as a "call rider" link.
-                  if (!/^\+?[0-9][0-9 ()-]{6,14}$/.test(riderPhone.trim())) {
+                  // Night deep check 2026-12-01: the lib strips
+                  // spaces before this same check, so "+234 803 123
+                  // 4567" (17 chars with spaces) passed there but
+                  // was refused here. Strip first, like the lib.
+                  const riderPhoneClean = riderPhone.trim().replace(/\s+/g, "");
+                  if (!/^\+?[0-9][0-9 ()-]{6,14}$/.test(riderPhoneClean)) {
                     setError("That rider phone number does not look right.");
                     return;
                   }
                   run("rider", () =>
-                    updateRiderDetails(order.id, { riderName: riderName.trim(), riderPhone: riderPhone.trim() })
+                    updateRiderDetails(order.id, { riderName: riderName.trim(), riderPhone: riderPhoneClean })
                   );
                 }}
               >
@@ -701,7 +746,7 @@ export default function Tracking() {
           />
           <PrimaryButton
             className="w-full py-3"
-            disabled={busy !== "" || pinInput.length !== 6 || unboxingMissing}
+            disabled={busy !== "" || pinInput.length !== 6 || unboxingMissing || evidenceFailed}
             onClick={() =>
               run("pin", () => confirmDeliveryWithPin(order.id, pinInput, user.id), () => setPinInput(""))
             }

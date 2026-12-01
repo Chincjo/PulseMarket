@@ -80,9 +80,16 @@ export const SUGGEST_PRICE = {
   Spoilt: 0.2,
 };
 
-export function suggestPrice(newPrice, condition) {
+export function suggestPrice(newPrice, condition, currency = "NGN") {
   const pct = SUGGEST_PRICE[condition] ?? 0.7;
   const np = Number(newPrice) || 0;
   if (np <= 0) return 0;
-  return Math.round(np * pct);
+  // Night deep check 2026-12-01: the suggestion used to run past
+  // the listing price cap — a new price above the cap suggested a
+  // price the form then refused. Cap it at the cap for the listing's
+  // currency (same ₦50,000,000 conversion as maxPriceFor in
+  // listings.js — the formula lives here because listings.js imports
+  // from this file, so importing it back would cycle).
+  const cap = Math.max(1, Math.round(50000000 / ngnRateFor(currency || "NGN")));
+  return Math.min(Math.round(np * pct), cap);
 }

@@ -16,6 +16,15 @@ function friendlyError(err) {
     return "Google sign-in is not switched on yet — please use your email and password for now.";
   if (/network|fetch failed/i.test(msg))
     return "Could not reach the server. Check your connection and try again.";
+  // Night deep check 2026-12-01 (MINOR-3): an expired reset link
+  // used to fail with the generic "Something went wrong" — the
+  // student had no idea the link itself was dead. Supabase's
+  // updateUser with no live recovery session throws
+  // AuthSessionMissingError ("Auth session missing!", confirmed in
+  // the installed @supabase/auth-js errors) — that is the expired
+  // (or already-used) link, so say so plainly.
+  if (/auth session missing/i.test(msg))
+    return "This reset link has expired — request a new one.";
   // Morning deep check 2026-12-01 (m29): an unmapped auth error
   // used to surface Supabase's raw message here — technical wording
   // the student cannot act on. Fall back to the plain generic
@@ -102,10 +111,13 @@ export default function SignIn() {
   }
 
   async function forgotPassword() {
-    // No cooldown before: after a link was sent the button stayed
-    // live, so repeated taps sent the student reset email after
-    // reset email. One link is enough — the button stays sent.
-    if (resetBusy || resetSent) return;
+    // Night deep check 2026-12-01 (MINOR-4): once resetSent was
+    // true the button stayed disabled for the whole session, so a
+    // student whose link never arrived (or expired) could not ask
+    // for another one without reloading. Resending is allowed now
+    // — resetBusy still guards the double-tap, so one tap still
+    // sends one email.
+    if (resetBusy) return;
     setError("");
     setResetSent(false);
     if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) {
@@ -280,10 +292,10 @@ export default function SignIn() {
       <button
         type="button"
         onClick={forgotPassword}
-        disabled={resetBusy || resetSent}
+        disabled={resetBusy}
         className="w-full text-center text-sm font-semibold text-brown underline disabled:opacity-50"
       >
-        {resetSent ? "Reset link sent ✓" : resetBusy ? "Sending…" : "Forgot your password?"}
+        {resetSent ? "Send again" : resetBusy ? "Sending…" : "Forgot your password?"}
       </button>
       {resetSent ? (
         <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">

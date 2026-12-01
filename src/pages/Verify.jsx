@@ -199,6 +199,14 @@ export default function Verify({ onVerified, initialVerification }) {
       setStudentEmail("");
       setStudentId("");
       setReferralCode("");
+      // Night deep check 2026-12-01 (MINOR-5): the reset above
+      // cleared the student fields but left fullName, country and
+      // accountType — on a shared phone the previous student's
+      // ordinary-account details could briefly render in (and, if
+      // submitted fast, be filed under) this student's form.
+      setFullName("");
+      setCountry("Nigeria");
+      setAccountType(null);
     }
     let cancelled = false;
     fetchVerificationRow(user.id)
@@ -754,9 +762,19 @@ export default function Verify({ onVerified, initialVerification }) {
     setChecking(true);
     setCheckNote("");
     try {
-      const row = await fetchVerificationRow(user.id);
-      if (!row) {
+      // Night deep check 2026-12-01 (MINOR-2): the plain read
+      // returns null both when the read failed AND when no row
+      // exists, and the old code always blamed the connection —
+      // a student who had never submitted was told to check their
+      // connection. The checked read tells the two apart.
+      const checked = await fetchVerificationRowChecked(user.id);
+      if (checked.failed) {
         setCheckNote("Could not check your verification — check your connection and try again later.");
+        return;
+      }
+      const row = checked.row;
+      if (!row) {
+        setCheckNote("No verification on file yet — submit the form below.");
         return;
       }
       const rec = {

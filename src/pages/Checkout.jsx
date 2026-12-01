@@ -6,13 +6,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, STATES, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
-import { fetchListing, fetchVerificationRow, visibleTo } from "../lib/listings";
+import { fetchListingChecked, fetchVerificationRow, visibleTo } from "../lib/listings";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
 import { OWNER_EMAIL, shippingZone } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
+
+// Night deep check 2026-12-01: a read with a ~15s ceiling — a hung
+// read rejects instead of leaving the page waiting for ever (same
+// ceiling as the listing fetch's loadTimer in this file). The timer
+// is cleared once the read settles either way.
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 export default function Checkout() {
   const { listingId } = useParams();
@@ -40,6 +52,11 @@ export default function Checkout() {
   // ~15s ceiling (same pattern as App.jsx) gives way to a retry
   // screen instead.
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  // Night deep check 2026-12-01: whether the listing read itself
+  // failed (as opposed to "no such listing"). fetchListing returns
+  // null on ANY error, so a network blip used to render "Item not
+  // found" — the checked read below tells the two apart.
+  const [loadFailed, setLoadFailed] = useState(false);
   // The price the buyer and seller agreed in chat (an accepted
   // offer), when there is one — the buyer pays the agreed price,
   // not the original asking price. It only counts when it is a
@@ -79,6 +96,7 @@ export default function Checkout() {
     let cancelled = false;
     setLoading(true);
     setLoadTimedOut(false);
+    setLoadFailed(false);
     // Morning deep check 2026-12-01 (m4): ~15s ceiling on the
     // listing fetch — if it fires, the loading screen below gives
     // way to a retry screen.
@@ -102,10 +120,20 @@ export default function Checkout() {
     // the buyer's own state, so this reset cannot strand one.)
     setShipToState("");
     setPaymentMethod("cash");
-    fetchListing(listingId)
-      .then((row) => {
+    // Night deep check 2026-12-01: the checked listing read tells a
+    // failed read apart from a missing listing — the unchecked
+    // fetchListing returned null for both, so a network blip
+    // rendered "Item not found" with no retry.
+    fetchListingChecked(listingId)
+      .then(({ row, failed }) => {
         if (cancelled) return;
         clearTimeout(loadTimer);
+        if (failed) {
+          setLoadFailed(true);
+          setListing(null);
+          setLoading(false);
+          return;
+        }
         setListing(row);
         setLoading(false);
         if (row) {
@@ -134,12 +162,16 @@ export default function Checkout() {
       .catch(() => {
         if (!cancelled) {
           clearTimeout(loadTimer);
+          setLoadFailed(true);
           setListing(null);
           setLoading(false);
         }
       });
     if (user) {
-      fetchVerificationRow(user.id).then((row) => {
+      // Night deep check 2026-12-01: this read had no timeout while
+      // the listing fetch has a 15s one — a hang left the page
+      // waiting with no error and no retry. Same ceiling here.
+      withTimeout(fetchVerificationRow(user.id)).then((row) => {
         if (cancelled || !row) return;
         // Milestone 25: ordinary buyers have a country (and no
         // university state); students keep the university state.
@@ -166,7 +198,11 @@ export default function Checkout() {
       // read sets convFailed and blocks Reserve below, instead of
       // silently charging the full listing price.
       setConvPending(true);
-      fetchConversationForListingOrThrow(listingId, user.id)
+      // Night deep check 2026-12-01: this read had no timeout while
+      // the listing fetch has a 15s one — a hang left Reserve
+      // disabled on "Checking your agreed price…" for ever, with no
+      // retry. Same ceiling here.
+      withTimeout(fetchConversationForListingOrThrow(listingId, user.id))
         .then((conv) => {
           if (cancelled) return;
           setConversationId(conv?.id || null);
@@ -247,6 +283,14 @@ export default function Checkout() {
     fees && buyerCurrency !== listingCurrency
       ? convertApprox(total, listingCurrency, buyerCurrency)
       : null;
+  // Night deep check 2026-12-01: the total above reads "To be
+  // confirmed" while shipping has no destination (or the team has
+  // not priced it yet) — but this converted line still showed a
+  // firm number computed with 0 shipping. Hide it until shipping
+  // is priced; a meetup order has no shipping, so it still shows.
+  const showApproxTotal =
+    approxTotalInBuyerCurrency !== null &&
+    !(deliveryMethod === "shipping" && (!zone || zone.teamConfirmed));
 
   // A listing with no delivery_methods on file (older rows) can be
   // bought either way — treating a missing field as "offers neither"
@@ -290,7 +334,10 @@ export default function Checkout() {
     setConvFailed(false);
     setConvPending(true);
     try {
-      const conv = await fetchConversationForListingOrThrow(listingId, user.id);
+      // Night deep check 2026-12-01: same 15s ceiling as the first
+      // read above — a hang here used to leave Reserve disabled
+      // with no way out.
+      const conv = await withTimeout(fetchConversationForListingOrThrow(listingId, user.id));
       setConversationId(conv?.id || null);
       if (conv?.agreed_price) setAgreedPrice(Number(conv.agreed_price));
     } catch {
@@ -413,6 +460,18 @@ export default function Checkout() {
     return <p className="py-10 text-center text-sm text-neutral-500">Loading checkout…</p>;
   }
   if (!listing) {
+    // Night deep check 2026-12-01: a failed read is not "Item not
+    // found" — it gets a retry; only a genuinely missing listing
+    // keeps the not-found screen.
+    if (loadFailed) {
+      return (
+        <div className="space-y-3 py-10 text-center">
+          <p className="text-sm font-semibold">Could not load this item</p>
+          <p className="text-sm text-neutral-500">Check your connection and try again — the listing is still there.</p>
+          <GhostButton onClick={() => window.location.reload()}>Try again</GhostButton>
+        </div>
+      );
+    }
     return (
       <EmptyState
         title="Item not found"
@@ -664,7 +723,7 @@ export default function Checkout() {
                 service and secure rows above already show their parts. */}
             <dd>{deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency)}</dd>
           </div>
-          {approxTotalInBuyerCurrency !== null ? (
+          {showApproxTotal ? (
             <div className="flex justify-between text-xs text-neutral-500">
               <dt>About that in {buyerCurrency} (estimate)</dt>
               <dd>{formatMoney(approxTotalInBuyerCurrency, buyerCurrency)}</dd>
@@ -722,7 +781,10 @@ export default function Checkout() {
       )}
 
       <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
-        {reserving ? "Reserving…" : convPending ? "Checking your agreed price…" : "Reserve — Put on Hold"}
+        {/* Night deep check 2026-12-01: a cash order holds nothing —
+            "Put on Hold" promised a hold that never happens. Cash
+            reserves without the hold wording. */}
+        {reserving ? "Reserving…" : convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : "Reserve — Put on Hold"}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">
         Reserving holds this item for you. {paymentMethod === "cash" ? "You pay nothing now." : "You will get the transfer instructions on the next screen — the PulseMarket team shares the account details by email."}

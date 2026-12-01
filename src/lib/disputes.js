@@ -61,6 +61,20 @@ async function currentUser() {
   return data?.user || null;
 }
 
+// Night deep check 2026-12-01: the dispute reads below used to
+// trust the userId they were passed — a caller passing another
+// student's id could read their disputes, with only RLS as the
+// backstop. The signed-in id is the truth: refuse on a CONFIRMED
+// mismatch, and fail open when the session cannot be read (RLS
+// still refuses the rows then). Same pattern as notifications.js.
+// (fetchDisputeDetail / resolveDispute are team-only through
+// requireOwner, so they need no caller check.)
+async function userIdMatchesCaller(userId) {
+  const me = await currentUser();
+  if (!me) return true;
+  return me.id === userId;
+}
+
 function isMissingTableError(error) {
   if (!error) return false;
   const code = String(error.code || "");
@@ -366,6 +380,7 @@ const REPORTER_COLUMNS = "id, ticket_id, order_id, status, category, created_at"
 // query, no cap involved.
 export async function fetchMyOpenDisputeForOrder(orderId, userId) {
   if (!supabase || !orderId || !userId) return null;
+  if (!(await userIdMatchesCaller(userId))) return null;
   const { data, error } = await supabase
     .from("disputes")
     .select(REPORTER_COLUMNS)
@@ -384,6 +399,7 @@ export async function fetchMyOpenDisputeForOrder(orderId, userId) {
 
 export async function fetchMyDisputes(userId, { before } = {}) {
   if (!supabase || !userId) return [];
+  if (!(await userIdMatchesCaller(userId))) return [];
   let query = supabase
     .from("disputes")
     .select(REPORTER_COLUMNS)
@@ -406,6 +422,7 @@ export async function fetchMyDisputes(userId, { before } = {}) {
 
 export async function fetchDisputeByTicket(ticketId, userId) {
   if (!supabase || !ticketId || !userId) return null;
+  if (!(await userIdMatchesCaller(userId))) return null;
   const { data, error } = await supabase
     .from("disputes")
     .select(REPORTER_COLUMNS)
@@ -528,6 +545,29 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       );
     }
   }
+  // Night deep check 2026-12-01: the pre-update check above is not
+  // enough — a dispute filed in the window between the check and
+  // the update would have its freeze lifted by this stale unfreeze.
+  // Re-check AFTER the update, and put the freeze back if one
+  // appeared (the re-freeze is best-effort; the error still
+  // surfaces, so the team resolves the new dispute).
+  async function unfreezeUnlessNewDispute(orderId) {
+    await assertNoOtherOpenDispute(orderId);
+    const { error: unfreezeError } = await supabase
+      .from("orders")
+      .update({ frozen: false, updated_at: new Date().toISOString() })
+      .eq("id", orderId);
+    if (unfreezeError) throw unfreezeError;
+    try {
+      await assertNoOtherOpenDispute(orderId);
+    } catch (err) {
+      await supabase
+        .from("orders")
+        .update({ frozen: true, updated_at: new Date().toISOString() })
+        .eq("id", orderId);
+      throw err;
+    }
+  }
   // Resolving twice used to re-run the unfreeze and write a second
   // 'dispute_resolved' log row for a dispute that was already closed.
   const current = await fetchDisputeDetail(disputeId);
@@ -544,12 +584,7 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       .eq("id", current.order_id)
       .maybeSingle();
     if (ord?.frozen) {
-      await assertNoOtherOpenDispute(current.order_id);
-      const { error: unfreezeError } = await supabase
-        .from("orders")
-        .update({ frozen: false, updated_at: new Date().toISOString() })
-        .eq("id", current.order_id);
-      if (unfreezeError) throw unfreezeError;
+      await unfreezeUnlessNewDispute(current.order_id);
     }
     return current;
   }
@@ -585,13 +620,10 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // can resolve again (the update is idempotent) to retry the unfreeze.
   // (Morning deep check 2026-11-30: check first that no NEW dispute
   // was filed in the window after the resolve above — its freeze
-  // belongs to that dispute, not this one.)
-  await assertNoOtherOpenDispute(data.order_id);
-  const { error: unfreezeError } = await supabase
-    .from("orders")
-    .update({ frozen: false, updated_at: new Date().toISOString() })
-    .eq("id", data.order_id);
-  if (unfreezeError) throw unfreezeError;
+  // belongs to that dispute, not this one. Night deep check
+  // 2026-12-01: unfreezeUnlessNewDispute also re-checks AFTER the
+  // update and re-freezes if one appeared in that window.)
+  await unfreezeUnlessNewDispute(data.order_id);
   await logSecurityEvent(
     data.order_id,
     user.id,

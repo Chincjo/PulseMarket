@@ -671,6 +671,34 @@ export async function fetchMyEvidence(userId, { before } = {}) {
   return rows;
 }
 
+// Night deep check 2026-12-01: checked version of fetchMyEvidence
+// — the caller can tell a FAILED read apart from "no evidence"
+// (the plain version returns [] on error, so the Evidence Locker
+// showed "No evidence yet" on a network blip). Same shape as
+// fetchMyOrdersChecked.
+export async function fetchMyEvidenceChecked(userId, { before } = {}) {
+  if (!supabase || !userId) return { rows: [], failed: true };
+  let query = supabase
+    .from("evidence")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (before) query = query.lte("created_at", before);
+  const { data, error } = await query.limit(100);
+  if (error) {
+    dbError(error, "fetch my evidence");
+    return { rows: [], failed: true };
+  }
+  const seen = new Set();
+  const rows = (data || []).filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
+  rows.hasMore = (data || []).length === 100;
+  return { rows, failed: false };
+}
+
 // Owner of the row only. Also deletes the storage object, so no orphan
 // file is left in the evidence-media bucket.
 export async function deleteEvidence(id) {

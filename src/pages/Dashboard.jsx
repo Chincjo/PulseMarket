@@ -6,11 +6,11 @@ import { formatMoney } from "../lib/fees";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
-import { fetchMyOrders } from "../lib/orders";
+import { fetchMyOrdersChecked } from "../lib/orders";
 import {
   deleteListing,
   duplicateListing,
-  fetchMyListings,
+  fetchMyListingsChecked,
   fetchOpenOrderCount,
   isBoosted,
   reactivateListing,
@@ -58,16 +58,30 @@ export default function Dashboard() {
       return;
     }
     try {
-      const [rows, myOrders] = await Promise.all([
-        fetchMyListings(user.id),
-        fetchMyOrders(user.id),
+      // Night deep check 2026-12-01: the checked fetchers tell a
+      // failed read apart from "no listings / no orders" — the plain
+      // ones return [] on error, so a failed reload wiped both lists
+      // to their empty states and the catch below never fired. Each
+      // list settles on its own: a failed list keeps what was already
+      // on screen, and the loadError banner says so.
+      const [listingsRes, ordersRes] = await Promise.all([
+        fetchMyListingsChecked(user.id),
+        fetchMyOrdersChecked(user.id),
       ]);
       if (mounted.current) {
-        setListings(rows);
-        setHasMoreListings(rows.hasMore === true);
-        setOrders(myOrders || []);
-        setHasMoreOrders(myOrders?.hasMore === true);
-        setLoadError("");
+        if (listingsRes.failed || ordersRes.failed) {
+          setLoadError("Could not load your listings and orders. Check your connection and try again.");
+        } else {
+          setLoadError("");
+        }
+        if (!listingsRes.failed) {
+          setListings(listingsRes.rows);
+          setHasMoreListings(listingsRes.rows.hasMore === true);
+        }
+        if (!ordersRes.failed) {
+          setOrders(ordersRes.rows || []);
+          setHasMoreOrders(ordersRes.rows?.hasMore === true);
+        }
       }
     } catch (err) {
       if (mounted.current) setLoadError(err?.message || "Could not load your listings. Try again.");
@@ -82,8 +96,16 @@ export default function Dashboard() {
     setError("");
     try {
       const last = orders[orders.length - 1];
-      const rows = await fetchMyOrders(user.id, { before: last.created_at });
+      // Night deep check 2026-12-01: the checked fetcher tells a
+      // failed page apart from "no more orders" — the plain one
+      // returns [] on error, which silently ended pagination.
+      const res = await fetchMyOrdersChecked(user.id, { before: last.created_at });
       if (mounted.current) {
+        if (res.failed) {
+          setError("Could not load more orders. Check your connection and try again.");
+          return;
+        }
+        const rows = res.rows;
         // The cursor is `<=` (see lib/orders.js) — dedupe by id so
         // the overlap row is never shown twice.
         setOrders((prev) => {
@@ -107,8 +129,16 @@ export default function Dashboard() {
     setError("");
     try {
       const last = listings[listings.length - 1];
-      const rows = await fetchMyListings(user.id, { before: last.created_at });
+      // Night deep check 2026-12-01: the checked fetcher tells a
+      // failed page apart from "no more listings" — the plain one
+      // returns [] on error, which silently ended pagination.
+      const res = await fetchMyListingsChecked(user.id, { before: last.created_at });
       if (mounted.current) {
+        if (res.failed) {
+          setError("Could not load more listings. Check your connection and try again.");
+          return;
+        }
+        const rows = res.rows;
         // The cursor is `<=` (see lib/listings.js) — dedupe by id so
         // the overlap row is never shown twice.
         setListings((prev) => {
@@ -355,7 +385,7 @@ export default function Dashboard() {
                   disabled, so tapping another listing's button mid-
                   action silently did nothing. */}
               <div className="mt-2 flex flex-wrap gap-2 pl-1">
-                <GhostButton onClick={() => setEditingId(editingId === d.id ? null : d.id)}>
+                <GhostButton onClick={() => setEditingId(editingId === d.id ? null : d.id)} disabled={busyId !== null}>
                   {editingId === d.id ? "Close edit" : "Edit"}
                 </GhostButton>
                 <GhostButton onClick={() => duplicate(d)} disabled={busyId !== null}>

@@ -1,3 +1,17 @@
+-- ####################################################################
+-- # DO NOT RE-RUN THIS FILE — SUPERSEDED BY MILESTONES 20–28.      #
+-- #                                                                  #
+-- # This file redefines pm_validate_order_update() to a pre-M20     #
+-- # version that LACKS the M20–M28 guards. Re-running it after      #
+-- # M28 would silently REGRESS the order-update trigger (the       #
+-- # newer guards would be replaced by this older copy).             #
+-- #                                                                  #
+-- # The file already ran live as part of milestone-19.sql. This     #
+-- # header is only a guard against a future accidental re-run.      #
+-- # If the rider / caps rules here ever need changing, change them  #
+-- # in a NEW milestone file — never re-run this one.                #
+-- ####################################################################
+--
 -- PulseMarket Milestone 19 — Team C section: admin / rider / caps.
 --
 -- SEPARATE section file assembled by the coordinator into

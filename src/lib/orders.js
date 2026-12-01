@@ -122,8 +122,15 @@ async function advanceAlreadyReleased(orderId) {
     .eq("kind", "shipping_advance")
     .eq("bucket", "available");
   if (error) {
+    // Night deep check 2026-12-01: fail closed — returning 0 on a
+    // failed read let release / refund math proceed as if no
+    // advance was ever paid. Throw a plain error instead; every
+    // caller surfaces it (releaseOrder, refundHeldOrder,
+    // resolveReturn in shipping.js), except submitShippingProof,
+    // which reports the advance as pending and lets the seller
+    // retry it from the tracking page.
     dbError(error, "read shipping advance");
-    return 0;
+    throw new Error("Could not check the shipping advance already paid — check your connection and try again.");
   }
   return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 }
@@ -641,6 +648,16 @@ export async function confirmReceipt(orderId, user) {
   // a retry after a completed confirm (status already 'held', hold row
   // already written) must return the order, not throw "there is no
   // transfer to confirm" for a transfer that was already confirmed.
+  // Night deep check 2026-12-01: a refund leg in the held bucket
+  // means the hold was already reversed — a cancel crashed after
+  // writing the reversal but before the status flip. A confirm retry
+  // must not resurrect the order to 'held': the money is not held
+  // any more. Refuse and send the team to reconcile instead.
+  if (await ledgerMoveExists(order.id, "refund", "held")) {
+    throw new Error(
+      "This order was already cancelled and the money was returned — run Reconcile on this order (or check with the PulseMarket team) instead of confirming it."
+    );
+  }
   if (await ledgerMoveExists(order.id, "hold", "held")) {
     return finishHeld();
   }
@@ -675,7 +692,11 @@ export async function confirmReceipt(orderId, user) {
       if (order.status === "cancelled") {
         throw new Error("This order was cancelled — the money is not held any more.");
       }
-      throw new Error("This transfer was already confirmed — the money is already held.");
+      // Night deep check 2026-12-01: a hold leg existing does NOT
+      // prove the money is still held — the cancel may have written
+      // the reversal and crashed before the status flipped. Never
+      // claim the money is held here; send the team to check.
+      throw new Error("This transfer was already processed — it may have been reversed when the order was cancelled, so the money is not necessarily held any more. Check with the PulseMarket team before moving any money.");
     }
     const updated = await updateOrder(orderId, { status: "held", held_at: new Date().toISOString() });
     // The first attempt moved the money but never sent these (it died
@@ -1576,6 +1597,12 @@ export async function fetchStaleShippedOrders(user, olderThanDays = STALE_SHIPPE
 //                          auto-release check already closes these
 //                          on any participant's app open).
 // Returns [{ order, problem, action }] with `problem` in plain words.
+// Plus one shape with no half-written move at all (night deep
+// check 2026-12-01): a cancelled order that was PAID (paid_at set)
+// owes the buyer a manual return of the transfer by hand — its only
+// trace used to be a security-log row, so a missed log meant the
+// buyer was never repaid. It lists here flagged as a manual return
+// owed; there is no automatic step that clears it.
 export async function fetchStuckMoneyOrders(user) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!isOwner(user)) {
@@ -1597,7 +1624,7 @@ export async function fetchStuckMoneyOrders(user) {
     const { data: orders, error } = await supabase
       .from("orders")
       .select("*")
-      .in("status", ["paid", "held", "shipped", "delivered"])
+      .in("status", ["paid", "held", "shipped", "delivered", "cancelled"])
       .eq("payment_method", "held")
       .order("created_at", { ascending: true })
       .range(from, from + PAGE - 1);
@@ -1682,6 +1709,17 @@ export async function fetchStuckMoneyOrders(user) {
           order: withoutPin(order, null),
           problem: "The money was already released while the order was still held (an old leftover) — the team closes this one out by hand.",
           action: "close-out-by-hand",
+        });
+      } else if (order.status === "cancelled" && order.paid_at) {
+        // Night deep check 2026-12-01: a cancelled order that was
+        // PAID owes the buyer a manual return of the transfer —
+        // paid_at proves money was sent (a reserved-only cancel
+        // has no paid_at and owes nothing). No ledger move finishes
+        // this; the team returns it by hand.
+        stuck.push({
+          order: withoutPin(order, null),
+          problem: "Manual return owed — this order was paid and then cancelled, so the buyer transferred real money and the team returns it by hand. There is no automatic step.",
+          action: "manual-return",
         });
       }
     }
@@ -1803,6 +1841,18 @@ export async function reconcileOrder(orderId, user) {
       note: "This order's release already went through while it was shipped — close the order out by hand. Nothing more was charged.",
     };
   }
+  // Night deep check 2026-12-01: a cancelled order that was paid
+  // (paid_at set) owes the buyer a manual return of the transfer —
+  // there is no ledger move to finish and no automatic step, so
+  // reconcile only names the hand return instead of reporting "no
+  // half-finished money move".
+  if (order.status === "cancelled" && order.paid_at) {
+    return {
+      order: withoutPin(order, user?.id),
+      action: "none",
+      note: "Manual return owed — this order was paid and then cancelled. Return the transfer to the buyer by hand; there is no automatic step.",
+    };
+  }
   return {
     order: withoutPin(order, user?.id),
     action: "none",
@@ -1861,12 +1911,20 @@ export async function cancelOrder(orderId, user, opts = {}) {
     throw new Error(`This order is ${order.status} — it can no longer be cancelled.`);
   }
   if (supabase) {
-    const { data } = await supabase
+    // Night deep check 2026-12-01: fail closed — a failed held-sum
+    // read used to yield held=0, so no reversal was written, yet
+    // the order below still flipped to cancelled: the hold leg was
+    // stranded for ever, invisible to reconcile (it only scans open
+    // statuses). Throw before any status change instead.
+    const { data, error: heldError } = await supabase
       .from("wallet_ledger")
       .select("amount")
       .eq("order_id", order.id)
       .eq("kind", "hold")
       .eq("bucket", "held");
+    if (heldError) {
+      throw new Error("Could not check the money held for this order — try again.");
+    }
     const held = (data || []).reduce((sum, r) => sum + (r.amount || 0), 0);
     if (held !== 0) {
       // If a reversal was already written (the first cancel moved the

@@ -174,15 +174,20 @@ export default function Search({ verification }) {
         </select>
       </div>
       <div className="flex items-center justify-between">
-        <p className="text-sm text-neutral-500">
-          {loading
-            ? "Loading listings…"
-            : `${results.length} result${results.length === 1 ? "" : "s"}`}
-          {/* Morning deep check 2026-12-01 (m18): the count comes
-              from a fetch capped at 200 rows — say so when the cap
-              is hit, or the count reads as the whole marketplace. */}
-          {!loading && all.length === 200 ? " — from the first 200 listings" : ""}
-        </p>
+        {/* Night deep check 2026-12-01: hide the count on a failed
+            load — it used to read "0 results" above the load-failure
+            empty state below. */}
+        {!loadFailed ? (
+          <p className="text-sm text-neutral-500">
+            {loading
+              ? "Loading listings…"
+              : `${results.length} result${results.length === 1 ? "" : "s"}`}
+            {/* Morning deep check 2026-12-01 (m18): the count comes
+                from a fetch capped at 200 rows — say so when the cap
+                is hit, or the count reads as the whole marketplace. */}
+            {!loading && all.length === 200 ? " — from the first 200 listings" : ""}
+          </p>
+        ) : null}
         {priceRangeBad ? (
           <p className="text-sm font-semibold text-red-700">
             Min price is above max price — no item can match both.

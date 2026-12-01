@@ -419,14 +419,27 @@ export async function startConversation(listing) {
 }
 
 export async function fetchConversation(id) {
-  if (!supabase || !id) return null;
+  const { row } = await fetchConversationChecked(id);
+  return row;
+}
+
+// Night deep check 2026-12-01: checked version of
+// fetchConversation — the caller can tell a FAILED read apart
+// from a missing chat (the plain version returns null for both,
+// so ChatThread said "Chat not found" on a network blip). Same
+// shape as fetchListingChecked in listings.js.
+export async function fetchConversationChecked(id) {
+  if (!supabase || !id) return { row: null, failed: true };
   const { data, error } = await supabase
     .from("conversations")
     .select("*")
     .eq("id", id)
     .maybeSingle();
-  if (error) return dbError(error, "fetch conversation");
-  if (!data) return null;
+  if (error) {
+    dbError(error, "fetch conversation");
+    return { row: null, failed: true };
+  }
+  if (!data) return { row: null, failed: false };
   // Night deep check 2026-11-29: the chat pages price offers in ₦
   // because the conversation carries no currency. Attach the
   // listing's currency (one read) so amounts render in the right
@@ -441,7 +454,7 @@ export async function fetchConversation(id) {
   } else {
     data.listing_currency = "NGN";
   }
-  return data;
+  return { row: data, failed: false };
 }
 
 // All conversations of one student, newest first, each with its
@@ -452,7 +465,22 @@ export async function fetchConversation(id) {
 // conversation whose newest messages fall outside the batched fetch
 // (a very long chat history), the last message is read on its own.
 export async function fetchConversations(userId, { before } = {}) {
-  if (!supabase || !userId) return [];
+  const { rows } = await fetchConversationsImpl(userId, { before });
+  return rows;
+}
+
+// Night deep check 2026-12-01: checked version of
+// fetchConversations — the caller can tell a FAILED read apart
+// from "no conversations" (the plain version returns [] on error,
+// so the morning M4 fix in Chat.jsx never fired: a failed 20s poll
+// still wiped the list). Same shape as the other *Checked
+// fetchers: { rows, hasMore, failed }.
+export async function fetchConversationsChecked(userId, { before } = {}) {
+  return fetchConversationsImpl(userId, { before });
+}
+
+async function fetchConversationsImpl(userId, { before } = {}) {
+  if (!supabase || !userId) return { rows: [], hasMore: false, failed: true };
   let query = supabase
     .from("conversations")
     .select("*")
@@ -470,10 +498,10 @@ export async function fetchConversations(userId, { before } = {}) {
   const { data, error } = await query.limit(100); // Bound: the chat list was the last unbounded list fetch.
   if (error) {
     dbError(error, "fetch conversations");
-    return [];
+    return { rows: [], hasMore: false, failed: true };
   }
   const list = data || [];
-  if (list.length === 0) return [];
+  if (list.length === 0) return { rows: [], hasMore: false, failed: false };
   // Night deep check 2026-11-29: the chat list prices offers in ₦
   // because a conversation carries no currency. One batched read
   // attaches each listing's currency (no N+1).
@@ -565,7 +593,7 @@ export async function fetchConversations(userId, { before } = {}) {
     })
   );
   enriched.hasMore = list.length === 100;
-  return enriched;
+  return { rows: enriched, hasMore: enriched.hasMore, failed: false };
 }
 
 // The conversation for one listing and one student, if any — a single
@@ -610,7 +638,17 @@ export async function fetchConversationForListingOrThrow(listingId, userId) {
 // ---------------------------------------------------------------------------
 
 export async function fetchMessages(conversationId, { before } = {}) {
-  if (!supabase || !conversationId) return [];
+  const { rows } = await fetchMessagesChecked(conversationId, { before });
+  return rows;
+}
+
+// Night deep check 2026-12-01: checked version of fetchMessages
+// — the caller can tell a FAILED read apart from "no messages"
+// (the plain version returns [] on error, so ChatThread showed
+// "No messages yet" on a network blip). Same shape as the other
+// *Checked fetchers: { rows, hasMore, failed }.
+export async function fetchMessagesChecked(conversationId, { before } = {}) {
+  if (!supabase || !conversationId) return { rows: [], hasMore: false, failed: true };
   // Newest 500, then back to oldest-first for the thread. Fetching
   // every message ever sent in a long chat, on every 10-second poll,
   // made old threads slower and slower. Pass `before` (a created_at
@@ -625,7 +663,7 @@ export async function fetchMessages(conversationId, { before } = {}) {
   const { data, error } = await query.limit(500);
   if (error) {
     dbError(error, "fetch messages");
-    return [];
+    return { rows: [], hasMore: false, failed: true };
   }
   // Night deep check 2026-11-29: `lte` (not `lt`) so a message
   // stamped in the same instant as the cursor is not skipped for
@@ -639,7 +677,7 @@ export async function fetchMessages(conversationId, { before } = {}) {
     })
     .reverse();
   rows.hasMore = (data || []).length === 500;
-  return rows;
+  return { rows, hasMore: rows.hasMore, failed: false };
 }
 
 async function insertMessage(conversationId, row) {
@@ -795,12 +833,22 @@ export async function sendOffer(conversationId, amount) {
   if (convForPrice?.listing_id) {
     const { data: listingRow } = await supabase
       .from("listings")
-      .select("price, currency")
+      .select("price, currency, status")
       .eq("id", convForPrice.listing_id)
       .maybeSingle();
     if (listingRow) {
       listingCurrency = listingRow.currency || "NGN";
       asking = Number(listingRow.price);
+      // Night deep check 2026-12-01: an offer on an item that is
+      // no longer on the market used to go through and could later
+      // be accepted, setting an agreed price on a reserved or sold
+      // item. Refuse it here, in the same words as respondOffer's
+      // refusal. A failed listing read fails open (the database is
+      // the backstop).
+      if (listingRow.status && listingRow.status !== "active") {
+        lastGateError = "This item is no longer available — you cannot make an offer on it.";
+        return dbError(lastGateError, "send offer");
+      }
     }
   }
   const cap = maxOfferFor(listingCurrency);
@@ -1029,6 +1077,39 @@ export async function respondOffer(messageId, decision) {
 // exist yet — see respondOffer above.
 async function respondOfferLegacy(msg, decision) {
   const messageId = msg.id;
+  // Night deep check 2026-12-01: the fallback path used to flip
+  // the offer and set the agreed price with NO listing-status or
+  // open-order check — the accept-only guard respondOffer runs
+  // above covers the RPC path, but the legacy path must refuse the
+  // same accepts itself (a decline is untouched). Same wording as
+  // respondOffer; a failed read fails open (the M30 respond_offer
+  // guard is the server backstop).
+  if (decision === "accepted") {
+    const convForOffer = await fetchConversation(msg.conversation_id);
+    if (convForOffer?.listing_id) {
+      const { data: listingRow } = await supabase
+        .from("listings")
+        .select("status")
+        .eq("id", convForOffer.listing_id)
+        .maybeSingle();
+      if (listingRow?.status && listingRow.status !== "active") {
+        lastGateError = "This item is no longer available — the offer cannot be accepted.";
+        dbError(lastGateError, "respond to offer");
+        return false;
+      }
+      const { data: openOrder, error: openError } = await supabase
+        .from("orders")
+        .select("id")
+        .eq("listing_id", convForOffer.listing_id)
+        .in("status", ["reserved", "paid", "held", "shipped", "delivered"])
+        .limit(1);
+      if (!openError && openOrder && openOrder.length > 0) {
+        lastGateError = "This item already has an open order — the offer cannot be accepted.";
+        dbError(lastGateError, "respond to offer");
+        return false;
+      }
+    }
+  }
   const { data: updated, error } = await supabase
     .from("messages")
     .update({ offer_status: decision })
@@ -1211,7 +1292,17 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
 }
 
 export async function fetchPickupTickets(conversationId) {
-  if (!supabase || !conversationId) return [];
+  const { rows } = await fetchPickupTicketsChecked(conversationId);
+  return rows;
+}
+
+// Night deep check 2026-12-01: checked version of
+// fetchPickupTickets — the caller can tell a FAILED read apart
+// from "no tickets" (the plain version returns [] on error, so
+// ChatThread cleared the tickets on a network blip). Same shape
+// as the other *Checked fetchers: { rows, failed }.
+export async function fetchPickupTicketsChecked(conversationId) {
+  if (!supabase || !conversationId) return { rows: [], failed: true };
   const { data, error } = await supabase
     .from("pickup_tickets")
     .select("*")
@@ -1220,9 +1311,9 @@ export async function fetchPickupTickets(conversationId) {
     .limit(100); // Bound: one chat's pickup plans, newest first.
   if (error) {
     dbError(error, "fetch pickup tickets");
-    return [];
+    return { rows: [], failed: true };
   }
-  return data || [];
+  return { rows: data || [], failed: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -1267,14 +1358,25 @@ export async function unblockUser(blockerId, blockedId) {
 }
 
 export async function fetchBlockedIds(userId) {
-  if (!supabase || !userId) return [];
+  const { rows } = await fetchBlockedIdsChecked(userId);
+  return rows;
+}
+
+// Night deep check 2026-12-01: checked version of fetchBlockedIds
+// — the caller can tell a FAILED read apart from "nobody blocked"
+// (the plain version returns [] on error, so ChatThread cleared
+// the blocked list on a network blip and showed the Block button
+// for a student already blocked). Same shape as the other
+// *Checked fetchers: { rows, failed }.
+export async function fetchBlockedIdsChecked(userId) {
+  if (!supabase || !userId) return { rows: [], failed: true };
   const { data, error } = await supabase
     .from("blocked_users")
     .select("blocked_id")
     .eq("blocker_id", userId);
   if (error) {
     dbError(error, "fetch blocked users");
-    return [];
+    return { rows: [], failed: true };
   }
-  return (data || []).map((r) => r.blocked_id);
+  return { rows: (data || []).map((r) => r.blocked_id), failed: false };
 }

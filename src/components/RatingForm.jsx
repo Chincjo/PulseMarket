@@ -5,7 +5,7 @@
 // 'released', one rating per order (enforced again in ratings.js and
 // in the database). After submitting it shows the rating that was
 // given. Support: pulsemarketsupport@gmail.com.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { fetchMyRatingForOrder, submitRating } from "../lib/ratings";
 import { PrimaryButton } from "./ui";
@@ -40,6 +40,10 @@ export default function RatingForm({ order, onSubmitted }) {
   const [stars, setStars] = useState(0);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  // Night deep check 2026-12-01: synchronous ref guard — the `busy`
+  // state only disables the button after a re-render, so two taps in
+  // the same tick both fired. Same pattern as sendRef in ChatThread.
+  const submitRef = useRef(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -115,13 +119,17 @@ export default function RatingForm({ order, onSubmitted }) {
     // two fast taps used to fire two inserts — the second hit the
     // one-rating-per-order index and showed "already rated" even
     // though the first tap had saved.
-    if (busy) return;
+    // Night deep check 2026-12-01: the state-only guard above was
+    // still racy in the same tick — check the ref instead (it flips
+    // synchronously, below, before the first await).
+    if (submitRef.current) return;
     setError("");
     if (stars < 1 || stars > 5) {
       setError("Tap 1 to 5 stars first.");
       return;
     }
     setBusy(true);
+    submitRef.current = true;
     try {
       const rating = await submitRating(order.id, { stars, comment });
       setExisting(rating);
@@ -131,6 +139,7 @@ export default function RatingForm({ order, onSubmitted }) {
     } finally {
       // finally, not after the catch: if onSubmitted throws, the
       // button must not stay stuck on "Saving…".
+      submitRef.current = false;
       setBusy(false);
     }
   }

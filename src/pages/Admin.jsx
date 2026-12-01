@@ -473,6 +473,12 @@ export default function Admin() {
       setViewingPhotos(null);
       return;
     }
+    // Night deep check 2026-12-01: no entry guard at all — a fast
+    // double-tap minted two signed-URL pairs. Synchronous actionRef
+    // guard, like the other Admin handlers (set only once minting
+    // actually starts, below — a fresh cached pair returns early
+    // without minting).
+    if (actionRef.current) return;
     setViewingPhotos(row.user_id);
     // Signed URLs live for an hour: reuse a cached one only while
     // it is fresh (50 minutes), otherwise mint a new pair — reusing
@@ -490,6 +496,7 @@ export default function Admin() {
         return next;
       });
     }
+    actionRef.current = `photos-${row.user_id}`;
     setError("");
     setBusyAction(`photos-${row.user_id}`);
     try {
@@ -506,6 +513,7 @@ export default function Admin() {
       setError(err?.message || "Could not open the ID photos. Try again.");
       setViewingPhotos(null);
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -691,6 +699,11 @@ export default function Admin() {
       setError("Enter the seller's user ID first — it is shown on their pending verification row and on their orders.");
       return;
     }
+    // Night deep check 2026-12-01: synchronous actionRef guard —
+    // setBusyAction only disables after a re-render, so a double
+    // Enter fired the check twice.
+    if (actionRef.current) return;
+    actionRef.current = "debt-check";
     setError("");
     setNotice("");
     setBusyAction("debt-check");
@@ -711,6 +724,7 @@ export default function Admin() {
       setError(err?.message || "Could not check that seller's debt.");
       setDebtResult(null);
     } finally {
+      actionRef.current = "";
       setBusyAction("");
     }
   }
@@ -1291,7 +1305,9 @@ export default function Admin() {
             <p className="mt-1 text-xs text-neutral-500">
               Orders where the ledger and the status disagree — a hold, refund
               or release was written but the order still says paid, held or
-              delivered. Reconciling finishes the half-written move.
+              delivered. Reconciling finishes the half-written move. A paid
+              order that was cancelled also lists here as a manual return
+              owed — return the transfer to the buyer by hand.
             </p>
             {stuckError ? <p className="mt-2 text-sm text-red-600">{stuckError}</p> : null}
             {stuckMoney.length === 0 ? (
@@ -1307,14 +1323,25 @@ export default function Admin() {
                     {formatMoney(order.total, order.currency)} · {timeAgo(order.created_at)}
                     <p className="mt-1">{problem}</p>
                     <p className="text-xs text-neutral-500">Fix: {action}</p>
-                    <div className="mt-2">
-                      <GhostButton
-                        disabled={busyAction !== ""}
-                        onClick={() => handleReconcile(order)}
-                      >
-                        {busyAction === `reconcile-${order.id}` ? "Reconciling…" : "Reconcile — finish the move"}
-                      </GhostButton>
-                    </div>
+                    {/* Night deep check 2026-12-01: a manual return
+                        has no automatic step — no Reconcile button.
+                        Return the transfer by hand; the entry stays
+                        listed, since nothing in the app marks the
+                        return done. */}
+                    {action === "manual-return" ? (
+                      <p className="mt-2 text-xs text-neutral-500">
+                        No button — return the transfer to the buyer by hand. This entry stays listed: nothing in the app marks the return done.
+                      </p>
+                    ) : (
+                      <div className="mt-2">
+                        <GhostButton
+                          disabled={busyAction !== ""}
+                          onClick={() => handleReconcile(order)}
+                        >
+                          {busyAction === `reconcile-${order.id}` ? "Reconciling…" : "Reconcile — finish the move"}
+                        </GhostButton>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

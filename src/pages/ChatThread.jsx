@@ -14,11 +14,12 @@ import {
   MAX_MESSAGE_LENGTH,
   QUICK_REPLIES,
   blockUser,
-  fetchBlockedIds,
+  fetchBlockedIdsChecked,
   fetchConversation,
-  fetchMessages,
+  fetchConversationChecked,
+  fetchMessagesChecked,
   fetchParticipantsVerified,
-  fetchPickupTickets,
+  fetchPickupTicketsChecked,
   getLastChatError,
   hasOpenOrderForConversation,
   markRead,
@@ -105,6 +106,9 @@ export default function ChatThread({ verification }) {
   const sendRef = useRef(false);
   const respondRef = useRef(false);
   const pickupRef = useRef(false);
+  // Night deep check 2026-12-01: same synchronous guard for
+  // handleBlock — see item 10, same pattern as sendRef above.
+  const blockRef = useRef(false);
 
   const isParticipant =
     conversation &&
@@ -125,14 +129,14 @@ export default function ChatThread({ verification }) {
       if (loadRunning.current) return;
       loadRunning.current = true;
       try {
-        let conv;
-        try {
-          conv = await fetchConversation(id);
-        } catch {
+        // Night deep check 2026-12-01: the checked fetch tells a
+        // failed read apart from a missing chat — the plain version
+        // returns null for both, so the morning m8 try/catch around
+        // it never fired and a network blip showed "Chat not
+        // found". A failure now gets the retry state instead.
+        const { row: conv, failed: convFailed } = await fetchConversationChecked(id);
+        if (convFailed) {
           if (!cancelled) {
-            // Morning deep check 2026-12-01 (m8): a throw is a
-            // failed fetch, not a missing chat — show the retry
-            // state, not "Chat not found".
             setLoadFailed(true);
             setLoading(false);
           }
@@ -159,17 +163,33 @@ export default function ChatThread({ verification }) {
         // finished, so a failed messages read flashed "No messages
         // yet". Loading now clears only after the messages read
         // settles, and a failure shows a retry note instead.
+        // Night deep check 2026-12-01: `msgs` used to be declared
+        // inside the try below and read after it, so every load
+        // threw a ReferenceError and markRead never ran. It lives
+        // here now, and only a successful messages read fills it.
+        let msgs = [];
         try {
-          const [msgs, tks, blocked] = await Promise.all([
-            fetchMessages(id),
-            fetchPickupTickets(id),
-            fetchBlockedIds(user.id),
+          const [msgsRes, tksRes, blockedRes] = await Promise.all([
+            fetchMessagesChecked(id),
+            fetchPickupTicketsChecked(id),
+            fetchBlockedIdsChecked(user.id),
           ]);
           if (cancelled) return;
-          setMessages(msgs);
-          setTickets(tks);
-          setBlockedIds(blocked);
-          setMessagesError("");
+          // Night deep check 2026-12-01: a failed messages read
+          // keeps the messages already on screen and shows the
+          // retry note — the plain fetchers return [] on error,
+          // which used to clear the list and flash "No messages
+          // yet". Same for tickets and blocked ids: a failed read
+          // keeps the previous values, never clears them.
+          if (msgsRes.failed) {
+            setMessagesError("Could not load the messages — check your connection and try again.");
+          } else {
+            msgs = msgsRes.rows;
+            setMessages(msgs);
+            setMessagesError("");
+          }
+          if (!tksRes.failed) setTickets(tksRes.rows);
+          if (!blockedRes.failed) setBlockedIds(blockedRes.rows);
         } catch {
           if (!cancelled) {
             setMessagesError("Could not load the messages — check your connection and try again.");
@@ -201,7 +221,11 @@ export default function ChatThread({ verification }) {
           setHasOpenOrder(await hasOpenOrderForConversation(id, user.id));
         }
         const newestId = msgs.length ? msgs[msgs.length - 1].id : null;
-        if (newestId !== lastMarkedId.current) {
+        // Night deep check 2026-12-01: only mark read when a fresh
+        // messages read actually landed — a failed read leaves msgs
+        // empty, and stamping lastMarkedId with null would mark the
+        // chat read without ever loading it.
+        if (newestId && newestId !== lastMarkedId.current) {
           lastMarkedId.current = newestId;
           markRead(id, user.id).catch(() => {});
         }
@@ -225,7 +249,14 @@ export default function ChatThread({ verification }) {
     // sent, so the refresh failing only means the list is stale
     // until the next 10s poll.
     try {
-      setMessages(await fetchMessages(id));
+      // Night deep check 2026-12-01: the checked fetch tells a
+      // failed refresh apart from "no messages" — the plain version
+      // returns [] on error, so a failed refresh after a send wiped
+      // the messages just sent until the next poll. A failure now
+      // keeps the list stale instead.
+      const { rows, failed } = await fetchMessagesChecked(id);
+      if (failed) return;
+      setMessages(rows);
       markRead(id, user.id).catch(() => {});
     } catch {
       // Stale list until the next poll — nothing to show.
@@ -393,25 +424,29 @@ export default function ChatThread({ verification }) {
   }
 
   async function handleBlock() {
-    if (!otherId || blocking) return;
+    if (!otherId || blockRef.current) return;
     if (isBlocked) {
+      blockRef.current = true;
       setBlocking(true);
       try {
         if (await unblockUser(user.id, otherId)) {
           setBlockedIds((b) => b.filter((x) => x !== otherId));
         }
       } finally {
+        blockRef.current = false;
         setBlocking(false);
       }
       return;
     }
     if (!window.confirm("Block this student? They will not be able to start a new chat with you.")) return;
+    blockRef.current = true;
     setBlocking(true);
     try {
       if (await blockUser(user.id, otherId)) {
         setBlockedIds((b) => [...b, otherId]);
       }
     } finally {
+      blockRef.current = false;
       setBlocking(false);
     }
   }

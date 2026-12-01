@@ -26,8 +26,18 @@ export function AuthProvider({ children }) {
     // Milestone 20 (APP-13): a failed session read must still clear
     // loading — without the catch a network error left the app on
     // its loading screen for ever.
-    supabase.auth
-      .getSession()
+    // Night deep check 2026-12-01 (MINOR-6): the catch only covers
+    // a REJECTED read — a hung getSession() promise never settles,
+    // so loading stays true for ever and App.jsx renders "Loading
+    // PulseMarket…" with no retry. Race it against a 15s timeout
+    // (the same ceiling as the verification check in App.jsx):
+    // on timeout the app degrades to the signed-out state and the
+    // sign-in screen instead of hanging. A late real session still
+    // lands through the auth-state listener below.
+    const sessionTimeout = new Promise((resolve) => {
+      setTimeout(() => resolve({ data: { session: null } }), 15000);
+    });
+    Promise.race([supabase.auth.getSession(), sessionTimeout])
       .then(({ data }) => {
         setUser(data.session?.user ?? null);
         setLoading(false);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
@@ -8,13 +8,20 @@ export default function Profile({ user, verification }) {
   // Morning deep check 2026-12-01 (m17): the sign-out button had no
   // busy guard — a double-tap fired sign-out twice.
   const [signingOut, setSigningOut] = useState(false);
+  // Night deep check 2026-12-01: synchronous ref guard — the
+  // `signingOut` state only disables the button after a re-render,
+  // so two taps in the same tick both fired. Same pattern as
+  // sendRef in ChatThread.
+  const signOutRef = useRef(false);
 
   async function handleSignOut() {
-    if (signingOut) return;
+    if (signOutRef.current) return;
+    signOutRef.current = true;
     setSigningOut(true);
     try {
       await signOut();
     } finally {
+      signOutRef.current = false;
       setSigningOut(false);
     }
   }

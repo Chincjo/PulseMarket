@@ -3,12 +3,18 @@ import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, UNIVERSITY_NAMES, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
-import { fetchActiveListings, sortListings, visibleTo } from "../lib/listings";
+import { fetchActiveListingsChecked, sortListings, visibleTo } from "../lib/listings";
 
-export default function Home({ verification }) {
+export default function Home({ user, verification }) {
   const navigate = useNavigate();
   const [listings, setListings] = useState([]);
   const [loadingListings, setLoadingListings] = useState(true);
+  // Night deep check 2026-12-01: a failed listings fetch is not
+  // "nothing listed" — the plain fetch returned [] on error, so the
+  // page showed the empty states with no error at all.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Re-run the load effect (retry button below).
+  const [retryTick, setRetryTick] = useState(0);
 
   // Milestone 25: students keep the university state; ordinary
   // users have a country instead (no state). The country is passed
@@ -23,10 +29,19 @@ export default function Home({ verification }) {
     // Home only ever shows 6 + 6 cards, so fetch 60 rows, not 200 —
     // the full 200-row payload (with photo URL arrays) is what made
     // "Near you" sit on "Loading listings…" on slow connections.
-    fetchActiveListings(60)
-      .then((rows) => {
+    // Night deep check 2026-12-01: the checked fetch tells a failed
+    // read apart from "no listings" — the old .catch set the list to
+    // [], so a network blip rendered the empty states.
+    fetchActiveListingsChecked(60)
+      .then(({ rows, failed }) => {
         if (!cancelled) {
-          setListings(rows);
+          if (failed) {
+            setLoadFailed(true);
+            setListings([]);
+          } else {
+            setLoadFailed(false);
+            setListings(rows);
+          }
           setLoadingListings(false);
         }
       })
@@ -34,6 +49,7 @@ export default function Home({ verification }) {
         // A rejected fetch (offline, cold Supabase) must never leave
         // the page stuck on "Loading listings…" for ever.
         if (!cancelled) {
+          setLoadFailed(true);
           setListings([]);
           setLoadingListings(false);
         }
@@ -41,7 +57,7 @@ export default function Home({ verification }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [retryTick]);
 
   // A listing is visible to this student when it is in their state, or the
   // seller ships anywhere in Nigeria. Same-state-only listings from other
@@ -131,6 +147,21 @@ export default function Home({ verification }) {
         <div className="mt-3">
           {loadingListings ? (
             <p className="text-sm text-neutral-500">Loading listings…</p>
+          ) : loadFailed ? (
+            <div className="space-y-2">
+              <p className="text-sm text-neutral-500">
+                Could not load listings — check your connection and try again.
+              </p>
+              <PrimaryButton
+                onClick={() => {
+                  setLoadFailed(false);
+                  setLoadingListings(true);
+                  setRetryTick((t) => t + 1);
+                }}
+              >
+                Try again
+              </PrimaryButton>
+            </div>
           ) : nearYou.length === 0 ? (
             // No state is known yet (verification has no university)
             // — "nothing near you" would be a lie, because the page
@@ -163,7 +194,13 @@ export default function Home({ verification }) {
                   ? "Listings near you will appear here once items are listed in your area."
                   : verification
                     ? "Listings near you will appear here once your university is set."
-                    : "Sign in and get verified to see listings near you."}
+                    : // Night deep check 2026-12-01: App.jsx already
+                      // passes the signed-in user — a signed-in
+                      // student whose verification has not loaded
+                      // yet must not be told to "Sign in".
+                      user
+                      ? "Get verified to see listings near you."
+                      : "Sign in and get verified to see listings near you."}
               </p>
             )
           ) : (
@@ -181,6 +218,21 @@ export default function Home({ verification }) {
         <div className="mt-3">
           {loadingListings ? (
             <p className="text-sm text-neutral-500">Loading listings…</p>
+          ) : loadFailed ? (
+            <div className="space-y-2">
+              <p className="text-sm text-neutral-500">
+                Could not load listings — check your connection and try again.
+              </p>
+              <PrimaryButton
+                onClick={() => {
+                  setLoadFailed(false);
+                  setLoadingListings(true);
+                  setRetryTick((t) => t + 1);
+                }}
+              >
+                Try again
+              </PrimaryButton>
+            </div>
           ) : justDropped.length === 0 ? (
             // The "Get verified" line used to show to everyone,
             // including students already approved — only offer it

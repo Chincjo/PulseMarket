@@ -101,10 +101,29 @@ function Shell() {
   // server check until sign-out/in. Re-run it when the browser
   // comes back online; bumping verifyNonce re-runs the check above
   // (it early-returns while signed out, so this is harmless then).
+  // Night deep check 2026-12-01 (MAJOR-3): the online event alone
+  // misses a rejection issued mid-session while the tab stays
+  // online. Re-check on window focus, when the tab becomes visible
+  // again, and every 30 minutes while signed in. verifyNonce is
+  // already a dep of the verification effect, and that effect never
+  // bumps it itself, so these triggers cannot loop.
   useEffect(() => {
-    const onOnline = () => setVerifyNonce((n) => n + 1);
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    const bump = () => setVerifyNonce((n) => n + 1);
+    const onVisible = () => {
+      if (!document.hidden) bump();
+    };
+    window.addEventListener("online", bump);
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(() => {
+      if (!document.hidden) bump();
+    }, 30 * 60 * 1000);
+    return () => {
+      window.removeEventListener("online", bump);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(timer);
+    };
   }, []);
 
   // Milestone 3: when a student signs in, check the server for their
@@ -174,6 +193,19 @@ function Shell() {
               setVerification(rec);
               saveVerification(rec);
               setVerifyTimedOut(false);
+            } else if (!cancelled && !fresh && navigator.onLine !== false) {
+              // Night deep check 2026-12-01 (MAJOR-2): the push-up
+              // did not leave a server row behind — the save failed
+              // or the re-read found nothing — while the browser is
+              // online, so the server has answered and there is
+              // still no row: the device copy is stale or forged and
+              // must not keep the app open. Clear it (state and
+              // storage). Offline, the copy stays as the fallback,
+              // as before — a dead connection must never lock a
+              // verified student out.
+              saveVerification(null);
+              setVerification(null);
+              setVerifyTimedOut(false);
             }
           } else {
             saveVerification(null);
@@ -183,6 +215,18 @@ function Shell() {
             }
           }
         } else if (!cancelled) {
+          // Night deep check 2026-12-01 (MAJOR-1): no server row
+          // and the device copy is not a shape the app ever writes
+          // — student records carry a university, ordinary accounts
+          // carry accountType "ordinary" — so a copy here is forged
+          // (e.g. {"status":"approved"} written by hand into
+          // localStorage). The old code only cleared the timeout
+          // flag and left the copy in state, so the full app stayed
+          // open. Clear it before clearing the timeout flag.
+          if (local) {
+            saveVerification(null);
+            setVerification(null);
+          }
           // No server row and no device copy: the check has answered
           // — this student is unverified. Clear the timeout flag so
           // a slow check does not leave them stuck on the retry

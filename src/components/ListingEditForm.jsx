@@ -1,6 +1,6 @@
 // Inline edit form for a listing — used on the listing detail page and in
 // the Dashboard. Only the listing owner ever sees it.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CONDITIONS, currencySymbol } from "../lib/data";
 import { maxPriceFor } from "../lib/listings";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
@@ -11,6 +11,10 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
   const [condition, setCondition] = useState(listing.condition);
   const [description, setDescription] = useState(listing.description || "");
   const [busy, setBusy] = useState(false);
+  // Night deep check 2026-12-01: synchronous ref guard — the `busy`
+  // state only disables the button after a re-render, so two taps in
+  // the same tick both saved. Same pattern as sendRef in ChatThread.
+  const saveRef = useRef(false);
   const [error, setError] = useState("");
   // Night deep check 2026-11-29: the price is in the listing's own
   // currency — the label and the cap used to say ₦ for every
@@ -23,7 +27,10 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
     // Morning deep check 2026-12-01 (m19): entry guard, like
     // RatingForm.jsx — the button only disables after a re-render,
     // so two fast taps both saved.
-    if (busy) return;
+    // Night deep check 2026-12-01: the state-only guard above was
+    // still racy in the same tick — check the ref instead (it flips
+    // synchronously, below, before the first await).
+    if (saveRef.current) return;
     setError("");
     const cleanTitle = title.trim();
     if (!cleanTitle) {
@@ -70,6 +77,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       return;
     }
     setBusy(true);
+    saveRef.current = true;
     try {
       await onSave({
         title: cleanTitle,
@@ -80,6 +88,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
     } catch (err) {
       setError(err?.message || "Could not save the changes. Try again.");
     } finally {
+      saveRef.current = false;
       setBusy(false);
     }
   }

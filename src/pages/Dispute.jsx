@@ -81,6 +81,12 @@ export default function Dispute() {
   const [clipNotice, setClipNotice] = useState("");
   const previewRef = useRef(null);
   const recorderRef = useRef(null);
+  // Night deep check 2026-12-01: synchronous in-flight guard for
+  // startRecording / uploadClip / handleSubmit below — the `recording`,
+  // `clipBusy` and `submitting` states only disable the buttons
+  // AFTER a re-render, so two taps in the same tick both passed.
+  // A ref flips in the same tick.
+  const busyRef = useRef("");
 
   useEffect(() => {
     return () => {
@@ -137,7 +143,8 @@ export default function Dispute() {
   async function startRecording() {
     // No guard before: a double-tap opened two camera streams and
     // the second overwrote recorderRef, leaking the first stream.
-    if (recording) return;
+    if (recording || busyRef.current) return;
+    busyRef.current = "recording";
     setClipError("");
     setClipNotice("");
     resetClip();
@@ -161,6 +168,7 @@ export default function Dispute() {
       setRecording(false);
       setClipError(err?.message || "Could not start the camera.");
     } finally {
+      busyRef.current = "";
       recorderRef.current = null;
     }
   }
@@ -169,13 +177,14 @@ export default function Dispute() {
     if (!clip) return;
     // No in-flight guard before: a double-tap saved the same clip
     // twice (the disabled button only helps after a re-render).
-    if (clipBusy) return;
+    if (clipBusy || busyRef.current) return;
     // A clip outside 10–20s can never count as evidence — refuse the
     // save plainly instead of storing an unverified video.
     if (clip.durationSeconds < DISPUTE_RULE.minSeconds || clip.durationSeconds > DISPUTE_RULE.maxSeconds) {
       setClipError(`That video is ${clip.durationSeconds}s — dispute evidence must be ${DISPUTE_RULE.minSeconds}–${DISPUTE_RULE.maxSeconds} seconds. Record again.`);
       return;
     }
+    busyRef.current = "clip";
     setClipError("");
     setClipNotice("");
     setClipBusy(true);
@@ -196,6 +205,7 @@ export default function Dispute() {
     } catch (err) {
       setClipError(err?.message || "Could not save this video.");
     } finally {
+      busyRef.current = "";
       setClipBusy(false);
     }
   }
@@ -207,11 +217,12 @@ export default function Dispute() {
     // Send button is disabled — bypassing the canSend gate (20-char
     // explanation, valid email, verified dispute video) and leaving
     // the refusal to the server. Enforce both checks here.
-    if (submitting) return;
+    if (submitting || busyRef.current) return;
     if (!canSend) {
       setError(`To send this report, ${sendBlockers.join("; ")}.`);
       return;
     }
+    busyRef.current = "submit";
     setError("");
     setSubmitting(true);
     try {
@@ -224,6 +235,7 @@ export default function Dispute() {
     } catch (err) {
       setError(err?.message || "Could not send this report. Try again.");
     } finally {
+      busyRef.current = "";
       setSubmitting(false);
     }
   }

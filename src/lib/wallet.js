@@ -63,10 +63,17 @@ export async function getBalancesChecked(userId) {
   const byCurrency = emptyByCurrency();
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
+    // Night deep check 2026-12-01: the paged sum had no .order(),
+    // so pages came back in no guaranteed order and rows could be
+    // missed or double-counted under concurrent writes. Order by
+    // created_at + id (the same deterministic order the ledger list
+    // uses) so paging is stable.
     const { data, error } = await supabase
       .from("wallet_ledger")
       .select("bucket, amount, currency")
       .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) {
       dbError(error, "fetch wallet balances");

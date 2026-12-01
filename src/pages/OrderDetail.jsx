@@ -104,7 +104,7 @@ export default function OrderDetail() {
         // notice already says what happened. Only a fresh load or
         // a retry clears the order for the retry screen below.
         if (!silent) setOrder(null);
-        return;
+        return true;
       }
       setLoadFailed(false);
       setOrder(row);
@@ -128,12 +128,17 @@ export default function OrderDetail() {
           )
         );
       }
+      // Night deep check 2026-12-01: load() reports whether the
+      // order re-read failed, so run() below can say so after a
+      // money action instead of leaving a stale status silent.
+      return false;
     } catch (err) {
       // Night deep check 2026-11-28: load() used to be try/finally
       // with no catch, so a failed listing read was an unhandled
       // promise rejection. The page already degrades gracefully
       // (listing shows "Item"), so just log it here.
       console.error("[PulseMarket] order detail load:", err?.message || err);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -173,7 +178,17 @@ export default function OrderDetail() {
         cancelled: "Order cancelled.",
       }[action];
       setNotice(actionNotice || "Done.");
-      await load(true);
+      // Night deep check 2026-12-01: a failed re-read after a money
+      // action used to leave the success notice over a stale status
+      // with no signal. Say so when the refresh fails.
+      const refreshFailed = await load(true);
+      if (refreshFailed) {
+        setNotice((prev) =>
+          prev
+            ? `${prev} The page could not refresh — try reloading to see the latest status.`
+            : "Saved — but the page could not refresh. Try reloading to see the latest status."
+        );
+      }
     } catch (err) {
       setError(err?.message || "Something went wrong. Please try again.");
     } finally {
@@ -527,6 +542,13 @@ export default function OrderDetail() {
               disabled={
                 busy !== "" ||
                 unboxingMissing ||
+                // Night deep check 2026-12-01: when the evidence
+                // check itself failed, the tap blamed the buyer's
+                // video — disable while the check is failed (the
+                // "check again" banner below already shows). Only
+                // shipping orders need the video; meetup orders are
+                // gated by the handoff instead.
+                (evidenceFailed && order.delivery_method === "shipping") ||
                 order.frozen ||
                 (order.delivery_method === "shipping" && order.status === "held") ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))

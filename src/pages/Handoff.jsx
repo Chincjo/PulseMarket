@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import QRCode from "qrcode";
 import { fetchListing } from "../lib/listings";
-import { fetchOrder } from "../lib/orders";
+import { fetchOrderChecked } from "../lib/orders";
 import {
   confirmHandoff,
   ensureSellerCode,
@@ -57,6 +57,15 @@ export default function Handoff() {
   const [qrUrl, setQrUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  // Night deep check 2026-12-01: whether the order read itself
+  // failed (as opposed to "no such order") — fetchOrder returns
+  // null on ANY error, so a network blip used to render "Order not
+  // found" and the error below was never shown.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Night deep check 2026-12-01: whether creating the seller code
+  // failed — the seller section used to say "Creating your code…"
+  // for ever, with no retry.
+  const [codeFailed, setCodeFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [codeInput, setCodeInput] = useState("");
@@ -71,9 +80,41 @@ export default function Handoff() {
   const isSeller = user && order && order.seller_id === user.id;
   const role = isBuyer ? "buyer" : isSeller ? "seller" : null;
 
+  // Night deep check 2026-12-01: creating the seller code can fail
+  // (network blip) — the seller section used to say "Creating your
+  // code…" for ever. Returns the fresh handoff status, or null on
+  // failure (codeFailed then offers the retry button below).
+  const createSellerCode = useCallback(async (orderRow) => {
+    try {
+      const current = await ensureSellerCode(orderRow.id);
+      setOrder(current);
+      const st = await getHandoffStatus(current.id);
+      setStatus(st);
+      if (st?.code) {
+        try {
+          setQrUrl(await QRCode.toDataURL(st.code, { width: 240, margin: 1 }));
+        } catch {
+          setQrUrl("");
+        }
+      }
+      setCodeFailed(false);
+      return st;
+    } catch (err) {
+      setCodeFailed(true);
+      setError(err?.message || "Could not create the seller code.");
+      return null;
+    }
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const row = await fetchOrder(orderId);
+      setLoadFailed(false);
+      const { row, failed } = await fetchOrderChecked(orderId);
+      if (failed) {
+        setLoadFailed(true);
+        setOrder(null);
+        return;
+      }
       setOrder(row);
       if (row) {
         const item = await fetchListing(row.listing_id);
@@ -86,16 +127,10 @@ export default function Handoff() {
         // .seller_code is always null, so checking it re-ran
         // ensureSellerCode on every seller page load. Read the
         // status first and only create a code when none exists yet.
-        let current = row;
         let st = await getHandoffStatus(row.id);
         if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen) {
-          try {
-            current = await ensureSellerCode(row.id);
-            setOrder(current);
-            st = await getHandoffStatus(current.id);
-          } catch (err) {
-            setError(err?.message || "Could not create the seller code.");
-          }
+          const fresh = await createSellerCode(row);
+          if (fresh) st = fresh;
         }
         setStatus(st);
         if (st?.code) {
@@ -111,7 +146,7 @@ export default function Handoff() {
     } finally {
       setLoading(false);
     }
-  }, [orderId, user]);
+  }, [orderId, user, createSellerCode]);
 
   useEffect(() => {
     load();
@@ -216,6 +251,25 @@ export default function Handoff() {
     return <p className="py-10 text-center text-sm text-neutral-500">Loading handoff…</p>;
   }
   if (!order) {
+    // Night deep check 2026-12-01: a failed read is not "Order not
+    // found" — it gets a retry; only a genuinely missing order
+    // keeps the not-found screen.
+    if (loadFailed) {
+      return (
+        <EmptyState
+          title="Could not load this handoff"
+          body="Check your connection and try again — the order is still there."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+              <Link to="/dashboard">
+                <GhostButton>Back to dashboard</GhostButton>
+              </Link>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <EmptyState
         title="Order not found"
@@ -373,7 +427,18 @@ export default function Handoff() {
             </>
           ) : (
             <p className="mt-3 text-sm text-neutral-500">
-              {locked ? "No code — this handoff is locked." : "Creating your code…"}
+              {locked
+                ? "No code — this handoff is locked."
+                : codeFailed
+                  ? (
+                    <>
+                      Could not create your code — check your connection.{" "}
+                      <button type="button" className="font-semibold text-brown underline" onClick={() => createSellerCode(order)}>
+                        Try again
+                      </button>
+                    </>
+                  )
+                  : "Creating your code…"}
             </p>
           )}
         </section>

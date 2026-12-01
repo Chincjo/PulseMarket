@@ -15,12 +15,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { fetchMyOrders } from "../lib/orders";
+import { fetchMyOrdersChecked } from "../lib/orders";
 import { fetchListingsByIds } from "../lib/listings";
 import {
   EVIDENCE_RULES,
   deleteEvidence,
-  fetchMyEvidence,
+  fetchMyEvidenceChecked,
   recordVideo,
   uploadEvidence,
   useSignedEvidenceUrls,
@@ -43,6 +43,18 @@ const KIND_OPTIONS = [
 
 function kindLabel(kind) {
   return EVIDENCE_RULES[kind]?.label || kind;
+}
+
+// Night deep check 2026-12-01: the same image check Tracking.jsx
+// uses — an SVG passes an "image/*" accept but is XML, not a
+// photo, and a file with no image type is not a photo either.
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"];
+function isImageFile(f) {
+  if (!f) return false;
+  const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".svg")) return false;
+  if (f.type) return f.type.startsWith("image/") && f.type !== "image/svg+xml";
+  return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
 function timeAgo(iso) {
@@ -157,6 +169,11 @@ function UploadBox({ order, defaultKind, onUploaded }) {
   const previewRef = useRef(null);
   const recorderRef = useRef(null);
   const photoInputRef = useRef(null);
+  // Night deep check 2026-12-01: synchronous in-flight guard for
+  // uploadClip / uploadPhoto below — `busy` only disables the
+  // buttons AFTER a re-render, so two taps in the same tick both
+  // saved. A ref flips in the same tick.
+  const busyRef = useRef(false);
 
   const rule = EVIDENCE_RULES[kind];
   const isVideo = rule?.mediaType === "video";
@@ -218,7 +235,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
     if (!clip) return;
     // No in-flight guard before: a double-tap saved the same clip
     // twice (the disabled button only helps after a re-render).
-    if (busy) return;
+    if (busy || busyRef.current) return;
     // A clip outside the kind's range can never count — refuse the
     // save plainly instead of storing an unverified video.
     if ((rule.minSeconds > 0 && clip.durationSeconds < rule.minSeconds) || clip.durationSeconds > rule.maxSeconds) {
@@ -227,6 +244,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
       );
       return;
     }
+    busyRef.current = true;
     setError("");
     setNotice("");
     setBusy(true);
@@ -247,6 +265,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
     } catch (err) {
       setError(err?.message || "Could not save this video.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -256,11 +275,19 @@ function UploadBox({ order, defaultKind, onUploaded }) {
     // Entry guard, like uploadClip above: a double-tap saved the
     // same photo twice (the disabled button only helps after a
     // re-render).
-    if (busy) return;
+    if (busy || busyRef.current) return;
     if (file.size > 10 * 1024 * 1024) {
       setError("That photo is too big — keep evidence photos under 10MB.");
       return;
     }
+    // Night deep check 2026-12-01: size alone is not a photo check
+    // — accept="image/*" lets an SVG or a renamed non-image
+    // through. Refuse those before saving, like Tracking does.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
+      return;
+    }
+    busyRef.current = true;
     setError("");
     setNotice("");
     setBusy(true);
@@ -275,6 +302,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
     } catch (err) {
       setError(err?.message || "Could not save this photo.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -414,17 +442,26 @@ export default function EvidenceLocker() {
     setLoading(true);
     setError("");
     try {
+      // Night deep check 2026-12-01: the checked reads tell a
+      // failed read apart from "nothing here" — the unchecked
+      // versions returned [] on ANY error, so the catch below was
+      // unreachable and a failed read rendered "No evidence yet" /
+      // "No orders yet".
       const [myOrders, myEvidence] = await Promise.all([
-        fetchMyOrders(user.id),
-        fetchMyEvidence(user.id),
+        fetchMyOrdersChecked(user.id),
+        fetchMyEvidenceChecked(user.id),
       ]);
-      setOrders(myOrders || []);
-      setHasMoreOrders(myOrders?.hasMore === true);
-      setEvidence(myEvidence || []);
-      setHasMoreEvidence(myEvidence?.hasMore === true);
+      if (myOrders.failed || myEvidence.failed) {
+        setError("Could not load your evidence — check your connection and try again.");
+        return;
+      }
+      setOrders(myOrders.rows || []);
+      setHasMoreOrders(myOrders.rows?.hasMore === true);
+      setEvidence(myEvidence.rows || []);
+      setHasMoreEvidence(myEvidence.rows?.hasMore === true);
       // Item titles, in ONE query — the old code fetched one listing
       // per order (N+1), which made the locker crawl with many orders.
-      const listingIds = [...new Set((myOrders || []).map((o) => o.listing_id).filter(Boolean))];
+      const listingIds = [...new Set((myOrders.rows || []).map((o) => o.listing_id).filter(Boolean))];
       const rows = await fetchListingsByIds(listingIds);
       setTitles(Object.fromEntries(rows.map((l) => [l.id, l.title || "Item"])));
     } catch (err) {
@@ -449,7 +486,11 @@ export default function EvidenceLocker() {
     try {
       if (hasMoreOrders && orders.length > 0) {
         const last = orders[orders.length - 1];
-        const rows = await fetchMyOrders(user.id, { before: last.created_at });
+        // Night deep check 2026-12-01: same checked read as load()
+        // above — the unchecked version returned [] on error, so a
+        // failed page silently stopped paging with no error.
+        const { rows, failed } = await fetchMyOrdersChecked(user.id, { before: last.created_at });
+        if (failed) throw new Error("Could not load more orders. Try again.");
         // Night deep check 2026-11-29: dedupe by id, like the
         // evidence page below — the `lte` cursor returns the
         // boundary row again, so it used to render twice.
@@ -469,7 +510,11 @@ export default function EvidenceLocker() {
       }
       if (hasMoreEvidence && evidence.length > 0) {
         const lastEvidence = evidence[evidence.length - 1];
-        const rows = await fetchMyEvidence(user.id, { before: lastEvidence.created_at });
+        // Night deep check 2026-12-01: same checked read as load()
+        // above — the unchecked version returned [] on error, so a
+        // failed page silently stopped paging with no error.
+        const { rows, failed } = await fetchMyEvidenceChecked(user.id, { before: lastEvidence.created_at });
+        if (failed) throw new Error("Could not load more orders. Try again.");
         // Dedupe by id: two rows stamped in the same millisecond can
         // straddle the page boundary and come back twice.
         setEvidence((prev) => {
@@ -541,7 +586,10 @@ export default function EvidenceLocker() {
       {loading ? (
         <p className="mt-6 text-sm text-neutral-500">Loading your evidence…</p>
       ) : error ? (
-        <p className="mt-6 text-sm text-red-600">{error}</p>
+        <div className="mt-6 space-y-3">
+          <p className="text-sm text-red-600">{error}</p>
+          <GhostButton onClick={load}>Try again</GhostButton>
+        </div>
       ) : (
         <div className="mt-6 space-y-6">
           {evidence.length === 0 ? (

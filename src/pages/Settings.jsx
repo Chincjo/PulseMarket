@@ -6,7 +6,7 @@ import { fetchBlockedIds } from "../lib/chat";
 import {
   KIND_LABELS,
   NOTIFICATION_KINDS,
-  getNotificationPrefs,
+  getNotificationPrefsChecked,
   setNotificationPrefs,
 } from "../lib/notifications";
 
@@ -61,12 +61,25 @@ export default function Settings({ applyAppearance }) {
   // the Notifications page hint still reads correctly. When the
   // Milestone 19 SQL has not been run yet the call returns null
   // and the device toggles simply stay as they are.
+  // Night deep check 2026-12-01 (MINOR-1): the plain
+  // getNotificationPrefs() returned null both on a failed read and
+  // when no row exists yet, so the .catch below never ran and the
+  // load-failure note was dead code. The checked variant tells the
+  // two apart: a real failure sets the note, first-run no-row
+  // still shows device defaults silently.
   useEffect(() => {
     if (!user) return;
     let alive = true;
-    getNotificationPrefs()
-      .then((prefs) => {
-        if (!alive || !prefs) return;
+    getNotificationPrefsChecked()
+      .then(({ prefs, failed }) => {
+        if (!alive) return;
+        if (failed) {
+          setPrefsNote(
+            "Could not load your notification settings from the server — the toggles below show this device's values for now."
+          );
+          return;
+        }
+        if (!prefs) return;
         setServerPrefs(prefs);
         const current = getSettings();
         const next = {

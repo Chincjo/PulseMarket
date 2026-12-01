@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { fetchConversations, fetchParticipantsVerified } from "../lib/chat";
+import { fetchConversationsChecked, fetchParticipantsVerified } from "../lib/chat";
 import { formatMoney } from "../lib/fees";
 
 function timeAgo(iso) {
@@ -24,6 +24,11 @@ export default function Chat({ verification }) {
   // wipe the whole chat list until the next poll. Keep the chats
   // already on screen on a poll failure, and show a small note.
   const [refreshError, setRefreshError] = useState("");
+  // Night deep check 2026-12-01: a failed FIRST load gets its own
+  // retry state, not "No conversations yet".
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Re-run the load effect (retry button below).
+  const [retryTick, setRetryTick] = useState(0);
   // True once the first load has landed — only a first-load
   // failure may clear the list (there is nothing to keep yet).
   const hasLoadedOnce = useRef(false);
@@ -48,20 +53,24 @@ export default function Chat({ verification }) {
     let more = false;
     let before = null;
     for (let i = 0; i < count; i++) {
-      const page = await fetchConversations(
+      const page = await fetchConversationsChecked(
         userId,
         before ? { before } : {}
       );
-      rows = rows.concat(page || []);
-      more = page?.hasMore === true;
-      if (!more || page.length === 0) break;
-      before = page[page.length - 1]?.last_message_at || null;
+      // Night deep check 2026-12-01: a failed page fails the whole
+      // load — the plain fetch returned [] on error, so the morning
+      // M4 catch never fired and a failed poll wiped the list.
+      if (page.failed) return { rows, hasMore: more, failed: true };
+      rows = rows.concat(page.rows || []);
+      more = page.hasMore === true;
+      if (!more || page.rows.length === 0) break;
+      before = page.rows[page.rows.length - 1]?.last_message_at || null;
       if (!before) {
         more = false;
         break;
       }
     }
-    return { rows, hasMore: more };
+    return { rows, hasMore: more, failed: false };
   }
 
   // Next page of chats, from the last row's last_message_at.
@@ -74,17 +83,22 @@ export default function Chat({ verification }) {
     }
     setLoadingMore(true);
     try {
-      const page = await fetchConversations(user.id, { before });
+      const page = await fetchConversationsChecked(user.id, { before });
+      // Night deep check 2026-12-01: a failed page keeps the list
+      // and the Load more button — the plain fetch returned [] on
+      // error, so pagination silently ended.
+      if (page.failed) {
+        setRefreshError("Could not load older chats — check your connection. Your chats are still here.");
+        return;
+      }
       // The cursor is `<=` (see lib/chat.js) — dedupe by id so the
       // overlap row is never shown twice.
       setConversations((prev) => {
         const seen = new Set(prev.map((c) => c.id));
-        return [...prev, ...(page || []).filter((c) => !seen.has(c.id))];
+        return [...prev, ...(page.rows || []).filter((c) => !seen.has(c.id))];
       });
-      setHasMore(page?.hasMore === true);
+      setHasMore(page.hasMore === true);
       pagesLoaded.current += 1;
-    } catch {
-      // Keep the chats already shown; the next poll retries.
     } finally {
       setLoadingMore(false);
     }
@@ -97,14 +111,30 @@ export default function Chat({ verification }) {
       if (loadRunning.current) return;
       loadRunning.current = true;
       try {
-        const { rows, hasMore: more } = await loadPages(user.id, pagesLoaded.current);
-        if (!cancelled) {
-          setConversations(rows);
-          setHasMore(more);
+        const { rows, hasMore: more, failed } = await loadPages(user.id, pagesLoaded.current);
+        if (cancelled) return;
+        if (failed) {
+          // Night deep check 2026-12-01: the checked fetch makes
+          // this branch reachable at last — the plain fetch returned
+          // [] on error, so the catch below never fired and a failed
+          // poll wiped the list. A failed first load gets the retry
+          // state; a failed later poll keeps the chats and says so.
+          if (!hasLoadedOnce.current) {
+            setConversations([]);
+            setHasMore(false);
+            setLoadFailed(true);
+          } else {
+            setRefreshError("Could not refresh your chats — check your connection. They will refresh on their own.");
+          }
           setLoading(false);
-          setRefreshError("");
-          hasLoadedOnce.current = true;
+          return;
         }
+        setConversations(rows);
+        setHasMore(more);
+        setLoading(false);
+        setRefreshError("");
+        setLoadFailed(false);
+        hasLoadedOnce.current = true;
         // Milestone 19: one batch check for the sellers in the
         // buyer-side conversations. An unknown answer (RPC not
         // run yet, or no row back) leaves the note off. A failure
@@ -134,9 +164,12 @@ export default function Chat({ verification }) {
           // Morning deep check 2026-12-01 (M4): a failed poll must
           // never wipe the list — only the very first load clears
           // it, and a later failure keeps the chats and says so.
+          // (The checked fetch above normally reports the failure
+          // as `failed`; this is the safety net for a real throw.)
           if (!hasLoadedOnce.current) {
             setConversations([]);
             setHasMore(false);
+            setLoadFailed(true);
           } else {
             setRefreshError("Could not refresh your chats — check your connection. They will refresh on their own.");
           }
@@ -155,7 +188,7 @@ export default function Chat({ verification }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [user]);
+  }, [user, retryTick]);
 
   return (
     <div className="space-y-5">
@@ -194,6 +227,22 @@ export default function Chat({ verification }) {
             <Link to="/signin">
               <PrimaryButton>Sign in</PrimaryButton>
             </Link>
+          }
+        />
+      ) : loadFailed ? (
+        <EmptyState
+          title="Could not load your chats"
+          body="Check your connection and try again — your chats are still there."
+          action={
+            <PrimaryButton
+              onClick={() => {
+                setLoadFailed(false);
+                setLoading(true);
+                setRetryTick((t) => t + 1);
+              }}
+            >
+              Try again
+            </PrimaryButton>
           }
         />
       ) : conversations.length === 0 ? (
