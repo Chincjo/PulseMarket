@@ -66,6 +66,11 @@ export default function Handoff() {
   // failed — the seller section used to say "Creating your code…"
   // for ever, with no retry.
   const [codeFailed, setCodeFailed] = useState(false);
+  // Morning deep check 2026-12-02: whether READING the handoff
+  // status failed — the same stuck "Creating your code…" happened
+  // when getHandoffStatus threw in load(): the catch set a banner
+  // but status stayed null and codeFailed stayed false.
+  const [statusFailed, setStatusFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [codeInput, setCodeInput] = useState("");
@@ -109,6 +114,7 @@ export default function Handoff() {
   const load = useCallback(async () => {
     try {
       setLoadFailed(false);
+      setStatusFailed(false);
       const { row, failed } = await fetchOrderChecked(orderId);
       if (failed) {
         setLoadFailed(true);
@@ -127,11 +133,20 @@ export default function Handoff() {
         // .seller_code is always null, so checking it re-ran
         // ensureSellerCode on every seller page load. Read the
         // status first and only create a code when none exists yet.
-        let st = await getHandoffStatus(row.id);
+        // Morning deep check 2026-12-02: the status read is its own
+        // failure (statusFailed + retry below), not a whole-page
+        // error — the order itself loaded fine.
+        let st = null;
+        try {
+          st = await getHandoffStatus(row.id);
+        } catch {
+          setStatusFailed(true);
+        }
         if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen) {
           const fresh = await createSellerCode(row);
           if (fresh) st = fresh;
         }
+        if (st) setStatusFailed(false);
         setStatus(st);
         if (st?.code) {
           try {
@@ -181,7 +196,22 @@ export default function Handoff() {
       } catch {
         // Refresh failed — the action itself succeeded.
       }
-      setNotice("Done.");
+      // Morning deep check 2026-12-04: every action used to report
+      // the same "Done." — after confirming, nobody could tell from
+      // the notice what had actually happened. Say it per action,
+      // using the updated order row to tell a first confirmation
+      // from a completed handoff.
+      if (action === "confirm" && updated) {
+        setNotice(
+          updated.buyer_confirmed && updated.seller_confirmed
+            ? "Both sides confirmed — the handoff is complete."
+            : "You confirmed — waiting for the other side to confirm."
+        );
+      } else if (action === "scan") {
+        setNotice("Code checked — take your handoff photo, then confirm.");
+      } else {
+        setNotice("Done.");
+      }
     } catch (err) {
       setError(err?.message || "Something went wrong. Please try again.");
     } finally {
@@ -438,7 +468,16 @@ export default function Handoff() {
                       </button>
                     </>
                   )
-                  : "Creating your code…"}
+                  : statusFailed
+                    ? (
+                      <>
+                        Could not check your code — check your connection.{" "}
+                        <button type="button" className="font-semibold text-brown underline" onClick={() => { setLoading(true); load(); }}>
+                          Try again
+                        </button>
+                      </>
+                    )
+                    : "Creating your code…"}
             </p>
           )}
         </section>

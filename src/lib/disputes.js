@@ -152,13 +152,21 @@ async function requireDisputeEvidence(orderId, buyerId, minCreatedAt = null) {
 export async function fetchDisputeVideoReady(orderId, buyerId) {
   if (!supabase || !orderId) return { ready: false, lastResolvedAt: null };
   let lastResolvedAt = null;
-  const { data: resolved } = await supabase
+  // Morning deep check 2026-12-02: this query used to ignore its
+  // error, so a failed resolved-disputes read left lastResolvedAt
+  // null and a video already used for a resolved report counted as
+  // "ready" — the page enabled Send, then fileDispute refused it.
+  // A failed check is not "ready".
+  const { data: resolved, error: resolvedError } = await supabase
     .from("disputes")
     .select("resolved_at")
     .eq("order_id", orderId)
     .eq("status", "resolved")
     .order("resolved_at", { ascending: false })
     .limit(1);
+  if (resolvedError) {
+    return { ready: false, lastResolvedAt: null, failed: true };
+  }
   lastResolvedAt = resolved?.[0]?.resolved_at || null;
   const rows = await fetchEvidenceForOrder(orderId);
   const ready = (rows || []).some(
@@ -230,6 +238,15 @@ export async function fileDispute(orderId, { category, explanation, email }) {
     throw new Error("This order is already closed — email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
   }
 
+  // Morning deep check 2026-12-04: cash orders are settled face to
+  // face — there is no held money to freeze, so a dispute filed here
+  // could never resolve through the ledger; it would only leave a
+  // frozen order the team must clear by hand. Same refusal as
+  // openReturn (shipping.js): cash goes to the team by email.
+  if (order.payment_method === "cash") {
+    throw new Error("Cash orders are settled face to face — there is no held money to freeze. Email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
+  }
+
   // One open case at a time: a dispute freezes the order, and
   // resolveReturn refuses frozen orders — so a team that opened a
   // dispute first could not resolve the return until the dispute
@@ -269,15 +286,23 @@ export async function fileDispute(orderId, { category, explanation, email }) {
   // the team resolves, the buyer re-files with the SAME video, the
   // money freezes again. A re-file needs a video recorded AFTER the
   // last resolved dispute on this order.
+  // Morning deep check 2026-12-03: this read used to ignore its
+  // error, so a failed resolved-disputes read left lastResolvedAt
+  // null and requireDisputeEvidence treated any old video as fresh
+  // — the same hole fixed in fetchDisputeVideoReady on 2026-12-02.
+  // Fail closed instead of filing on a stale video.
   let lastResolvedAt = null;
   {
-    const { data: resolved } = await supabase
+    const { data: resolved, error: resolvedError } = await supabase
       .from("disputes")
       .select("resolved_at")
       .eq("order_id", orderId)
       .eq("status", "resolved")
       .order("resolved_at", { ascending: false })
       .limit(1);
+    if (resolvedError) {
+      throw new Error("Could not check your last report — try again.");
+    }
     lastResolvedAt = resolved?.[0]?.resolved_at || null;
   }
 
@@ -347,7 +372,16 @@ export async function fileDispute(orderId, { category, explanation, email }) {
       .eq("id", orderId)
       .maybeSingle();
     if (!fresh?.frozen) {
-      await supabase.from("disputes").delete().eq("order_id", orderId).eq("reporter_id", user.id).eq("ticket_id", dispute.ticket_id);
+      // Night deep check 2026-12-03: this cleanup can never work
+      // while the M12 "nobody deletes disputes" rule stands — the
+      // delete is refused with 0 rows and no error, so the report
+      // stayed open on unfrozen money with the buyer locked out of
+      // re-filing. Check whether the row actually went, and say so
+      // plainly when it did not: the team must freeze it by hand.
+      const { data: deleted } = await supabase.from("disputes").delete().eq("order_id", orderId).eq("reporter_id", user.id).eq("ticket_id", dispute.ticket_id);
+      if (!deleted || deleted.length === 0) {
+        throw new Error("Your report was filed but the money could not be frozen — contact the PulseMarket team so they can freeze it by hand.");
+      }
       throw freezeError;
     }
     // Already frozen — the report stands; fall through to the audit
@@ -464,6 +498,10 @@ export async function fetchAllDisputes() {
       .from("disputes")
       .select("*")
       .order("created_at", { ascending: false })
+      // Morning deep check 2026-12-03: same-instant rows need a
+      // deterministic tiebreak or range paging can skip or repeat
+      // them — same fix as fetchStuckMoneyOrders on 2026-12-02.
+      .order("id", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
     all.push(...(data || []));
@@ -485,6 +523,9 @@ export async function fetchOpenDisputes() {
       .select("*")
       .in("status", ["open", "under_review"])
       .order("created_at", { ascending: false })
+      // Morning deep check 2026-12-03: tiebreak, same as
+      // fetchAllDisputes above (fetchStuckMoneyOrders, 2026-12-02).
+      .order("id", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
     all.push(...(data || []));
@@ -531,15 +572,50 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // that window, and re-resolving an old ticket (the retry branch)
   // would unfreeze a freeze that belongs to the newer dispute.
   // Refuse plainly so the team resolves the still-open one instead.
-  async function assertNoOtherOpenDispute(orderId) {
+  // Morning deep check 2026-12-03: returns true when another
+  // dispute is still open on this order. Fails CLOSED on a read
+  // error — a failed check must never be read as "no other report",
+  // or a live dispute's freeze would be lifted by mistake.
+  async function hasOtherOpenDispute(orderId) {
     const { data, error } = await supabase
       .from("disputes")
       .select("id")
       .eq("order_id", orderId)
       .in("status", ["open", "under_review"])
       .limit(1);
-    if (error) throw error;
-    if ((data || []).length > 0) {
+    if (error) {
+      throw new Error("Could not check for other reports — try again.");
+    }
+    return (data || []).length > 0;
+  }
+  // Morning deep check 2026-12-03: put the freeze back on an order
+  // and CONFIRM it landed. Throws a distinct error telling the team
+  // to freeze the order by hand when the write or the confirmation
+  // fails — an order must never sit unfrozen with a live dispute
+  // because a re-freeze write silently failed.
+  async function refreezeOrder(orderId) {
+    const { error: refreezeError } = await supabase
+      .from("orders")
+      .update({ frozen: true, updated_at: new Date().toISOString() })
+      .eq("id", orderId);
+    if (refreezeError) {
+      throw new Error(
+        `Could not put the freeze back on order ${orderId} — freeze it by hand in the database before doing anything else with this order.`
+      );
+    }
+    const { data: refrozen, error: checkError } = await supabase
+      .from("orders")
+      .select("frozen")
+      .eq("id", orderId)
+      .maybeSingle();
+    if (checkError || !refrozen?.frozen) {
+      throw new Error(
+        `Could not confirm the freeze is back on order ${orderId} — freeze it by hand in the database before doing anything else with this order.`
+      );
+    }
+  }
+  async function assertNoOtherOpenDispute(orderId) {
+    if (await hasOtherOpenDispute(orderId)) {
       throw new Error(
         "Another dispute is still open for this order — resolve that one first. The money stays frozen until then."
       );
@@ -561,10 +637,13 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     try {
       await assertNoOtherOpenDispute(orderId);
     } catch (err) {
-      await supabase
-        .from("orders")
-        .update({ frozen: true, updated_at: new Date().toISOString() })
-        .eq("id", orderId);
+      // Morning deep check 2026-12-03: the re-freeze write used to
+      // be fire-and-forget — if it failed, the order stayed unfrozen
+      // with a live dispute and the error thrown was the re-check
+      // one, hiding the real problem. refreezeOrder confirms the
+      // freeze landed and says plainly to freeze it by hand when
+      // it did not.
+      await refreezeOrder(orderId);
       throw err;
     }
   }
@@ -578,13 +657,29 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     // is saved, so if it failed the money was frozen with no open
     // dispute left to resolve. Refusing here would brick the money
     // for ever, so retry the unfreeze instead of throwing.
-    const { data: ord } = await supabase
+    // Night deep check 2026-12-02: a failed frozen re-read used to
+    // fall through as "not frozen" and return success without
+    // retrying the unfreeze. Fail loudly instead.
+    const { data: ord, error: ordError } = await supabase
       .from("orders")
       .select("id, frozen")
       .eq("id", current.order_id)
       .maybeSingle();
+    if (ordError) {
+      throw new Error("Could not check whether this order is still frozen — try resolving again.");
+    }
     if (ord?.frozen) {
       await unfreezeUnlessNewDispute(current.order_id);
+    } else {
+      // Morning deep check 2026-12-03: this branch used to return
+      // success on an unfrozen order without asking whether a NEW
+      // dispute had been filed since — the new dispute's freeze
+      // belongs to it, and the money must stay frozen until that
+      // one is resolved. Re-freeze only on a CONFIRMED open
+      // dispute; a failed check throws instead of guessing.
+      if (await hasOtherOpenDispute(current.order_id)) {
+        await refreezeOrder(current.order_id);
+      }
     }
     return current;
   }
@@ -611,7 +706,37 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
         .select("*")
         .eq("id", disputeId)
         .maybeSingle();
-      if (again && again.status === "resolved") return again;
+      if (again && again.status === "resolved") {
+        // Morning deep check 2026-12-02: this branch used to return
+        // without the frozen check the fresh-call branch above does —
+        // if the first resolve died between flipping the dispute and
+        // unfreezing the order, this reported success while the money
+        // stayed frozen with no open dispute left to resolve. Retry
+        // the unfreeze here too.
+        // Night deep check 2026-12-02: a failed frozen re-read used
+        // to fall through as "not frozen" and return success without
+        // retrying the unfreeze. Fail loudly instead.
+        const { data: ord, error: ordError } = await supabase
+          .from("orders")
+          .select("id, frozen")
+          .eq("id", again.order_id)
+          .maybeSingle();
+        if (ordError) {
+          throw new Error("Could not check whether this order is still frozen — try resolving again.");
+        }
+        if (ord?.frozen) {
+          await unfreezeUnlessNewDispute(again.order_id);
+        } else {
+          // Morning deep check 2026-12-03: same as the fresh-call
+          // branch above — an unfrozen order with a NEW dispute
+          // filed since must be frozen again until that one is
+          // resolved. Re-freeze only on a CONFIRMED open dispute.
+          if (await hasOtherOpenDispute(again.order_id)) {
+            await refreezeOrder(again.order_id);
+          }
+        }
+        return again;
+      }
     }
     throw error;
   }
@@ -660,6 +785,9 @@ export async function fetchFrozenOrders() {
       .select("*")
       .eq("frozen", true)
       .order("created_at", { ascending: false })
+      // Morning deep check 2026-12-03: tiebreak, same as
+      // fetchAllDisputes above (fetchStuckMoneyOrders, 2026-12-02).
+      .order("id", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) {
       // The orders.frozen column comes from supabase/milestone-12.sql.

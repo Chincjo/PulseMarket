@@ -4,9 +4,9 @@
 // the buyer confirms delivery. No payment provider is wired in.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, STATES, convertApprox, countryByName, currencyForCountry } from "../lib/data";
+import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
-import { fetchListingChecked, fetchVerificationRow, visibleTo } from "../lib/listings";
+import { fetchListingChecked, fetchVerificationRowChecked, visibleTo } from "../lib/listings";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
@@ -171,8 +171,17 @@ export default function Checkout() {
       // Night deep check 2026-12-01: this read had no timeout while
       // the listing fetch has a 15s one — a hang left the page
       // waiting with no error and no retry. Same ceiling here.
-      withTimeout(fetchVerificationRow(user.id)).then((row) => {
-        if (cancelled || !row) return;
+      withTimeout(fetchVerificationRowChecked(user.id)).then(({ row, failed }) => {
+        if (cancelled) return;
+        // Morning deep check 2026-12-04: a failed read used to look
+        // exactly like "no row" — buyerCountry/buyerState stayed ""
+        // and Reserve stayed enabled with unknown buyer state and
+        // country. The checked read tells the two apart.
+        if (failed) {
+          setVerifFailed(true);
+          return;
+        }
+        if (!row) return;
         // Milestone 25: ordinary buyers have a country (and no
         // university state); students keep the university state.
         const country = row.country || (row.university ? "Nigeria" : "Nigeria");
@@ -644,7 +653,7 @@ export default function Checkout() {
                   className={`${inputCls} mt-1`}
                 >
                   <option value="">Choose a state…</option>
-                  {STATES.map((s) => (
+                  {NIGERIAN_STATES.map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>

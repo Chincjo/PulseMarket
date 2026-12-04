@@ -3,6 +3,12 @@
 // grouped by bucket, so the ledger is the single source of truth and a
 // balance can never drift from the money movements behind it.
 import { supabase } from "./supabase";
+import { OWNER_EMAIL } from "./payments";
+import { formatMoney } from "./fees";
+
+function isOwner(user) {
+  return user?.email === OWNER_EMAIL;
+}
 
 function dbError(err, where) {
   console.error(`[PulseMarket] ${where}:`, err?.message || err);
@@ -128,4 +134,133 @@ export async function fetchLedgerChecked(userId, { before } = {}) {
   }));
   rows.hasMore = (data || []).length === 200;
   return { rows, failed: false };
+}
+
+// Night deep check 2026-12-02: withdrawals were NEVER recorded.
+// Wallet.jsx promises money "only leaves your wallet when the team
+// actually pays you" — but a hand payout left no ledger row, so the
+// seller's available balance never dropped and the same money could
+// be paid out twice. Record the payout here: one negative
+// "withdrawal" leg in the seller's available bucket, so the balance
+// drops the moment the team records the hand payment. Owner-only;
+// the M28 ledger trigger is the backstop (per-user lock + balance
+// check) and refuses a withdrawal that would drive the balance
+// negative — until supabase/milestone-33.sql runs, its owner
+// bypass is not live yet and the trigger refuses an owner insert
+// outright (see the re-throw below).
+export async function recordWithdrawalPayout(sellerId, amount, currency, note, user) {
+  if (!isOwner(user)) {
+    throw new Error("Only the PulseMarket team can record a payout.");
+  }
+  if (!sellerId || typeof sellerId !== "string") {
+    throw new Error("Enter the seller's user ID first.");
+  }
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error("Enter a payout amount above zero, with no kobo or cents.");
+  }
+  if (!currency || typeof currency !== "string" || !currency.trim()) {
+    throw new Error("Enter the payout currency (for example NGN).");
+  }
+  const cur = currency.trim().toUpperCase();
+  // Best-effort balance pre-check: refuse plainly when the seller
+  // clearly does not have enough available. If the balance read
+  // itself fails, proceed anyway — the database trigger is
+  // authoritative, so a failed read must not block a legit payout.
+  try {
+    const { balances, failed } = await getBalancesChecked(sellerId);
+    if (!failed) {
+      const available = balances?.byCurrency?.[cur]?.available ?? 0;
+      if (available < amount) {
+        throw new Error(
+          `This seller only has ${formatMoney(available, cur)} available — cannot record a payout of ${formatMoney(amount, cur)}.`
+        );
+      }
+    }
+  } catch (err) {
+    // The plain refusal above must still surface — only a failed
+    // balance READ is swallowed here.
+    if (err?.message?.startsWith("This seller only has ")) throw err;
+    console.warn("[PulseMarket] withdrawal payout: balance pre-check failed, proceeding — the database trigger is authoritative:", err?.message || err);
+  }
+  if (!supabase) throw new Error("Supabase is not configured.");
+  // Morning deep check 2026-12-03: a lost response + retry recorded
+  // the same hand payout twice — the single insert has no
+  // idempotency, and the Admin actionRef only guards one tab. Before
+  // inserting, refuse when an identical withdrawal leg (same seller,
+  // amount and currency, same note when one was given) was recorded
+  // in the last 10 minutes. Best effort: if the check read itself
+  // fails, proceed anyway — the database trigger stays the backstop,
+  // exactly like the balance pre-check above.
+  // Night deep check 2026-12-03: the morning check compared the
+  // note exactly as typed, so a retry with a different note (or a
+  // first payout with no note, retried with one) missed the stored
+  // row and paid twice; and the 10-minute window came from the
+  // admin device's clock, which can be minutes fast. Notes are now
+  // compared trimmed (no note and a blank note count as the same)
+  // and the window comes from the server clock, falling back to the
+  // device clock only when the server clock cannot be read. Two
+  // tabs racing this read can still both pass — the milestone-35
+  // database check is the backstop for that.
+  const cleanNote = String(note || "").trim();
+  try {
+    let windowStartMs = Date.now() - 10 * 60 * 1000;
+    try {
+      const { data: serverNow, error: clockError } = await supabase.rpc("pm_server_now");
+      if (!clockError && serverNow) {
+        const ms = new Date(serverNow).getTime();
+        if (!Number.isNaN(ms)) windowStartMs = ms - 10 * 60 * 1000;
+      }
+    } catch {
+      // Device clock fallback — the check below still catches the
+      // normal retry; only a skewed clock weakens it.
+    }
+    const { data: recent, error: dupError } = await supabase
+      .from("wallet_ledger")
+      .select("id, note")
+      .eq("user_id", sellerId)
+      .eq("kind", "withdrawal")
+      .eq("amount", -amount)
+      .eq("currency", cur)
+      .gte("created_at", new Date(windowStartMs).toISOString())
+      .limit(10);
+    if (dupError) throw dupError;
+    const sameNote = (a, b) => String(a || "").trim() === String(b || "").trim();
+    if ((recent || []).some((r) => sameNote(r.note, cleanNote))) {
+      throw new Error(
+        "A payout of the same amount was just recorded for this seller — check the ledger before recording it again. If this is a second, separate payout, add a note that tells it apart (or wait 10 minutes)."
+      );
+    }
+  } catch (err) {
+    // The plain refusal above must still surface — only a failed
+    // duplicate-check READ is swallowed here.
+    if (err?.message?.startsWith("A payout of the same amount was just recorded")) throw err;
+    console.warn("[PulseMarket] withdrawal payout: duplicate check failed, proceeding — the database trigger is authoritative:", err?.message || err);
+  }
+  try {
+    const { error } = await supabase.from("wallet_ledger").insert({
+      order_id: null,
+      user_id: sellerId,
+      bucket: "available",
+      kind: "withdrawal",
+      amount: -amount,
+      currency: cur,
+      note: cleanNote || null,
+      created_by: user.id,
+    });
+    if (error) throw error;
+  } catch (err) {
+    // The M28 trigger refuses an owner insert until the
+    // milestone-33 owner bypass is live — say so plainly instead of
+    // surfacing the raw trigger text.
+    if (String(err?.message || "").includes("A withdrawal takes money out of your own available balance.")) {
+      throw new Error("The payout record needs the Milestone 33 database update first — run supabase/milestone-33.sql, then try again.");
+    }
+    // Night deep check 2026-12-03: the milestone-35 duplicate
+    // backstop refuses a second identical payout — say so plainly
+    // instead of surfacing the raw trigger text.
+    if (String(err?.message || "").includes("A payout of the same amount was just recorded")) {
+      throw new Error("A payout of the same amount was just recorded for this seller — check the ledger before recording it again. If this is a second, separate payout, add a note that tells it apart (or wait 10 minutes).");
+    }
+    throw err;
+  }
 }

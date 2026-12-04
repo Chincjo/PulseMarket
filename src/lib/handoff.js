@@ -98,6 +98,16 @@ async function updateOrder(id, patch) {
   return data;
 }
 
+// The delivery PIN belongs to the buyer only. ensureSellerCode and
+// confirmHandoff return the order row to the seller too — strip the
+// PIN there, the same rule orders.js applies with withoutPin
+// (getHandoffStatus already strips it; these two did not).
+function stripDeliveryPin(order) {
+  if (!order || !("delivery_pin" in order)) return order;
+  const { delivery_pin: _delivery_pin, ...rest } = order;
+  return rest;
+}
+
 // Best-effort security-log write. A logging failure must never block
 // the handoff itself, so errors are logged to the console and swallowed.
 // Callers that must record an event (e.g. a blocked release) still throw
@@ -164,7 +174,7 @@ export async function ensureSellerCode(orderId) {
     .eq("order_id", orderId)
     .maybeSingle();
   if (readError) throw readError;
-  if (existing?.code) return { ...order, seller_code: existing.code };
+  if (existing?.code) return { ...stripDeliveryPin(order), seller_code: existing.code };
   // A code collision (unique index) is rare; retry with a fresh code.
   // A second device racing the first hits the same conflict — read
   // the code that won instead of failing.
@@ -174,7 +184,7 @@ export async function ensureSellerCode(orderId) {
     const { error } = await supabase
       .from("handoff_codes")
       .insert({ order_id: orderId, code });
-    if (!error) return { ...order, seller_code: code };
+    if (!error) return { ...stripDeliveryPin(order), seller_code: code };
     lastError = error;
     if (error?.code !== "23505") break;
     const { data: raced } = await supabase
@@ -182,7 +192,7 @@ export async function ensureSellerCode(orderId) {
       .select("code")
       .eq("order_id", orderId)
       .maybeSingle();
-    if (raced?.code) return { ...order, seller_code: raced.code };
+    if (raced?.code) return { ...stripDeliveryPin(order), seller_code: raced.code };
   }
   throw lastError || new Error("Could not create the seller code. Try again.");
 }
@@ -227,8 +237,9 @@ export async function scanSellerCode(orderId, code) {
 // ---------------------------------------------------------------------------
 // Handover photos (in-app camera only — the page passes a data URL
 // captured from <input type="file" accept="image/*" capture>).
-// Stored at <user-id>/handoff-<orderId>-<role>.jpg in evidence-media;
-// the public URL is saved on the order.
+// Stored at <user-id>/handoff-<orderId>-<role>-<timestamp>.jpg in
+// evidence-media (timestamped, never overwritten — see
+// uploadHandoffPhoto); the public URL is saved on the order.
 // ---------------------------------------------------------------------------
 
 async function dataUrlToBlob(dataUrl) {
@@ -347,6 +358,14 @@ export async function confirmHandoff(orderId, role) {
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
   }
+  // Morning deep check 2026-12-04: a locked handoff (5 wrong codes)
+  // must not gain confirmations either — ensureSellerCode and
+  // uploadHandoffPhoto already refuse a locked handoff, but
+  // confirming on one completed the handoff and unblocked release.
+  // The database is the backstop; the app must not even ask.
+  if (order.handoff_locked) {
+    throw new Error("This handoff is locked — contact support.");
+  }
   const userId = await currentUserId();
   if (!userId) throw new Error("Sign in first to confirm the handoff.");
   const expectedId = role === "buyer" ? order.buyer_id : order.seller_id;
@@ -373,7 +392,9 @@ export async function confirmHandoff(orderId, role) {
     "handoff_confirmed",
     `Handoff confirmed by the ${role} for order ${order.code}.`
   );
-  return updated;
+  // Night deep check 2026-12-03: the full updated row carries the
+  // buyer-only delivery PIN — strip it when the seller confirms.
+  return role === "seller" ? stripDeliveryPin(updated) : updated;
 }
 
 // ---------------------------------------------------------------------------

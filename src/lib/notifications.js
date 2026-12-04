@@ -258,7 +258,11 @@ export async function fetchNotifications(userId, { before } = {}) {
     .from("notifications")
     .select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Morning deep check 2026-12-04: id tiebreak — rows stamped in
+    // the same instant could otherwise repeat or be skipped across
+    // pages (the `lte` cursor + dedupe only covers one page).
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {
@@ -291,7 +295,10 @@ export async function fetchNotificationsChecked(userId, { before } = {}) {
     .from("notifications")
     .select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Morning deep check 2026-12-04: id tiebreak — see
+    // fetchNotifications above.
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {

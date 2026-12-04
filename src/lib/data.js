@@ -25,6 +25,22 @@ export const UNIVERSITY_NAMES = UNIVERSITIES.map((u) => u.name);
 
 export const STATES = [...new Set(UNIVERSITIES.map((u) => u.state))].sort();
 
+// Night deep check 2026-12-03: STATES above is only the 17 states
+// that host one of the 20 universities — a buyer shipping to Borno,
+// Sokoto, the FCT or any other state outside that list had no way
+// past checkout (the select offered nothing to pick, and reserve()
+// refuses with no ship-to state). The ship-to select and the Search
+// state filter use the full 36 states + FCT; STATES stays for
+// anything that is actually about universities.
+export const NIGERIAN_STATES = [
+  "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa",
+  "Benue", "Borno", "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti",
+  "Enugu", "FCT - Abuja", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano",
+  "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger",
+  "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto",
+  "Taraba", "Yobe", "Zamfara",
+];
+
 // The state a university sits in — a listing's state comes from the
 // seller's verified university, never from a free choice.
 export function universityState(universityName) {

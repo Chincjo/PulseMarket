@@ -157,11 +157,17 @@ export default function Notifications() {
       // A failed markRead used to throw out of this handler, so the
       // tap did nothing at all — the notification never opened.
       // Marking read is best-effort; always follow the link.
+      // Night deep check 2026-12-02: markRead returns false (not
+      // a throw) when the server says no, and the old code marked
+      // the row read locally anyway — the unread badge then lied.
+      // Only mark locally when the server confirmed it.
       try {
-        await markRead(item.id, user.id);
-        setItems((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
-        );
+        const ok = await markRead(item.id, user.id);
+        if (ok) {
+          setItems((prev) =>
+            prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+          );
+        }
       } catch {
         // Still navigate below.
       }
@@ -284,7 +290,12 @@ export default function Notifications() {
       </div>
 
       {error && (
-        <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+        <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => load()}>
+            Try again
+          </button>
+        </p>
       )}
 
       {/* ---- Needs your attention (derived, no stored rows) ---- */}

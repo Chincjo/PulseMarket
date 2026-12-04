@@ -69,6 +69,21 @@ export default function OrderDetail() {
   // Morning deep check 2026-12-01 (M5): a failed order fetch is
   // not "Order not found" — a network blip used to show that.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Morning deep check 2026-12-04: ~15s ceiling (ChatThread's
+  // pattern) — a hung fetch used to sit on "Loading order…" for
+  // ever. Armed only for the first load and the retry tap, never for
+  // silent re-reads after a money action (those must not flip a
+  // loaded order to the retry screen). load() clears the timer when
+  // it settles; a late fetch still heals the page (load() resets
+  // loadFailed once the order lands).
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setLoadFailed(true);
+      setLoading(false);
+    }, 15000);
+  }
   // Entry guard for run(): `busy` is only a disabled prop AFTER a
   // re-render, so two taps in the same tick both fired.
   const busyRef = useRef("");
@@ -140,12 +155,23 @@ export default function OrderDetail() {
       console.error("[PulseMarket] order detail load:", err?.message || err);
       return false;
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
   }, [id]);
 
   useEffect(() => {
+    armLoadTimer();
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   async function run(action, fn) {
@@ -212,7 +238,7 @@ export default function OrderDetail() {
             <div className="flex flex-wrap gap-2">
               {/* Retry sets the spinner itself (from this tap, not
                   from inside load) and re-reads silently. */}
-              <PrimaryButton onClick={() => { setLoading(true); load(true); }}>Try again</PrimaryButton>
+              <PrimaryButton onClick={() => { setLoading(true); armLoadTimer(); load(true); }}>Try again</PrimaryButton>
               <Link to="/dashboard">
                 <GhostButton>Back to dashboard</GhostButton>
               </Link>
@@ -260,7 +286,10 @@ export default function OrderDetail() {
         ? MEETUP_STEPS
         : HELD_STEPS;
   const stepIndex = steps.indexOf(order.status);
-  const ended = ["cancelled", "refunded", "disputed"].includes(order.status);
+  // Night deep check 2026-12-02: 'disputed' is a dead order status
+  // (milestone-32.sql drops it from the CHECK; nothing can put an
+  // order there), so it does not belong in the ended-states list.
+  const ended = ["cancelled", "refunded"].includes(order.status);
   // Countdown to the 48h auto-release, for a delivered held order —
   // the page used to show the Release button with no word that the
   // money moves on its own 48 hours after delivery.
@@ -550,6 +579,11 @@ export default function OrderDetail() {
                 // gated by the handoff instead.
                 (evidenceFailed && order.delivery_method === "shipping") ||
                 order.frozen ||
+                // Morning deep check 2026-12-02: an open return
+                // stops delivery confirmation in the lib (a return
+                // can open on a shipped order) — disable it here
+                // instead of a wasted tap and a refused error.
+                order.return_status === "opened" ||
                 (order.delivery_method === "shipping" && order.status === "held") ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
@@ -557,6 +591,11 @@ export default function OrderDetail() {
             >
               {busy === "delivered" ? "Saving…" : "Confirm delivery — I received the item"}
             </PrimaryButton>
+            {order.return_status === "opened" && (
+              <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+                A return is open for this order — the PulseMarket team resolves it first.
+              </p>
+            )}
             {order.delivery_method === "shipping" && order.status === "held" && (
               <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
                 This order has not shipped yet — delivery can only be confirmed once the seller ships it.

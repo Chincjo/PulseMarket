@@ -201,7 +201,11 @@ export function generateDeliveryPin() {
 // and get it uploaded as "proof" — the 50% shipping advance then
 // moved with no parcel ever sent. This is the same hole closed in
 // handoff.js (dataUrlToBlob) on 2026-11-28 and never applied here.
-// Only in-app camera photos (data:image/…) are accepted as strings.
+// Only data:image:… strings are accepted — which refuses web links
+// but does NOT prove in-app capture: any downloaded photo
+// re-encoded as a data: URL passes too (night deep check
+// 2026-12-02). The backstop is the team's spot-check of unboxing
+// videos, with server-side attestation as the future fix.
 async function toBlob(fileOrDataUrl) {
   if (typeof fileOrDataUrl === "string") {
     if (!fileOrDataUrl.startsWith("data:image/")) {
@@ -759,16 +763,20 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   // checkpoints and a repeated 'delivered', but it allows equal-rank
   // repeats — a seller could spam the same stop and fire a buyer
   // notification each time. Refuse an exact repeat of the latest
-  // update, and the same status again within a minute. A failed
-  // latest-read fails open here; the database is the backstop for
-  // ordering, and a duplicate still costs the seller a tap, not the
-  // buyer a notification storm.
-  const { data: latest } = await supabase
+  // update, and the same status again within a minute.
+  // Morning deep check 2026-12-02: a failed latest-read used to fail
+  // open here (the error was destructured away), letting an exact
+  // duplicate through with a duplicate buyer notification. A failed
+  // duplicate check blocks the tap instead of guessing.
+  const { data: latest, error: latestError } = await supabase
     .from("shipping_checkpoints")
     .select("status, location, note, created_at")
     .eq("order_id", order.id)
     .order("created_at", { ascending: false })
     .limit(1);
+  if (latestError) {
+    throw new Error("Could not check the latest update — check your connection and try again.");
+  }
   const last = (latest || [])[0];
   if (last) {
     const cleanLocation = location ? String(location).trim() : null;
@@ -824,8 +832,14 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   return data;
 }
 
-export async function fetchCheckpoints(orderId) {
-  if (!supabase || !orderId) return [];
+// Night deep check 2026-12-02: checked version of
+// fetchCheckpoints — the caller can tell a FAILED read apart from
+// "no stops recorded" (the plain version returns [] on error, so
+// fetchTrackingChecked showed "No stops recorded yet" with
+// failed:false on a network blip). Same shape as the other
+// *Checked fetchers.
+export async function fetchCheckpointsChecked(orderId) {
+  if (!supabase || !orderId) return { rows: [], failed: true };
   const { data, error } = await supabase
     .from("shipping_checkpoints")
     .select("*")
@@ -833,9 +847,14 @@ export async function fetchCheckpoints(orderId) {
     .order("created_at", { ascending: true });
   if (error) {
     dbError(error, "fetch checkpoints");
-    return [];
+    return { rows: [], failed: true };
   }
-  return data || [];
+  return { rows: data || [], failed: false };
+}
+
+export async function fetchCheckpoints(orderId) {
+  const { rows } = await fetchCheckpointsChecked(orderId);
+  return rows;
 }
 
 // Order + checkpoints together, for the tracking page. The buyer
@@ -867,7 +886,10 @@ export async function fetchTrackingChecked(orderId) {
     return { order: null, checkpoints: [], failed: true };
   }
   if (!data) return { order: null, checkpoints: [], failed: false };
-  const checkpoints = await fetchCheckpoints(orderId);
+  const { rows: checkpoints, failed: checkpointsFailed } = await fetchCheckpointsChecked(orderId);
+  if (checkpointsFailed) {
+    return { order: null, checkpoints: [], failed: true };
+  }
   const viewer = await currentUser();
   const safeOrder =
     viewer && data.buyer_id === viewer.id ? data : withoutDeliveryPin(data);
@@ -906,16 +928,25 @@ export async function updateRiderDetails(orderId, { riderName, riderPhone }) {
   // and country (the listing row is the seller's location — the
   // order only carries where it ships to). A failed listing read
   // refuses: same-city cannot be proved without it.
-  const { data: listingRow } = await supabase
+  const { data: listingRow, error: listingError } = await supabase
     .from("listings")
     .select("state, country")
     .eq("id", order.listing_id)
     .maybeSingle();
+  // Night deep check 2026-12-03: a failed read used to report "not
+  // same-city" — the check never ran. Fail closed with plain words.
+  // Regions are free text for ordinary sellers and non-Nigerian
+  // buyers, so "Greater Accra" vs "greater accra" is the same place
+  // — compare trimmed and lowercased.
+  if (listingError) {
+    throw new Error("Could not check the item — try again.");
+  }
+  const samePlace = (a, b) =>
+    Boolean(a) && Boolean(b) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   const sameCity =
     Boolean(listingRow) &&
-    Boolean(order.ship_to_state) &&
-    order.ship_to_state === listingRow.state &&
-    (order.ship_to_country || "Nigeria") === (listingRow.country || "Nigeria");
+    samePlace(order.ship_to_state, listingRow.state) &&
+    samePlace(order.ship_to_country || "Nigeria", listingRow.country || "Nigeria");
   if (!sameCity) {
     throw new Error("Rider details are only for same-city shipping orders — this parcel is going to another state or country.");
   }
@@ -1162,13 +1193,18 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // Throwing then would leave the order stuck for ever, so just close
   // it out instead of moving money again.
   if (supabase) {
-    const { data: existingRefund } = await supabase
+    const { data: existingRefund, error: existingRefundError } = await supabase
       .from("wallet_ledger")
       .select("id, note")
       .eq("order_id", order.id)
       .eq("kind", "refund")
       .eq("bucket", "held")
       .limit(1);
+    // Night deep check 2026-12-03: a failed read used to fall
+    // through as "no refund yet" — a transient failure then
+    // surfaced as "already resolved" from the insert conflict
+    // below. Fail closed instead, like advanceAlreadyReleased does.
+    if (existingRefundError) throw existingRefundError;
     if (existingRefund && existingRefund.length > 0) {
       if (order.status === "refunded" && order.return_status === "resolved") {
         throw new Error("This return was already resolved — the refund moved once.");
@@ -1573,6 +1609,12 @@ export async function sellerDebtByCurrency(sellerId) {
       .select("kind, amount, currency")
       .eq("user_id", sellerId)
       .in("kind", ["debt", "repayment"])
+      // Night deep check 2026-12-03: paging with no order at all
+      // — past 1000 debt/repayment rows, rows could be missed or
+      // double-counted and the debt gate read wrong. Same tiebreak
+      // as getBalancesChecked.
+      .order("created_at")
+      .order("id")
       .range(from, from + PAGE - 1);
     if (error) throw error;
     for (const row of data || []) {

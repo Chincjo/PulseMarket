@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, UNIVERSITY_NAMES, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
-import { fetchActiveListingsChecked, sortListings, visibleTo } from "../lib/listings";
+import { fetchActiveListingsChecked, fetchBoostedListingsChecked, sortListings, visibleTo } from "../lib/listings";
 
 export default function Home({ user, verification }) {
   const navigate = useNavigate();
@@ -26,26 +26,66 @@ export default function Home({ user, verification }) {
 
   useEffect(() => {
     let cancelled = false;
+    // Night deep check 2026-12-03: ~15s ceiling (Checkout's
+    // pattern) — a hung fetch used to sit on "Loading listings…"
+    // for ever with no retry. The timer reports a load failure;
+    // a late fetch still heals the page when it lands.
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) {
+        setLoadFailed(true);
+        setListings([]);
+        setLoadingListings(false);
+      }
+    }, 15000);
     // Home only ever shows 6 + 6 cards, so fetch 60 rows, not 200 —
     // the full 200-row payload (with photo URL arrays) is what made
     // "Near you" sit on "Loading listings…" on slow connections.
     // Night deep check 2026-12-01: the checked fetch tells a failed
     // read apart from "no listings" — the old .catch set the list to
     // [], so a network blip rendered the empty states.
-    fetchActiveListingsChecked(60)
-      .then(({ rows, failed }) => {
-        if (!cancelled) {
-          if (failed) {
-            setLoadFailed(true);
-            setListings([]);
-          } else {
-            setLoadFailed(false);
-            setListings(rows);
-          }
+    // Morning deep check 2026-12-03: the boosted fetch used to run
+    // nested inside the main fetch's .then, so first paint waited
+    // on two sequential round-trips. Both fetches now start in
+    // parallel and merge the same way as before. Failure semantics
+    // are unchanged: a failed MAIN fetch is a load failure, a
+    // failed boosted fetch just shows the main rows (best-effort,
+    // never blanks the page), and loading clears only after both
+    // have settled.
+    Promise.all([
+      fetchActiveListingsChecked(60),
+      fetchBoostedListingsChecked(60).catch(() => ({ rows: [], failed: true })),
+    ])
+      .then(([main, boosted]) => {
+        clearTimeout(loadTimer);
+        if (cancelled) return;
+        if (main.failed) {
+          setLoadFailed(true);
+          setListings([]);
           setLoadingListings(false);
+          return;
         }
+        // Night deep check 2026-12-02: merge in live boosts older
+        // than the 60-row window — without this a boosted listing
+        // past the window never appeared anywhere for its whole
+        // boost. Best-effort: a failed boosted fetch is logged by
+        // the fetcher (dbError) and the page just shows the main
+        // rows — it never blanks the page or reports a load failure
+        // for the boosts alone.
+        const rows = main.rows;
+        const seen = new Set(rows.map((r) => r.id));
+        const merged = [...rows];
+        for (const b of boosted.rows || []) {
+          if (!seen.has(b.id)) {
+            seen.add(b.id);
+            merged.push(b);
+          }
+        }
+        setLoadFailed(false);
+        setListings(merged);
+        setLoadingListings(false);
       })
       .catch(() => {
+        clearTimeout(loadTimer);
         // A rejected fetch (offline, cold Supabase) must never leave
         // the page stuck on "Loading listings…" for ever.
         if (!cancelled) {
@@ -55,6 +95,7 @@ export default function Home({ user, verification }) {
         }
       });
     return () => {
+      clearTimeout(loadTimer);
       cancelled = true;
     };
   }, [retryTick]);
@@ -63,7 +104,16 @@ export default function Home({ user, verification }) {
   // seller ships anywhere in Nigeria. Same-state-only listings from other
   // states never appear here.
   const visible = listings.filter((l) => visibleTo(l, myState, myCountry || null));
-  const nearYou = sortListings(visible.filter((l) => l.state === myState));
+  // Morning deep check 2026-12-04: ordinary users have no university
+  // state, so `l.state === ""` never matched and "Near you" was
+  // empty for ever while the page promised listings would appear.
+  // Match them by country instead — the best "near" available when
+  // there is no campus state.
+  const nearYou = sortListings(
+    visible.filter((l) =>
+      myState ? l.state === myState : myCountry ? l.country === myCountry : false
+    )
+  );
   // Milestone 20 (APP-16): "Just dropped" must not repeat the
   // near-you items above it — the same listing used to show twice
   // on one screen.

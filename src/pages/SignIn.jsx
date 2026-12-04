@@ -1,6 +1,6 @@
 // Sign-in page — separate from the home page, no bottom navigation.
 // Returning students sign in here; new students go to Join & verify.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
@@ -39,6 +39,11 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Morning deep check 2026-12-02: synchronous in-flight guard for
+  // the handlers below — the state flags only flip AFTER a re-render,
+  // so a same-tick double-tap passed them twice. One ref covers all
+  // of them: no two may run at once.
+  const inFlightRef = useRef(false);
   // Milestone 20 (APP-16): password reset — sends a reset link to
   // the email typed above, nothing more. The link returns to this
   // page, where the student sets a new password.
@@ -98,6 +103,12 @@ export default function SignIn() {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
@@ -106,6 +117,7 @@ export default function SignIn() {
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -128,6 +140,12 @@ export default function SignIn() {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setResetBusy(true);
     try {
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
@@ -138,6 +156,7 @@ export default function SignIn() {
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setResetBusy(false);
     }
   }
@@ -162,6 +181,12 @@ export default function SignIn() {
       setError("Enter your password.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       await signInEmail(email.trim(), password);
@@ -169,6 +194,7 @@ export default function SignIn() {
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -181,12 +207,19 @@ export default function SignIn() {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       await signInGoogle();
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -235,6 +268,34 @@ export default function SignIn() {
             {busy ? "Saving…" : "Save new password"}
           </PrimaryButton>
         </form>
+
+        {/* Morning deep check 2026-12-02: the expired-link error said
+            "request a new one" but there was no way to do it here —
+            the student had to go back to sign-in first. The resend
+            lives on this screen now (same forgotPassword as below). */}
+        <div className="space-y-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+          <p className="text-sm text-neutral-500">
+            Did your link expire? Send yourself a new one.
+          </p>
+          <label className="block text-sm font-semibold">
+            Email address
+            <input
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              type="email"
+              placeholder="you@example.com"
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+          <GhostButton className="w-full" onClick={forgotPassword} disabled={resetBusy}>
+            {resetSent ? "Send again" : resetBusy ? "Sending…" : "Send a new reset link"}
+          </GhostButton>
+          {resetSent ? (
+            <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+              Check your inbox — a password reset link is on its way to {email.trim()}.
+            </p>
+          ) : null}
+        </div>
 
         <GhostButton className="w-full" onClick={() => setRecoveryMode(false)}>
           Back to sign in

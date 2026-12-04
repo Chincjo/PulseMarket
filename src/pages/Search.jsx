@@ -4,10 +4,10 @@
 // from their own state, plus nationwide-shipping listings from anywhere.
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
-import { CATEGORIES, CONDITIONS, COUNTRIES, STATES, UNIVERSITY_NAMES, ngnRateFor, universityState } from "../lib/data";
+import { CATEGORIES, CONDITIONS, COUNTRIES, NIGERIAN_STATES, UNIVERSITY_NAMES, ngnRateFor, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton, inputCls } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
-import { fetchActiveListingsChecked, sortListings, visibleTo } from "../lib/listings";
+import { fetchActiveListingsChecked, fetchBoostedListingsChecked, sortListings, visibleTo } from "../lib/listings";
 
 // A search must never cost more than an offer can — the same
 // ₦50,000,000 ceiling as MAX_OFFER_NAIRA in src/lib/chat.js.
@@ -26,6 +26,11 @@ export default function Search({ verification }) {
   const [country, setCountry] = useState("");
   const [sort, setSort] = useState("newest");
   const [all, setAll] = useState([]);
+  // Morning deep check 2026-12-03: the "first 200 listings" note
+  // below is keyed on the MAIN fetch's row count, not on `all` —
+  // `all` also holds merged boosted rows, so the note vanished
+  // exactly when the cap bit.
+  const [mainCount, setMainCount] = useState(0);
   const [loading, setLoading] = useState(true);
   // Morning deep check 2026-12-01 (M5): a failed fetch is not "no
   // listings match" — a network blip used to show the empty state.
@@ -42,33 +47,78 @@ export default function Search({ verification }) {
 
   useEffect(() => {
     let cancelled = false;
+    // Night deep check 2026-12-03: ~15s ceiling (Checkout's
+    // pattern) — a hung fetch used to sit on "Loading…" for ever
+    // with no retry. The timer reports a load failure; a late fetch
+    // still heals the page when it lands.
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) {
+        setLoadFailed(true);
+        setAll([]);
+        setMainCount(0);
+        setLoading(false);
+      }
+    }, 15000);
     // Milestone 20 (APP-16): capped at 200 rows — the page never
     // needs more than a screenful of candidates to filter and sort.
     // Morning deep check 2026-12-01 (M5): the checked fetch tells
     // a failed read apart from "no listings" — the old .catch set
     // the list to [], so a network blip rendered "No listings
     // match yet".
-    fetchActiveListingsChecked(200)
-      .then(({ rows, failed }) => {
-        if (!cancelled) {
-          if (failed) {
-            setLoadFailed(true);
-            setAll([]);
-          } else {
-            setLoadFailed(false);
-            setAll(rows);
-          }
+    // Morning deep check 2026-12-03: the boosted fetch used to run
+    // nested inside the main fetch's .then, so first paint waited
+    // on two sequential round-trips. Both fetches now start in
+    // parallel and merge the same way as before. Failure semantics
+    // are unchanged: a failed MAIN fetch is a load failure, a
+    // failed boosted fetch just shows the main rows (best-effort,
+    // never blanks the page), and loading clears only after both
+    // have settled.
+    Promise.all([
+      fetchActiveListingsChecked(200),
+      fetchBoostedListingsChecked(200).catch(() => ({ rows: [], failed: true })),
+    ])
+      .then(([main, boosted]) => {
+        clearTimeout(loadTimer);
+        if (cancelled) return;
+        if (main.failed) {
+          setLoadFailed(true);
+          setAll([]);
+          setMainCount(0);
           setLoading(false);
+          return;
         }
+        setMainCount(main.rows.length);
+        // Night deep check 2026-12-02: merge in live boosts older
+        // than the 200-row window — without this a boosted listing
+        // past the window never appeared anywhere for its whole
+        // boost. Best-effort: a failed boosted fetch is logged by
+        // the fetcher (dbError) and the page just shows the main
+        // rows — it never blanks the page or reports a load failure
+        // for the boosts alone.
+        const rows = main.rows;
+        const seen = new Set(rows.map((r) => r.id));
+        const merged = [...rows];
+        for (const b of boosted.rows || []) {
+          if (!seen.has(b.id)) {
+            seen.add(b.id);
+            merged.push(b);
+          }
+        }
+        setLoadFailed(false);
+        setAll(merged);
+        setLoading(false);
       })
       .catch(() => {
+        clearTimeout(loadTimer);
         if (!cancelled) {
           setLoadFailed(true);
           setAll([]);
+          setMainCount(0);
           setLoading(false);
         }
       });
     return () => {
+      clearTimeout(loadTimer);
       cancelled = true;
     };
   }, [retryTick]);
@@ -155,7 +205,7 @@ export default function Search({ verification }) {
         </select>
         <select value={state} onChange={(e) => setState(e.target.value)} className={inputCls}>
           <option value="">Any state</option>
-          {STATES.map((s) => (
+          {NIGERIAN_STATES.map((s) => (
             <option key={s}>{s}</option>
           ))}
         </select>
@@ -185,7 +235,7 @@ export default function Search({ verification }) {
             {/* Morning deep check 2026-12-01 (m18): the count comes
                 from a fetch capped at 200 rows — say so when the cap
                 is hit, or the count reads as the whole marketplace. */}
-            {!loading && all.length === 200 ? " — from the first 200 listings" : ""}
+            {!loading && mainCount === 200 ? " — from the first 200 listings" : ""}
           </p>
         ) : null}
         {priceRangeBad ? (
@@ -214,7 +264,19 @@ export default function Search({ verification }) {
           title="Could not load listings"
           body="Check your connection and try again — the listings are still there."
           action={
-            <PrimaryButton onClick={() => setRetryTick((t) => t + 1)}>Try again</PrimaryButton>
+            <PrimaryButton
+              onClick={() => {
+                // Morning deep check 2026-12-03: the retry only
+                // bumped retryTick, so the failure card stayed on
+                // screen with no feedback while the retry ran —
+                // same pattern as Home.jsx / Chat.jsx.
+                setLoading(true);
+                setLoadFailed(false);
+                setRetryTick((t) => t + 1);
+              }}
+            >
+              Try again
+            </PrimaryButton>
           }
         />
       ) : !loading && results.length === 0 ? (

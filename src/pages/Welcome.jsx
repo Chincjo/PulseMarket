@@ -47,7 +47,7 @@ export default function Welcome() {
       </div>
 
       {!configured ? (
-        <p className="mt-6 w-full max-w-sm rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p className="mt-6 w-full max-w-sm rounded-2xl bg-brown-soft p-3 text-sm text-brown-dark">
           Student accounts are being switched on right now — please check back
           shortly.
         </p>

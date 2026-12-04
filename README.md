@@ -1,6 +1,6 @@
 # PulseMarket
 
-Buy and sell safely with verified students at universities across Nigeria.
+Buy and sell safely with verified students at universities around the world.
 
 Your money stays on hold until you meet, inspect and approve. Cash face-to-face
 deals have no fees. Held payments carry a small buyer fee and release only
@@ -10,7 +10,7 @@ after the buyer confirms with photo and video.
 
 - React + Vite + Tailwind CSS, mobile-first
 - Supabase (free tier) for accounts (email + Google), database and storage
-- Paystack (test mode until live keys are added after activation)
+- Manual escrow: buyers transfer to the PulseMarket account and the team holds the money until the buyer confirms (Paystack activation was refused — no payment provider in the app)
 
 ## Accounts (Milestone 2)
 

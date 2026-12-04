@@ -107,7 +107,9 @@ export default function ListingDetail() {
     if (!listing?.seller_id) return;
     let cancelled = false;
     // A failed rating read must not leave an unhandled rejection —
-    // the card just falls back to "No ratings yet".
+    // Morning deep check 2026-12-03: fetchSellerRating returns
+    // null on a failed read now (not {0,0}), so the card hides the
+    // rating line instead of claiming "No ratings yet".
     fetchSellerRating(listing.seller_id)
       .then((r) => {
         if (!cancelled) setSellerRating(r);
@@ -150,6 +152,17 @@ export default function ListingDetail() {
 
   useEffect(() => {
     let cancelled = false;
+    // Night deep check 2026-12-03: ~15s ceiling (Checkout's
+    // pattern) — a hung fetch used to sit on "Loading…" for ever
+    // with no retry. The timer reports a load failure; a late fetch
+    // still heals the page when it lands.
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) {
+        setListing(null);
+        setLoadFailed(true);
+        setLoading(false);
+      }
+    }, 15000);
     setLoading(true);
     // A new listing starts at its first photo: without this, viewing
     // photo 3 of one listing then opening another kept the old index
@@ -161,6 +174,7 @@ export default function ListingDetail() {
     // longer available".
     fetchListingChecked(id)
       .then(({ row, failed }) => {
+        clearTimeout(loadTimer);
         if (cancelled) return;
         if (failed) {
           setListing(null);
@@ -177,6 +191,7 @@ export default function ListingDetail() {
         }
       })
       .catch(() => {
+        clearTimeout(loadTimer);
         if (!cancelled) {
           setListing(null);
           setLoadFailed(true);
@@ -200,6 +215,7 @@ export default function ListingDetail() {
         .catch(() => {});
     }
     return () => {
+      clearTimeout(loadTimer);
       cancelled = true;
     };
   }, [id, user, retryTick]);
@@ -239,7 +255,12 @@ export default function ListingDetail() {
     setError("");
     try {
       const updated = await boostListing(id, amount);
-      setListing(updated);
+      // Morning deep check 2026-12-04: boostListing returns { id }
+      // alone when the follow-up re-read fails (network blip after a
+      // successful boost) — replacing the listing with it blanked the
+      // title/price and showed a wrong "Reserved" badge. Merge into
+      // the listing we already have instead.
+      setListing((prev) => (prev ? { ...prev, ...updated } : updated));
       setShowBoost(false);
       // Milestone 20 (M-2): when the RPC path ran, the boost is
       // only REQUESTED — the team confirms payment first — so show
@@ -501,7 +522,7 @@ export default function ListingDetail() {
             {listing.university ? `${listing.university} · ` : ""}
             {listing.state} · {listingCountry}
           </p>
-          {sellerRating && sellerRating.count > 0 ? (
+          {sellerRating === null ? null : sellerRating.count > 0 ? (
             <p className="text-sm font-semibold text-brown">
               ★ {sellerRating.average} · {sellerRating.count} rating{sellerRating.count === 1 ? "" : "s"}
             </p>
@@ -644,6 +665,12 @@ export default function ListingDetail() {
               onSave={async (patch) => {
                 const updated = await updateListing(id, patch);
                 setListing(updated);
+                // Morning deep check 2026-12-03: an edit that
+                // shrinks the photo list left the old photo index
+                // standing, so the main image read
+                // photos[photo] past the end and broke. Back to
+                // the first photo, like the load effect does.
+                setPhoto(0);
                 setEditing(false);
                 setNotice("Your listing was updated.");
               }}
@@ -654,12 +681,25 @@ export default function ListingDetail() {
               <GhostButton onClick={doDuplicate} disabled={duplicating}>
                 {duplicating ? "Duplicating…" : "Duplicate"}
               </GhostButton>
+              {/* Night deep check 2026-12-02: "Mark sold" on an
+                  active listing was a dead button — the DB trigger
+                  (milestone-29.sql) refuses active→sold ("An active
+                  listing can only be reserved"), so the tap always
+                  failed. Reserved→sold IS trigger-allowed, so the
+                  button lives on reserved listings instead. */}
               {listing.status === "active" ? (
+                <GhostButton disabled={statusBusy} onClick={() => setStatus("reserved")}>Mark reserved</GhostButton>
+              ) : listing.status === "reserved" ? (
                 <>
-                  <GhostButton disabled={statusBusy} onClick={() => setStatus("reserved")}>Mark reserved</GhostButton>
                   <GhostButton disabled={statusBusy} onClick={() => setStatus("sold")}>Mark sold</GhostButton>
+                  <GhostButton disabled={statusBusy} onClick={doReactivate}>Back to active</GhostButton>
                 </>
-              ) : (
+              ) : listing.status === "sold" ? null : (
+                // Morning deep check 2026-12-04: "sold" is terminal
+                // (the M29 trigger refuses any status change on a
+                // sold listing) — no "Back to active" on sold
+                // listings; the tap used to fail with a raw error.
+                // reactivateListing also refuses sold plainly.
                 <GhostButton disabled={statusBusy} onClick={doReactivate}>Back to active</GhostButton>
               )}
               <GhostButton disabled={statusBusy} onClick={doDelete}>
@@ -705,17 +745,27 @@ export default function ListingDetail() {
                   </button>
                 ))}
                 <p className="text-xs text-neutral-500">
-                  Boost payment is demo for now — no real money moves until
-                  real payments go live. Your boost still applies.
+                  Pay the boost fee by hand — the PulseMarket team confirms
+                  it arrived, then your boost applies.
                 </p>
                 <button onClick={() => setShowBoost(false)} className="text-sm text-neutral-500 underline">
                   Cancel
                 </button>
               </div>
+            ) : boosted ? (
+              // Night deep check 2026-12-03: "Extend boost" was a dead
+              // button — purchase_boost() refuses while a boost is
+              // live, so the tap always failed. Offer nothing while
+              // boosted; the "Boosted until" line above already says
+              // when it ends. A real extension is a product decision
+              // for Richard, not a bug fix.
+              <p className="mt-3 text-sm text-neutral-500">
+                Your boost is live — buy a new boost once it ends.
+              </p>
             ) : (
               <div className="mt-3">
                 <PrimaryButton onClick={() => setShowBoost(true)}>
-                  {boosted ? "Extend boost" : "Boost this listing"}
+                  Boost this listing
                 </PrimaryButton>
               </div>
             )}

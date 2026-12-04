@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
 import Home from "./pages/Home.jsx";
@@ -25,7 +25,7 @@ import SignIn from "./pages/SignIn.jsx";
 import ListingDetail from "./pages/ListingDetail.jsx";
 import { Logo } from "./components/ui.jsx";
 import { getSettings, getVerification, saveVerification } from "./lib/store";
-import { fetchVerificationRow, saveVerificationRow } from "./lib/listings";
+import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
 import { fetchUnreadCount } from "./lib/notifications";
 import { runAutoReleaseCheck, runReservationExpirySweep } from "./lib/autoRelease";
 import { AuthProvider, useAuth } from "./lib/auth";
@@ -89,6 +89,16 @@ function Shell() {
   // needs to run while the tab is hidden.
   const autoReleaseRunning = useRef(false);
   const reservationSweepRunning = useRef(false);
+  // Morning deep check 2026-12-02: first-check tracking for the
+  // silent background re-checks — the loading screen must only show
+  // for the FIRST server check of a sign-in. Background re-checks
+  // (focus / visible / online / 30 min) run silently; the old code
+  // set verifying=true on every run, so clicking back into the
+  // window blanked the whole app to "Loading PulseMarket…" and
+  // discarded in-progress page state (a half-typed Sell form, a
+  // chat draft).
+  const verifyUserRef = useRef(null);
+  const verifyDoneRef = useRef(false);
 
   useEffect(() => {
     applyAppearance(getSettings());
@@ -138,22 +148,56 @@ function Shell() {
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    setVerifying(true);
+    // First server check for this signer shows the loading screen;
+    // later re-checks are silent background guards (see the refs
+    // above). A first check cancelled mid-flight leaves the refs
+    // untouched, so the next run is still a "first" check and the
+    // loading screen is not lost.
+    const isFirstCheck = verifyUserRef.current !== user.id || !verifyDoneRef.current;
+    if (isFirstCheck) setVerifying(true);
     setVerifyTimedOut(false);
-    // Milestone 20 (APP-16): ~15s ceiling on the server check. If
-    // it fires, the loading screen gives way to the retry screen
-    // below; if the check lands afterwards anyway, it clears the
-    // timeout flag and the app opens normally.
-    const timer = setTimeout(() => {
-      if (!cancelled) {
-        setVerifyTimedOut(true);
-        setVerifying(false);
-      }
-    }, 15000);
+    // Milestone 20 (APP-16): ~15s ceiling on the FIRST server check
+    // only. A background re-check that hangs must never pop the
+    // retry screen over the open app — it just retries on the next
+    // trigger (focus / visible / online / 30 min).
+    let timer = null;
+    if (isFirstCheck) {
+      timer = setTimeout(() => {
+        if (!cancelled) {
+          setVerifyTimedOut(true);
+          setVerifying(false);
+        }
+      }, 15000);
+    }
     (async () => {
       try {
-        const row = await fetchVerificationRow(user.id).catch(() => null);
+        // Morning deep check 2026-12-02: the plain read collapses
+        // a FAILED read and "no row" into null, so a transient
+        // failure used to enter the push-up path below — and a
+        // failed push-up then wiped a legit device copy. A failed
+        // first read keeps the device copy as the fallback and the
+        // next re-check retries.
+        const checked = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
         if (cancelled) return;
+        if (checked.failed) {
+          // Night deep check 2026-12-02: a failed first read keeps
+          // the device copy as the fallback — but only when the
+          // copy belongs to THIS signer. On a shared phone the
+          // copy may be the previous student's (or from before
+          // userId was stored, so unproven): keeping it would open
+          // the full app on their university, student ID and invite
+          // code. Drop a foreign or unproven copy from state and
+          // storage, same as the push-up path below; the signer
+          // re-submits through Verify.
+          const local = getVerification();
+          if (local && local.userId !== user.id) {
+            saveVerification(null);
+            setVerification(null);
+          }
+          setVerifyTimedOut(false);
+          return;
+        }
+        const row = checked.row;
         if (row) {
           const rec = { ...row, email: user.email };
           setVerification(rec);
@@ -186,23 +230,38 @@ function Shell() {
         // a university (student) OR an ordinary account type.
         if (local?.university || local?.accountType === "ordinary") {
           if (local.userId === user.id) {
-            await saveVerificationRow(user.id, local).catch(() => false);
-            const fresh = await fetchVerificationRow(user.id).catch(() => null);
-            if (!cancelled && fresh) {
-              const rec = { ...fresh, email: user.email };
+            // Morning deep check 2026-12-02: the save result used
+            // to be discarded, so a FAILED push-up (transient
+            // network / RLS error) followed by an empty re-read
+            // wiped a legit approved device copy while "online".
+            // Only clear the copy when the save SUCCEEDED and the
+            // re-read is still empty; a failed save keeps the copy
+            // as the fallback and the next re-check retries.
+            const saved = await saveVerificationRow(user.id, local).catch(() => false);
+            // Night deep check 2026-12-02: the re-read used to be
+            // the unchecked fetch, which collapses a FAILED read
+            // and "no row" into null — so a failed re-read after a
+            // successful save wiped a legit device copy while
+            // "online". Use the checked read: only clear the copy
+            // when the read SUCCEEDED and still found no row; a
+            // failed re-read keeps the copy as the fallback, as
+            // the failed-first-read path above does.
+            const fresh = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
+            if (!cancelled && fresh.row) {
+              const rec = { ...fresh.row, email: user.email };
               setVerification(rec);
               saveVerification(rec);
               setVerifyTimedOut(false);
-            } else if (!cancelled && !fresh && navigator.onLine !== false) {
+            } else if (!cancelled && !fresh.row && !fresh.failed && navigator.onLine !== false && saved) {
               // Night deep check 2026-12-01 (MAJOR-2): the push-up
-              // did not leave a server row behind — the save failed
-              // or the re-read found nothing — while the browser is
-              // online, so the server has answered and there is
-              // still no row: the device copy is stale or forged and
-              // must not keep the app open. Clear it (state and
-              // storage). Offline, the copy stays as the fallback,
-              // as before — a dead connection must never lock a
-              // verified student out.
+              // did not leave a server row behind — the save
+              // succeeded but the re-read found nothing — while the
+              // browser is online, so the server has answered and
+              // there is still no row: the device copy is stale or
+              // forged and must not keep the app open. Clear it
+              // (state and storage). Offline, the copy stays as the
+              // fallback, as before — a dead connection must never
+              // lock a verified student out.
               saveVerification(null);
               setVerification(null);
               setVerifyTimedOut(false);
@@ -235,14 +294,16 @@ function Shell() {
         }
       } finally {
         if (!cancelled) {
-          clearTimeout(timer);
-          setVerifying(false);
+          if (timer) clearTimeout(timer);
+          verifyUserRef.current = user.id;
+          verifyDoneRef.current = true;
+          if (isFirstCheck) setVerifying(false);
         }
       }
     })();
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     };
   }, [user, verifyNonce]);
 
@@ -324,6 +385,12 @@ function Shell() {
   // ~15s — usually a bad connection. Offer a retry instead of
   // leaving the student on the loading screen for ever.
   if (user && verifyTimedOut) {
+    // Morning deep check 2026-12-02: a hung check used to leave
+    // the retry screen as the only way out — a verified student
+    // with a dead connection could not continue with their approved
+    // device copy. Offer it; the next background re-check corrects
+    // it if the server disagrees.
+    const deviceCopy = getVerification();
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
         <Logo size={56} />
@@ -337,6 +404,24 @@ function Shell() {
         >
           Try again
         </button>
+        {/* Night deep check 2026-12-02: only offer the device copy
+            when it belongs to THIS signer. On a shared phone the
+            copy may be the previous student's — offering it would
+            open the full app on their university, student ID and
+            invite code until a later re-check corrects it. A copy
+            with no userId is unproven, so it is not offered either
+            (same M22 rule as the push-up path). */}
+        {deviceCopy?.status === "approved" && deviceCopy?.userId === user.id ? (
+          <button
+            onClick={() => {
+              setVerification(deviceCopy);
+              setVerifyTimedOut(false);
+            }}
+            className="rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-200"
+          >
+            Continue with this device's verification
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -515,8 +600,46 @@ function Shell() {
 export default function App() {
   return (
     <AuthProvider>
-      <Shell />
+      <ErrorBoundary>
+        <Shell />
+      </ErrorBoundary>
       <Analytics />
     </AuthProvider>
   );
+}
+
+// Morning deep check 2026-12-02: any render throw anywhere used to
+// whitescreen the app with no recovery UI and no retry. Catch it
+// and offer a reload — listings and orders are safe on the server.
+class ErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(err) {
+    console.error("[PulseMarket] render error:", err);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
+          <Logo size={56} />
+          <p className="text-sm font-semibold">Something went wrong</p>
+          <p className="max-w-sm text-sm text-neutral-500">
+            PulseMarket hit an unexpected problem. Your listings and orders are safe on the server — reloading usually fixes it.
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            className="rounded-full bg-brown px-4 py-2 text-sm font-semibold text-white"
+          >
+            Reload PulseMarket
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }

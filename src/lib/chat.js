@@ -208,7 +208,13 @@ export async function hasOpenOrderForConversation(conversationId, userId) {
     .limit(1);
   if (error) {
     dbError(error, "check open order for chat");
-    return false;
+    // Morning deep check 2026-12-04: this used to fail closed to
+    // `false`, so a blip lost the plain-message exemption in
+    // verificationGateRefusal and a buyer/seller with a live order
+    // got "This student is no longer verified…" when the real cause
+    // was the failed check. Null means "could not tell" — the caller
+    // must not treat it as "no open order".
+    return null;
   }
   return (data || []).length > 0;
 }
@@ -242,25 +248,39 @@ async function verificationGateRefusal(
   const otherId =
     conv.buyer_id === userId ? conv.seller_id : conv.buyer_id;
   if (!otherId || otherId === userId) return null;
-  if (plainMessage && (await hasOpenOrderForConversation(conversationId, userId))) {
-    return null;
+  // Morning deep check 2026-12-04: hasOpenOrderForConversation now
+  // returns null when it cannot tell (failed read) instead of false
+  // — see there. When it cannot tell, any refusal below may be
+  // wrong (the plain-message exemption could have applied), so
+  // refuse with a connection message instead of a gate refusal: the
+  // user retries instead of thinking the other side lost
+  // verification.
+  let openOrderUnknown = false;
+  if (plainMessage) {
+    const openOrder = await hasOpenOrderForConversation(conversationId, userId);
+    if (openOrder === true) return null;
+    if (openOrder === null) openOrderUnknown = true;
   }
+  const refuse = (msg) =>
+    openOrderUnknown
+      ? "Could not check your order — check your connection and try again."
+      : msg;
   const mine = await fetchVerification(userId);
   if (!mine) {
-    return "Only verified students can chat. Get verified first.";
+    return refuse("Only verified students can chat. Get verified first.");
   }
   if (mine.status === "rejected") {
-    return "Your verification was not approved — submit it again with clear ID photos to chat.";
+    return refuse("Your verification was not approved — submit it again with clear ID photos to chat.");
   }
   if (mine.status !== "approved") {
-    return "Your verification is under review — you can chat once the team approves it.";
+    return refuse("Your verification is under review — you can chat once the team approves it.");
   }
   if (mine.flagged) {
-    return "Your account is under review — contact support before starting a new chat.";
+    return refuse("Your account is under review — contact support before starting a new chat.");
   }
   const others = await fetchParticipantsVerified([otherId]);
   if (otherId in others && others[otherId] !== true) {
-    return "This student is no longer verified — new messages, offers and meetups are paused for this chat.";
+    return refuse("This student is no longer verified — new messages, offers and meetups are paused for this chat.");
   }
   return null;
 }
@@ -658,7 +678,12 @@ export async function fetchMessagesChecked(conversationId, { before } = {}) {
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Morning deep check 2026-12-04: id tiebreak, same fix as
+    // fetchMyEvidence / fetchMyOrders on 2026-12-03 — rows stamped
+    // in the same instant could otherwise repeat or be skipped
+    // across pages (the `lte` cursor + dedupe only covers one page).
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(500);
   if (error) {
@@ -742,10 +767,14 @@ async function insertMessage(conversationId, row) {
   lastSendAt = Date.now();
   lastGateError = "";
   // Keep the conversation list ordered by the latest message.
-  await supabase
+  // Morning deep check 2026-12-02: a failed update used to be
+  // swallowed silently, leaving the chat list stale with no signal.
+  // The message itself already landed, so this only logs.
+  const { error: bumpError } = await supabase
     .from("conversations")
     .update({ last_message_at: new Date().toISOString() })
     .eq("id", conversationId);
+  if (bumpError) dbError(bumpError, "bump conversation last_message_at");
   return data;
 }
 
@@ -910,18 +939,57 @@ export async function sendOffer(conversationId, amount) {
   return sent;
 }
 
+// Night deep check 2026-12-02: offers never expired, so a stale
+// offer bound the seller after a price rise — a ₦40,000 offer on a
+// ₦50,000 item accepted after the price went to ₦55,000 set an
+// agreed price the seller had already withdrawn. An offer older
+// than this many days can no longer be ACCEPTED (declining a stale
+// offer is harmless and stays allowed). 7 days is the night-check
+// default — Richard can change it.
+const OFFER_EXPIRY_DAYS = 7;
+export { OFFER_EXPIRY_DAYS };
+
 // Accepting an offer sets conversations.agreed_price to the offer amount.
 export async function respondOffer(messageId, decision) {
   if (!supabase || !messageId) return false;
   if (decision !== "accepted" && decision !== "declined") return false;
   const { data: msg, error: fetchError } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, offer_amount, offer_status")
+    .select("id, conversation_id, sender_id, offer_amount, offer_status, created_at")
     .eq("id", messageId)
     .maybeSingle();
   if (fetchError || !msg || msg.offer_status !== "pending") {
-    if (fetchError) dbError(fetchError, "fetch offer");
+    // Night deep check 2026-12-02: a failed offer read set no
+    // reason, so the page could only show a generic "Could not
+    // update the offer" — the student had no idea it was the
+    // connection. Keep the reason like the other branches do.
+    if (fetchError) {
+      lastGateError = "Could not check this offer — check your connection and try again.";
+      dbError(fetchError, "fetch offer");
+    }
+    // Morning deep check 2026-12-02: an already-answered offer
+    // returned false with no reason, so the caller could only show
+    // a generic failure. Keep the reason like the legacy path does.
+    else if (msg) lastGateError = "This offer was already answered.";
+    // Morning deep check 2026-12-03: a missing offer row kept no
+    // reason at all, so the page could only show a generic
+    // failure. The offer is gone — say so plainly.
+    else lastGateError = "This offer no longer exists.";
     return false;
+  }
+  // Night deep check 2026-12-02: an offer older than
+  // OFFER_EXPIRY_DAYS can no longer be accepted — the price it was
+  // made against may have moved since, and the seller should not be
+  // bound to a withdrawn discount. A failed or missing created_at
+  // fails open (the offer stays answerable): only a confirmed old
+  // offer is refused. Declines stay allowed.
+  if (decision === "accepted" && msg.created_at) {
+    const ageMs = Date.now() - new Date(msg.created_at).getTime();
+    if (Number.isFinite(ageMs) && ageMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000) {
+      lastGateError = "This offer is over 7 days old — ask for a fresh offer.";
+      dbError(lastGateError, "respond to offer");
+      return false;
+    }
   }
   // Never even send the update for your own offer: the database
   // trigger refuses self-accepts, but the app should not ask it to.
@@ -1272,6 +1340,64 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
     lastGateError = gateRefusal;
     return dbError(gateRefusal, "schedule pickup");
   }
+  // Morning deep check 2026-12-03: this validated the spot, date,
+  // participation, blocks and verification but never read the
+  // listing — a meetup could be planned for a reserved or sold
+  // item. Refuse it in the same words as sendOffer's refusal for a
+  // non-active listing. A failed listing read fails CLOSED here
+  // (there is no DB backstop for this check): the student retries
+  // instead of planning a meetup for an item they cannot buy.
+  if (conv.listing_id) {
+    const { data: listingRow, error: listingError } = await supabase
+      .from("listings")
+      .select("status")
+      .eq("id", conv.listing_id)
+      .maybeSingle();
+    // Night deep check 2026-12-03: a deleted listing and a failed
+    // read are different — the first can never be fixed by retrying,
+    // so say so instead of sending the user round in a loop.
+    if (listingError) {
+      lastGateError = "Could not check the item — try again.";
+      return dbError(lastGateError, "schedule pickup");
+    }
+    if (!listingRow) {
+      lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
+      return dbError(lastGateError, "schedule pickup");
+    }
+    if (listingRow.status && listingRow.status !== "active") {
+      lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
+      return dbError(lastGateError, "schedule pickup");
+    }
+  } else {
+    lastGateError = "Could not check the item — try again.";
+    return dbError(lastGateError, "schedule pickup");
+  }
+  // Morning deep check 2026-12-02: every tap inserted a ticket, so
+  // the same spot/date/time could be scheduled repeatedly (and the
+  // read side caps at 100 rows, pushing older plans out of view).
+  // Refuse an identical scheduled ticket for this chat — the
+  // existing one is returned, so the page keeps working.
+  // Night deep check 2026-12-02: the duplicate check used to
+  // ignore its own error, so a failed read proceeded to insert a
+  // duplicate ticket. Fail closed: a read that errors refuses the
+  // save with a reason, like the duplicate branch below.
+  const { data: existing, error: existingError } = await supabase
+    .from("pickup_tickets")
+    .select("id")
+    .eq("conversation_id", conversationId)
+    .eq("meetup_spot", spot)
+    .eq("date", date)
+    .eq("time", time)
+    .eq("status", "scheduled")
+    .limit(1);
+  if (existingError) {
+    lastGateError = "Could not check whether this meetup is already planned — check your connection and try again.";
+    return dbError("Could not check whether this meetup is already planned — check your connection and try again.", "schedule pickup");
+  }
+  if ((existing || []).length > 0) {
+    lastGateError = "That meetup is already planned for this chat.";
+    return dbError("That meetup is already planned for this chat.", "schedule pickup");
+  }
   const { data, error } = await supabase
     .from("pickup_tickets")
     .insert({
@@ -1284,8 +1410,68 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
     .select()
     .single();
   if (error) {
+    // Morning deep check 2026-12-03: the cross-device race loser
+    // hits the milestone-33 §2 unique index (one scheduled pickup
+    // per chat/spot/date/time) and comes back as 23505 — map it to
+    // the plain "already planned" reason instead of the generic
+    // "Could not save the pickup" the page would otherwise show.
+    if (error.code === "23505") {
+      lastGateError = "That meetup is already planned for this chat.";
+      return dbError("That meetup is already planned for this chat.", "schedule pickup");
+    }
     dbError(error, "schedule pickup");
     return null;
+  }
+  lastGateError = "";
+  return data;
+}
+
+// Night deep check 2026-12-02: there was no way to cancel a
+// planned meetup — schedulePickup only inserts, and the page had no
+// cancel path. Fail closed: the ticket read, the participation
+// check and the status check all throw with a plain reason instead
+// of letting a bad cancel through. Only a "scheduled" ticket can be
+// cancelled; a cancelled ticket stays in the list (status shown).
+// The M23 pm_validate_pickup_update trigger runs the participation
+// check before its status-only early return, and the "Participants
+// update pickup tickets" RLS policy allows the update, so this
+// status-only change passes server-side too.
+export async function cancelPickupTicket(ticketId) {
+  if (!supabase || !ticketId) throw new Error("Meetup not found.");
+  const { data: ticket, error: ticketError } = await supabase
+    .from("pickup_tickets")
+    .select("id, conversation_id, status")
+    .eq("id", ticketId)
+    .maybeSingle();
+  if (ticketError) {
+    lastGateError = "Could not check this meetup — try again.";
+    dbError(ticketError, "cancel pickup ticket");
+    throw new Error("Could not check this meetup — try again.");
+  }
+  if (!ticket) {
+    lastGateError = "Meetup not found.";
+    throw new Error("Meetup not found.");
+  }
+  if (ticket.status !== "scheduled") {
+    lastGateError = `This meetup is already ${ticket.status}.`;
+    throw new Error(`This meetup is already ${ticket.status}.`);
+  }
+  const me = await currentUserId();
+  const conv = await fetchConversation(ticket.conversation_id);
+  if (!me || !conv || (conv.buyer_id !== me && conv.seller_id !== me)) {
+    lastGateError = "You are not part of this chat.";
+    throw new Error("You are not part of this chat.");
+  }
+  const { data, error } = await supabase
+    .from("pickup_tickets")
+    .update({ status: "cancelled" })
+    .eq("id", ticketId)
+    .select()
+    .single();
+  if (error) {
+    lastGateError = "Could not cancel this meetup — try again.";
+    dbError(error, "cancel pickup ticket");
+    throw new Error("Could not cancel this meetup — try again.");
   }
   lastGateError = "";
   return data;
@@ -1333,6 +1519,10 @@ export async function blockUser(blockerId, blockedId) {
     .from("blocked_users")
     .insert({ blocker_id: blockerId, blocked_id: blockedId });
   if (error) {
+    // Morning deep check 2026-12-02: a duplicate insert hits the
+    // unique key (23505) and used to report failure even though the
+    // block is already in place — same treatment as setWatchlisted.
+    if (error.code === "23505") return true;
     dbError(error, "block user");
     return false;
   }

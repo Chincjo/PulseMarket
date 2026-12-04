@@ -201,7 +201,10 @@ export default function Wallet() {
       >
         Withdraw
       </PrimaryButton>
-      {!hasAnyAvailable && (
+      {/* Night deep check 2026-12-03: when the wallet read itself
+          failed, the seller may well have available money — the
+          note claimed they had none. Hide it until the wallet loads. */}
+      {!hasAnyAvailable && !balanceFailed && (
         <p className="text-center text-xs text-neutral-500">
           Withdraw opens once you have available money.
         </p>

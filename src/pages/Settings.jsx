@@ -32,7 +32,6 @@ export default function Settings({ applyAppearance }) {
   const [settings, setSettings] = useState(getSettings());
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const [cleared, setCleared] = useState(false);
   const [blockedCount, setBlockedCount] = useState(null);
   // Server-side notification prefs (Milestone 19): one toggle per
   // notification kind, stored on the account and enforced inside
@@ -245,7 +244,10 @@ export default function Settings({ applyAppearance }) {
           </span>
           <input
             type="checkbox"
-            checked={settings.notifications?.priceDrops !== false}
+            // Morning deep check 2026-12-04: this used to render ON
+            // (`!== false`) for a feature that does not exist yet —
+            // "coming soon" must not look switched on.
+            checked={settings.notifications?.priceDrops === true}
             onChange={() => toggleNotif("priceDrops")}
             disabled
             className="h-5 w-5 accent-[#7d5027] disabled:opacity-40"
@@ -297,7 +299,10 @@ export default function Settings({ applyAppearance }) {
           onClick={async () => {
             if (window.confirm("Clear all PulseMarket data on this device (drafts, settings, verification)?")) {
               Object.keys(localStorage).filter((k) => k.startsWith("pm-")).forEach((k) => localStorage.removeItem(k));
-              setCleared(true);
+              // Morning deep check 2026-12-04: the "Your data was
+              // cleared" line used to be set here and never painted —
+              // signOut + reload happen immediately after. The reload
+              // itself is the confirmation; no message is rendered.
               // Milestone 20 (APP-16): clearing must actually sign
               // the student out and reload — the old code only wiped
               // the device copy, so the session stayed live and the
@@ -314,7 +319,6 @@ export default function Settings({ applyAppearance }) {
         >
           Clear my data
         </button>
-        {cleared ? <p className="text-sm text-neutral-500">Your data on this device was cleared.</p> : null}
       </section>
 
       <section className="space-y-2 text-sm text-neutral-500">

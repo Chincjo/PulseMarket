@@ -12,8 +12,10 @@ import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/
 import { formatMoney } from "../lib/fees";
 import {
   MAX_MESSAGE_LENGTH,
+  OFFER_EXPIRY_DAYS,
   QUICK_REPLIES,
   blockUser,
+  cancelPickupTicket,
   fetchBlockedIdsChecked,
   fetchConversation,
   fetchConversationChecked,
@@ -67,6 +69,15 @@ export default function ChatThread({ verification }) {
   // two apart so a failure gets a retry instead of a dead end.
   const [loadFailed, setLoadFailed] = useState(false);
   const [messagesError, setMessagesError] = useState("");
+  // Night deep check 2026-12-03: the inline messages retry used to
+  // give no feedback while it re-ran — the error note just sat
+  // there. Retrying… shows until the read settles.
+  const [messagesRetrying, setMessagesRetrying] = useState(false);
+  // Night deep check 2026-12-03: the offer-expiry display needs the
+  // current time, but Date.now() in render trips the purity lint
+  // (and re-renders unpredictably). The clock lives in state and
+  // refreshes on every load/poll below; the render only reads it.
+  const [nowMs, setNowMs] = useState(0);
   // Re-run the load effect (retry button below).
   const [retryTick, setRetryTick] = useState(0);
   const [draft, setDraft] = useState("");
@@ -80,6 +91,7 @@ export default function ChatThread({ verification }) {
   const [sending, setSending] = useState(false);
   const [respondingId, setRespondingId] = useState(null);
   const [savingPickup, setSavingPickup] = useState(false);
+  const [cancellingTicketId, setCancellingTicketId] = useState(null);
   const [blocking, setBlocking] = useState(false);
   // Night deep check 2026-11-29: ordinary (non-student) users get
   // the generic meetup spots, not the campus ones. The spot resets
@@ -109,6 +121,10 @@ export default function ChatThread({ verification }) {
   // Night deep check 2026-12-01: same synchronous guard for
   // handleBlock — see item 10, same pattern as sendRef above.
   const blockRef = useRef(false);
+  // Night deep check 2026-12-02: same synchronous guard for
+  // handleCancelTicket — a double-tap must not cancel the same
+  // meetup twice (same pattern as sendRef above).
+  const cancelRef = useRef(false);
 
   const isParticipant =
     conversation &&
@@ -125,9 +141,25 @@ export default function ChatThread({ verification }) {
   useEffect(() => {
     if (!user || !id) return;
     let cancelled = false;
+    // Night deep check 2026-12-03: ~15s ceiling on the initial load
+    // (Checkout's pattern) — a hung fetch used to sit on "Loading
+    // chat…" for ever and hold loadRunning, stalling the 10s poll.
+    // The timer frees loadRunning so the retry button can actually
+    // start a fresh load; a late fetch still heals the page.
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) {
+        loadRunning.current = false;
+        setLoadFailed(true);
+        setLoading(false);
+      }
+    }, 15000);
     async function load() {
       if (loadRunning.current) return;
       loadRunning.current = true;
+      // Refresh the render clock (offer-expiry display) on every
+      // load and poll — a failed read still refreshes it, so the
+      // buttons never go stale on a dead connection.
+      setNowMs(Date.now());
       try {
         // Night deep check 2026-12-01: the checked fetch tells a
         // failed read apart from a missing chat — the plain version
@@ -195,7 +227,25 @@ export default function ChatThread({ verification }) {
             setMessagesError("Could not load the messages — check your connection and try again.");
           }
         } finally {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) {
+            setLoading(false);
+            setMessagesRetrying(false);
+          }
+        }
+        // Morning deep check 2026-12-02: mark read FIRST, before the
+        // secondary verification / open-order reads below — those
+        // reads used to run first with no try/catch, so a slow or
+        // hung one delayed markRead, held loadRunning (stalling the
+        // 10s poll) and left unread badges uncleared. Marking read
+        // only needs the fresh messages above.
+        const newestId = msgs.length ? msgs[msgs.length - 1].id : null;
+        // Night deep check 2026-12-01: only mark read when a fresh
+        // messages read actually landed — a failed read leaves msgs
+        // empty, and stamping lastMarkedId with null would mark the
+        // chat read without ever loading it.
+        if (newestId && newestId !== lastMarkedId.current) {
+          lastMarkedId.current = newestId;
+          markRead(id, user.id).catch(() => {});
         }
         // Milestone 19: when the viewer is the BUYER, ask whether
         // the seller is still verified. The check is skipped for
@@ -220,16 +270,8 @@ export default function ChatThread({ verification }) {
           setSellerNoLongerVerified(false);
           setHasOpenOrder(await hasOpenOrderForConversation(id, user.id));
         }
-        const newestId = msgs.length ? msgs[msgs.length - 1].id : null;
-        // Night deep check 2026-12-01: only mark read when a fresh
-        // messages read actually landed — a failed read leaves msgs
-        // empty, and stamping lastMarkedId with null would mark the
-        // chat read without ever loading it.
-        if (newestId && newestId !== lastMarkedId.current) {
-          lastMarkedId.current = newestId;
-          markRead(id, user.id).catch(() => {});
-        }
       } finally {
+        clearTimeout(loadTimer);
         loadRunning.current = false;
       }
     }
@@ -239,6 +281,7 @@ export default function ChatThread({ verification }) {
     }, 10000);
     return () => {
       cancelled = true;
+      clearTimeout(loadTimer);
       clearInterval(timer);
     };
   }, [user, id, retryTick]);
@@ -423,6 +466,27 @@ export default function ChatThread({ verification }) {
     }
   }
 
+  // Night deep check 2026-12-02: a planned meetup could not be
+  // cancelled at all. cancelPickupTicket throws with a plain reason
+  // on failure, so catch it here and show the reason; on success
+  // refresh the ticket in place (the cancelled ticket stays
+  // visible, status shown — it is not removed from the list).
+  async function handleCancelTicket(ticketId) {
+    if (cancellingTicketId || cancelRef.current) return;
+    cancelRef.current = true;
+    setCancellingTicketId(ticketId);
+    setError("");
+    try {
+      const updated = await cancelPickupTicket(ticketId);
+      setTickets((t) => t.map((x) => (x.id === ticketId ? updated : x)));
+    } catch (err) {
+      setError(getLastChatError() || err?.message || "Could not cancel this meetup. Try again.");
+    } finally {
+      cancelRef.current = false;
+      setCancellingTicketId(null);
+    }
+  }
+
   async function handleBlock() {
     if (!otherId || blockRef.current) return;
     if (isBlocked) {
@@ -493,7 +557,19 @@ export default function ChatThread({ verification }) {
           body="Check your connection and try again — the chat is still there."
           action={
             <div className="flex flex-wrap gap-2">
-              <PrimaryButton onClick={() => setRetryTick((t) => t + 1)}>Try again</PrimaryButton>
+              <PrimaryButton
+                onClick={() => {
+                  // Morning deep check 2026-12-03: the retry only
+                  // bumped retryTick, so the failure card stayed on
+                  // screen with no feedback while the retry ran —
+                  // same pattern as Home.jsx / Chat.jsx.
+                  setLoading(true);
+                  setLoadFailed(false);
+                  setRetryTick((t) => t + 1);
+                }}
+              >
+                Try again
+              </PrimaryButton>
               <Link to="/chat">
                 <GhostButton>Back to chats</GhostButton>
               </Link>
@@ -616,10 +692,12 @@ export default function ChatThread({ verification }) {
 
       {/* Morning deep check 2026-12-01 (m8): a failed messages
           read shows a retry note instead of "No messages yet". */}
-      {messagesError ? (
+      {messagesRetrying ? (
+        <p className="text-sm text-neutral-500">Retrying…</p>
+      ) : messagesError ? (
         <p className="text-sm text-neutral-500">
           {messagesError}{" "}
-          <button type="button" className="font-semibold text-brown underline" onClick={() => setRetryTick((t) => t + 1)}>
+          <button type="button" className="font-semibold text-brown underline" onClick={() => { setMessagesError(""); setMessagesRetrying(true); setRetryTick((t) => t + 1); }}>
             Try again
           </button>
         </p>
@@ -638,7 +716,18 @@ export default function ChatThread({ verification }) {
               // Milestone 19: a pending offer cannot be answered
               // once either side is no longer verified — the
               // buttons hide instead of failing on tap.
-              const canRespond = !mine && m.offer_status === "pending" && !sellerNoLongerVerified;
+              // Night deep check 2026-12-02: a blocked student
+              // still saw Accept/Decline — the tap always failed
+              // via respondOffer's block check, so hide them here
+              // like the offer/pickup buttons below already do.
+              // Night deep check 2026-12-03: a pending offer older
+              // than 7 days can no longer be accepted (respondOffer
+              // refuses it, and the server refuses it too once
+              // milestone-35 runs) — hide the buttons instead of
+              // letting the tap fail, and say so below.
+              const offerAgeMs = m.created_at ? nowMs - new Date(m.created_at).getTime() : 0;
+              const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+              const canRespond = !mine && m.offer_status === "pending" && !sellerNoLongerVerified && !isBlocked && !offerExpired;
               return (
                 <div
                   key={m.id}
@@ -670,6 +759,11 @@ export default function ChatThread({ verification }) {
                         Decline
                       </GhostButton>
                     </div>
+                  ) : null}
+                  {m.offer_status === "pending" && offerExpired && !mine ? (
+                    <p className="mt-3 text-sm text-neutral-500">
+                      This offer is over 7 days old — ask for a fresh offer.
+                    </p>
                   ) : null}
                 </div>
               );
@@ -748,7 +842,7 @@ export default function ChatThread({ verification }) {
                 placeholder="e.g. 45000"
               />
             </label>
-            <PrimaryButton type="submit" disabled={sending || isBlocked || sellerNoLongerVerified}>
+            <PrimaryButton type="submit" disabled={sending || !verification || isBlocked || sellerNoLongerVerified}>
               Send offer
             </PrimaryButton>
             <GhostButton type="button" onClick={() => setShowOffer(false)}>
@@ -756,7 +850,7 @@ export default function ChatThread({ verification }) {
             </GhostButton>
           </form>
         ) : (
-          <GhostButton onClick={() => setShowOffer(true)} disabled={isBlocked || sellerNoLongerVerified}>Make an offer</GhostButton>
+          <GhostButton onClick={() => setShowOffer(true)} disabled={!verification || isBlocked || sellerNoLongerVerified}>Make an offer</GhostButton>
         )}
       </div>
 
@@ -764,7 +858,7 @@ export default function ChatThread({ verification }) {
       <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-bold">Schedule pickup</h2>
-          <GhostButton onClick={() => setShowPickup((s) => !s)} disabled={isBlocked || sellerNoLongerVerified}>
+          <GhostButton onClick={() => setShowPickup((s) => !s)} disabled={!verification || isBlocked || sellerNoLongerVerified}>
             {showPickup ? "Close" : "Plan a meetup"}
           </GhostButton>
         </div>
@@ -794,7 +888,7 @@ export default function ChatThread({ verification }) {
                 <input className={inputCls} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
               </label>
             </div>
-            <PrimaryButton type="submit" disabled={savingPickup || isBlocked || sellerNoLongerVerified}>
+            <PrimaryButton type="submit" disabled={savingPickup || !verification || isBlocked || sellerNoLongerVerified}>
               {savingPickup ? "Saving…" : "Save pickup"}
             </PrimaryButton>
           </form>
@@ -804,10 +898,20 @@ export default function ChatThread({ verification }) {
             {tickets.map((t) => (
               <li
                 key={t.id}
-                className="rounded-xl border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800"
+                className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800"
               >
-                <span className="font-semibold">{t.meetup_spot}</span> · {t.date} at {t.time} ·{" "}
-                <span className="text-neutral-500">{t.status}</span>
+                <span>
+                  <span className="font-semibold">{t.meetup_spot}</span> · {t.date} at {t.time} ·{" "}
+                  <span className="text-neutral-500">{t.status}</span>
+                </span>
+                {/* Night deep check 2026-12-02: a planned meetup
+                    can be cancelled — the cancelled ticket stays
+                    in the list with its status shown. */}
+                {t.status === "scheduled" ? (
+                  <GhostButton className="shrink-0 px-3 py-1 text-xs" disabled={cancellingTicketId === t.id} onClick={() => handleCancelTicket(t.id)}>
+                    {cancellingTicketId === t.id ? "Cancelling…" : "Cancel"}
+                  </GhostButton>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -62,7 +62,7 @@ export function maxPriceFor(currency = "NGN") {
 // converted into it (night deep check 2026-11-29 — the raw cap
 // allowed a $50,000,000 listing). Callers that do not know the
 // currency pass nothing and get the NGN cap.
-function checkListingValues(patch, currency = "NGN") {
+function checkListingValues(patch, currency = "NGN", ownerId = null) {
   const clean = { ...patch };
   if (clean.title !== undefined) {
     const t = String(clean.title || "").trim();
@@ -136,6 +136,19 @@ function checkListingValues(patch, currency = "NGN") {
     }
     clean.courier = c || null;
   }
+  if (clean.state !== undefined && clean.state !== null) {
+    // Morning deep check 2026-12-03: no length cap on the region —
+    // the Sell form caps its input at 120, but a direct call could
+    // store an unbounded region string. Same 120 ceiling as the
+    // transport name above. Student states come from
+    // universityState() (short names) and ordinary regions are
+    // free text, so this is a ceiling, never a value change.
+    const s = String(clean.state).trim();
+    if (s.length > 120) {
+      throw new Error("Keep the region under 120 characters.");
+    }
+    clean.state = s;
+  }
   if (
     clean.meetup_spot !== undefined &&
     clean.meetup_spot !== null &&
@@ -146,13 +159,37 @@ function checkListingValues(patch, currency = "NGN") {
   }
   if (clean.photos !== undefined) {
     const photos = clean.photos;
+    // Morning deep check 2026-12-02: photos used to be any 1–4
+    // non-empty strings, so a crafted call could store any web URL
+    // as a listing "photo" — someone else's picture of an item the
+    // seller does not have. Listing photos must be the public URLs
+    // of the listing-photos bucket (what uploadListingPhotos below
+    // returns); anything else is refused here, at the shared choke
+    // point for create + edit.
+    // Night deep check 2026-12-02: the bucket prefix alone was not
+    // enough — photo URLs are visible on every listing, so a seller
+    // could copy another seller's photo URL and publish an item
+    // they do not have. uploadListingPhotos writes
+    // "<userId>/..." paths, so every photo must live under this
+    // listing's own seller id. A missing ownerId refuses outright
+    // (fail closed); both callers always have the seller id.
+    const prefix =
+      supabase?.supabaseUrl
+        ? `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`
+        : null;
     if (
       !Array.isArray(photos) ||
       photos.length < 1 ||
       photos.length > 4 ||
-      photos.some((p) => typeof p !== "string" || !p.trim())
+      photos.some((p) => typeof p !== "string" || !p.trim() || (prefix && !p.startsWith(prefix)))
     ) {
-      throw new Error("A listing needs 1 to 4 photos.");
+      throw new Error("A listing needs 1 to 4 photos from the PulseMarket photo upload.");
+    }
+    if (prefix && !ownerId) {
+      throw new Error("A listing needs 1 to 4 photos from the PulseMarket photo upload.");
+    }
+    if (prefix && photos.some((p) => !p.slice(prefix.length).startsWith(`${ownerId}/`))) {
+      throw new Error("A listing can only use photos you uploaded yourself.");
     }
   }
   if (clean.status !== undefined && !["active", "reserved", "sold"].includes(clean.status)) {
@@ -866,20 +903,52 @@ export async function fetchActiveListingsChecked(limit = 200) {
   return { rows: data || [], failed: false };
 }
 
+// Night deep check 2026-12-02: boosted listings older than the
+// fetched window never appeared anywhere — Home fetches 60 and
+// Search 200 newest-first, and sortListings only boosts inside
+// that window, so a boosted listing past the window was invisible
+// for its whole 24/72h. This fetches the live boosts separately
+// (same { rows, failed } shape) so callers can merge them in.
+export async function fetchBoostedListingsChecked(limit = 200) {
+  if (!supabase) return { rows: [], failed: true };
+  const { data, error } = await supabase
+    .from("listings")
+    .select("*")
+    .eq("status", "active")
+    .gt("boosted_until", new Date().toISOString())
+    .order("boosted_until", { ascending: false })
+    .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
+  if (error) {
+    dbError(error, "fetch boosted listings");
+    return { rows: [], failed: true };
+  }
+  return { rows: data || [], failed: false };
+}
+
 // One query for many listings (e.g. Evidence Locker titles) —
 // never one fetch per listing.
 export async function fetchListingsByIds(ids) {
   const clean = [...new Set((ids || []).filter(Boolean))];
   if (!supabase || clean.length === 0) return [];
-  const { data, error } = await supabase
-    .from("listings")
-    .select("id, title")
-    .in("id", clean);
-  if (error) {
-    dbError(error, "fetch listings by ids");
-    return [];
+  // Morning deep check 2026-12-02: the id list was fed to one
+  // unbounded .in() query. Chunk it (200 per query, like the other
+  // list fetches) so a large caller cannot build one giant query.
+  const out = [];
+  for (let i = 0; i < clean.length; i += 200) {
+    const batch = clean.slice(i, i + 200);
+    const { data, error } = await supabase
+      .from("listings")
+      .select("id, title")
+      .in("id", batch);
+    if (error) {
+      dbError(error, "fetch listings by ids");
+      // Titles are cosmetic — return what loaded so far instead of
+      // dropping every title on one failed batch.
+      return out;
+    }
+    out.push(...(data || []));
   }
-  return data || [];
+  return out;
 }
 
 export async function fetchListing(id) {
@@ -1058,7 +1127,7 @@ export async function createListingRow(row) {
   if (row.views !== undefined && row.views !== 0) {
     throw new Error("A new listing starts with 0 views.");
   }
-  const clean = checkListingValues(row, verification.currency || "NGN");
+  const clean = checkListingValues(row, verification.currency || "NGN", row.seller_id);
   // A new listing is always born 'active' — a passed-in status of
   // 'sold' or 'reserved' used to sail through validation and land
   // in the insert as-is.
@@ -1162,7 +1231,12 @@ export async function fetchOpenOrderCount(listingId) {
     .select("id", { count: "exact", head: true })
     .eq("listing_id", listingId)
     .in("status", ["reserved", "paid", "held", "shipped", "delivered"]);
-  if (error) throw error;
+  if (error) {
+    // Morning deep check 2026-12-04: the raw Supabase error used to
+    // reach the buyer/seller verbatim through setStatus /
+    // doReactivate — a connection failure read like a database error.
+    throw new Error("Could not check this listing — try again.");
+  }
   return count || 0;
 }
 
@@ -1231,7 +1305,7 @@ export async function updateListing(id, patch, opts = {}) {
   // read the row once here and reuse it in both branches below.
   const listing = await fetchListing(id);
   if (!listing) throw new Error("Listing not found.");
-  const clean = checkListingValues(patch, listing.currency || "NGN");
+  const clean = checkListingValues(patch, listing.currency || "NGN", listing.seller_id);
   if (clean.boost_tier !== undefined && ![500, 1000].includes(clean.boost_tier)) {
     throw new Error("Unknown boost tier.");
   }
@@ -1326,6 +1400,16 @@ export async function updateListing(id, patch, opts = {}) {
 // the order cancelled first, so no open order remains by then).
 export async function reactivateListing(id) {
   if (!supabase || !id) throw new Error("Missing listing.");
+  // Morning deep check 2026-12-04: "sold" is terminal — the M29
+  // trigger refuses any status change on a sold listing, so without
+  // this the tap failed with a raw database error. A sold item stays
+  // sold even after the money is released; it must not go live again
+  // for a second buyer to reserve and pay for.
+  const listing = await fetchListing(id);
+  if (!listing) throw new Error("Listing not found.");
+  if (listing.status === "sold") {
+    throw new Error("This item is sold — a sold listing cannot go back on sale.");
+  }
   // Count, don't fetch (see fetchOpenOrderCount): a listing with
   // more than 100 orders could otherwise be put back to active
   // while a live order sat past the first page.
@@ -1530,7 +1614,15 @@ export async function confirmBoostPurchase(row) {
   // re-confirm of a different tier used to overwrite the live boost
   // with this row's tier. A retry after a FAILED apply still works:
   // the listing is not boosted then, so it applies.
-  const listing = await fetchListing(row.listing_id);
+  const listingRes = await fetchListingChecked(row.listing_id);
+  if (listingRes.failed) {
+    // Morning deep check 2026-12-02: fetchListing returns null on
+    // BOTH "not found" and "read failed", so a network blip during
+    // a confirm used to tell the team to refund a live, paid-for
+    // boost. A failed read is "try confirming again", not "refund".
+    throw new Error("Could not check whether this boost applied — try confirming again.");
+  }
+  const listing = listingRes.row;
   if (!listing) {
     // The listing is gone (deleted) — the boost can never apply, so
     // say so plainly instead of the generic "marked paid but did not
@@ -1596,6 +1688,8 @@ export async function confirmBoostPurchase(row) {
     }
     return true;
   }
+  // (The listing-status check now sits after the expired-boost
+  // trace below — night deep check 2026-12-03.)
   if (!claimed && listing && listing.boost_tier === tier.amount && listing.boosted_until) {
     // Already paid AND this tier was already applied for this
     // listing (its boost has since expired): confirming again
@@ -1638,6 +1732,25 @@ export async function confirmBoostPurchase(row) {
       );
     }
   }
+  // Night deep check 2026-12-03: this check used to sit BEFORE the
+  // expired-boost trace above — a re-confirm of a boost that was
+  // already delivered (applied, expired, listing then reserved)
+  // wrongly said "refund the buyer" for a boost the seller already
+  // got. The trace check now runs first and refuses those with the
+  // right words; only a purchase that never applied reaches here.
+  // Morning deep check 2026-12-03: a boost confirmed after the
+  // listing went reserved or sold was applied (or left a paid row
+  // behind) for visibility the seller never got. Refuse it, in the
+  // same words as the listing-gone branch above: the boost can
+  // never apply, so the team refunds the buyer. This sits after
+  // the live-boost branch above on purpose: a re-confirm of a
+  // boost that is already live still returns true — the boost was
+  // already delivered, so no refund is owed.
+  if (listing.status && listing.status !== "active") {
+    throw new Error(
+      "This listing is no longer active — the boost cannot be applied. Refund the buyer if they paid."
+    );
+  }
   try {
     await updateListing(
       row.listing_id,
@@ -1662,6 +1775,18 @@ export async function confirmBoostPurchase(row) {
 // ---------------------------------------------------------------------------
 
 async function dataUrlToBlob(dataUrl) {
+  // Morning deep check 2026-12-02: this used to fetch() ANY string,
+  // so a direct caller could pass an https:// link and publish a
+  // downloaded photo as a listing photo. Only a data:image: URL
+  // may come through (same guard as evidence.js toBlob).
+  // Night deep check 2026-12-02: note honestly what that gate does
+  // NOT prove — a data: URL is just a base64-encoded file, so any
+  // downloaded photo re-encoded as data: passes it too. It refuses
+  // web links, not fakes; the backstop is the team's spot-check of
+  // unboxing videos, with server-side attestation as the future fix.
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    throw new Error("Add photos with the in-app camera or photo picker first.");
+  }
   const res = await fetch(dataUrl);
   return res.blob();
 }

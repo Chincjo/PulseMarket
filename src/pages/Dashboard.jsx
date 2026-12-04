@@ -57,6 +57,16 @@ export default function Dashboard() {
       if (mounted.current) setLoading(false);
       return;
     }
+    // Morning deep check 2026-12-04: ~15s ceiling (ChatThread's
+    // pattern) — a hung fetch used to sit on "Loading your orders…"
+    // for ever with no retry. The timer frees loading and shows the
+    // loadError banner; a late fetch still heals the page.
+    const loadTimer = setTimeout(() => {
+      if (mounted.current) {
+        setLoadError("Could not load your listings and orders. Check your connection and try again.");
+        setLoading(false);
+      }
+    }, 15000);
     try {
       // Night deep check 2026-12-01: the checked fetchers tell a
       // failed read apart from "no listings / no orders" — the plain
@@ -86,6 +96,7 @@ export default function Dashboard() {
     } catch (err) {
       if (mounted.current) setLoadError(err?.message || "Could not load your listings. Try again.");
     } finally {
+      clearTimeout(loadTimer);
       if (mounted.current) setLoading(false);
     }
   }
@@ -339,7 +350,10 @@ export default function Dashboard() {
       ) : null}
       {loadError ? (
         <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
-          {loadError}
+          {loadError}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => reload()}>
+            Try again
+          </button>
         </p>
       ) : null}
       {loading ? (
@@ -391,10 +405,18 @@ export default function Dashboard() {
                 <GhostButton onClick={() => duplicate(d)} disabled={busyId !== null}>
                   {busyId === d.id ? "Duplicating…" : "Duplicate"}
                 </GhostButton>
+                {/* Night deep check 2026-12-02: "Mark sold" on an
+                    active listing was a dead button — the DB trigger
+                    (milestone-29.sql) refuses active→sold ("An active
+                    listing can only be reserved"), so the tap always
+                    failed. Reserved→sold IS trigger-allowed, so the
+                    button lives on reserved listings instead. */}
                 {d.status === "active" ? (
+                  <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "reserved")}>Mark reserved</GhostButton>
+                ) : d.status === "reserved" ? (
                   <>
-                    <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "reserved")}>Mark reserved</GhostButton>
                     <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "sold")}>Mark sold</GhostButton>
+                    <GhostButton disabled={busyId !== null} onClick={() => reactivate(d)}>Back to active</GhostButton>
                   </>
                 ) : (
                   <GhostButton disabled={busyId !== null} onClick={() => reactivate(d)}>Back to active</GhostButton>

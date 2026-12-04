@@ -3,7 +3,7 @@
 // in across visits. When Supabase is not configured yet (no env keys),
 // `configured` is false, `user` stays null, and the UI explains that
 // accounts are being switched on — nothing is faked.
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { saveVerification } from "./store";
 
@@ -17,6 +17,13 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const configured = isSupabaseConfigured();
+  // Morning deep check 2026-12-02: whether the auth-state listener
+  // below has already delivered a real session. The 15s timeout
+  // race used to resolve {session: null} and unconditionally
+  // setUser(null) — clobbering a real session the listener had
+  // already delivered and dumping a signed-in student to Welcome
+  // with no further auth event to bring them back.
+  const sessionSeenRef = useRef(false);
 
   useEffect(() => {
     if (!configured || !supabase) {
@@ -34,21 +41,38 @@ export function AuthProvider({ children }) {
     // on timeout the app degrades to the signed-out state and the
     // sign-in screen instead of hanging. A late real session still
     // lands through the auth-state listener below.
+    // Morning deep check 2026-12-02: tag the timeout resolution so
+    // it is distinguishable from a genuine null session, and ignore
+    // a timeout-null when the listener already delivered a session.
+    // The timer is cleared once the race settles.
+    let timeoutId = null;
     const sessionTimeout = new Promise((resolve) => {
-      setTimeout(() => resolve({ data: { session: null } }), 15000);
+      timeoutId = setTimeout(() => resolve({ timeout: true, data: { session: null } }), 15000);
     });
     Promise.race([supabase.auth.getSession(), sessionTimeout])
-      .then(({ data }) => {
-        setUser(data.session?.user ?? null);
+      .then((res) => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (res?.timeout && sessionSeenRef.current) {
+          setLoading(false);
+          return;
+        }
+        setUser(res?.data?.session?.user ?? null);
         setLoading(false);
       })
       .catch(() => {
+        if (timeoutId) clearTimeout(timeoutId);
         setUser(null);
         setLoading(false);
       });
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        sessionSeenRef.current = Boolean(session?.user);
         setUser(session?.user ?? null);
+        // The listener is authoritative about the current auth state
+        // (INITIAL_SESSION fires on subscribe), so it also clears
+        // loading — a hung getSession must not hold the loading
+        // screen when the session is already known.
+        setLoading(false);
       }
     );
     return () => listener.subscription.unsubscribe();

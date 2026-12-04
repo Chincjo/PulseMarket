@@ -11,7 +11,7 @@
 // paths go on the verification row with status 'pending review'. Only
 // the team can approve (or reject) a row; a rejected student can submit
 // again with new photos through the resubmit_verification RPC.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { COUNTRIES, UNIVERSITY_NAMES, currencyForCountry } from "../lib/data";
 import { getVerification, saveVerification } from "../lib/store";
@@ -45,7 +45,11 @@ function friendlyError(err) {
     return "Google sign-in is not switched on yet — please use your email and password for now.";
   if (/network|fetch failed/i.test(msg))
     return "Could not reach the server. Check your connection and try again.";
-  return msg || "Something went wrong. Please try again.";
+  // Morning deep check 2026-12-04: an unmapped failure used to
+  // surface Supabase's raw message to the student (e.g. "Database
+  // error saving new user"). SignIn already maps unknowns to the
+  // plain message; Verify now does the same.
+  return "Something went wrong. Please try again.";
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -113,9 +117,12 @@ export default function Verify({ onVerified, initialVerification }) {
   // must never be shown or reused for this account. savedForUser
   // is null in that case, and the server check below replaces it
   // with this account's own row. Records saved before userId was
-  // stored have no userId and keep the old behaviour.
+  // stored have no userId and are treated as foreign too — a missing
+  // userId proves nothing about the owner, so the safe side is to
+  // drop the copy, matching App.jsx's M22 rule (which drops any
+  // device copy whose userId is not this account's id).
   const savedForUser =
-    saved && user?.id && saved.userId && saved.userId !== user.id ? null : saved;
+    saved && user?.id && saved.userId !== user.id ? null : saved;
 
   // Step 1 — account creation.
   const [email, setEmail] = useState("");
@@ -123,13 +130,17 @@ export default function Verify({ onVerified, initialVerification }) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Morning deep check 2026-12-02: synchronous in-flight guard for
+  // the submit / account handlers below — see the comment at the
+  // first use. One ref covers all of them: no two may run at once.
+  const inFlightRef = useRef(false);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
 
   // Step 2 — student verification.
   // A rejected student submits again, so the form starts filled with
   // their saved details (university, student email, student ID and
   // invite code are kept — they are never changed on a re-submit).
-  const [university, setUniversity] = useState(savedForUser?.university || UNIVERSITY_NAMES[0]);
+  const [university, setUniversity] = useState(savedForUser?.university || "");
   const [studentEmail, setStudentEmail] = useState(savedForUser?.studentEmail || "");
   const [studentId, setStudentId] = useState(savedForUser?.studentId || "");
   // Milestone 25 — account type, picked at step 2 before the form.
@@ -137,7 +148,7 @@ export default function Verify({ onVerified, initialVerification }) {
   const [accountType, setAccountType] = useState(savedForUser?.accountType || null);
   // Ordinary (non-student) verification fields.
   const [fullName, setFullName] = useState(savedForUser?.fullName || "");
-  const [country, setCountry] = useState(savedForUser?.country || "Nigeria");
+  const [country, setCountry] = useState(savedForUser?.country || "");
   const [countrySearch, setCountrySearch] = useState("");
   const [selfie, setSelfie] = useState(null);
   const [govId, setGovId] = useState(null);
@@ -195,7 +206,11 @@ export default function Verify({ onVerified, initialVerification }) {
     if (saved && !savedForUser) {
       saveVerification(null);
       setSaved(null);
-      setUniversity(UNIVERSITY_NAMES[0]);
+      // Morning deep check 2026-12-02: the reset used to pre-select
+      // the first university and "Nigeria" — the same pre-select the
+      // form defaults no longer make (a careless submit filed them
+      // without a choice). Reset to empty like a fresh form.
+      setUniversity("");
       setStudentEmail("");
       setStudentId("");
       setReferralCode("");
@@ -205,7 +220,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // ordinary-account details could briefly render in (and, if
       // submitted fast, be filed under) this student's form.
       setFullName("");
-      setCountry("Nigeria");
+      setCountry("");
       setAccountType(null);
     }
     let cancelled = false;
@@ -244,11 +259,11 @@ export default function Verify({ onVerified, initialVerification }) {
         if (row.status === "rejected") {
           // Pre-fill the form for the re-submit — only where the
           // student has not already typed something.
-          setUniversity((prev) => (prev === UNIVERSITY_NAMES[0] ? row.university : prev));
+          setUniversity((prev) => (prev === "" ? row.university : prev));
           setStudentEmail((prev) => prev || row.studentEmail || "");
           setStudentId((prev) => prev || row.studentId || "");
           setFullName((prev) => prev || row.fullName || "");
-          setCountry((prev) => (prev === "Nigeria" && row.country ? row.country : prev));
+          setCountry((prev) => (prev === "" && row.country ? row.country : prev));
         }
       })
       // Milestone 20 (APP-13): a failed server check changes
@@ -281,6 +296,16 @@ export default function Verify({ onVerified, initialVerification }) {
     setFile(f);
     const r = new FileReader();
     r.onload = () => setPreview(r.result);
+    // Morning deep check 2026-12-02: a failed read used to show no
+    // error and no preview, yet the file was attached — so the submit
+    // button enabled with no visible photo. A failed read clears the
+    // file and says so.
+    r.onerror = () => {
+      setFormError("Could not read that photo — try picking it again.");
+      e.target.value = "";
+      setPreview(null);
+      setFile(null);
+    };
     r.readAsDataURL(f);
   }
 
@@ -308,6 +333,12 @@ export default function Verify({ onVerified, initialVerification }) {
     setFile(f);
     const r = new FileReader();
     r.onload = () => setPreview(r.result);
+    r.onerror = () => {
+      setFormError("Could not read that photo — try picking it again.");
+      e.target.value = "";
+      setPreview(null);
+      setFile(null);
+    };
     r.readAsDataURL(f);
   }
 
@@ -333,6 +364,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setError("The two passwords do not match.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       const data = await signUpEmail(email.trim(), password);
@@ -342,6 +379,7 @@ export default function Verify({ onVerified, initialVerification }) {
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -355,12 +393,19 @@ export default function Verify({ onVerified, initialVerification }) {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       await signInGoogle();
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -404,6 +449,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     try {
       let serverRow = null;
@@ -527,6 +578,7 @@ export default function Verify({ onVerified, initialVerification }) {
       onVerified?.(rec);
       navigate("/");
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -546,6 +598,15 @@ export default function Verify({ onVerified, initialVerification }) {
     const cleanStudentId = studentId.trim();
     if (cleanStudentId.length < 2 || cleanStudentId.length > 50) {
       setFormError("Enter your student ID / matric number (2–50 characters).");
+      return;
+    }
+    // Morning deep check 2026-12-02: the university used to
+    // pre-select the first name on the list, so a careless submit
+    // filed the wrong university — and it locks after submit. The
+    // form now starts empty (see the "Choose…" option above) and a
+    // pick is required before any photos upload.
+    if (!UNIVERSITY_NAMES.includes(university)) {
+      setFormError("Choose your university from the list.");
       return;
     }
     const cleanStudentEmail = studentEmail.trim();
@@ -569,6 +630,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     try {
       // Fresh server check first: the device copy can be stale, and
@@ -750,6 +817,7 @@ export default function Verify({ onVerified, initialVerification }) {
       onVerified?.(rec);
       navigate("/");
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -759,6 +827,12 @@ export default function Verify({ onVerified, initialVerification }) {
   // page loaded. A fresh 'approved' row opens the app at once.
   async function checkStatus() {
     if (!user?.id || checking) return;
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setChecking(true);
     setCheckNote("");
     try {
@@ -808,6 +882,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // catch, so an unexpected failure showed nothing at all.
       setCheckNote("Could not check your verification — check your connection and try again later.");
     } finally {
+      inFlightRef.current = false;
       setChecking(false);
     }
   }
@@ -837,6 +912,12 @@ export default function Verify({ onVerified, initialVerification }) {
     setFile(f);
     const r = new FileReader();
     r.onload = () => setPreview(r.result);
+    r.onerror = () => {
+      setReplaceError("Could not read that photo — try picking it again.");
+      e.target.value = "";
+      setPreview(null);
+      setFile(null);
+    };
     r.readAsDataURL(f);
   }
 
@@ -857,6 +938,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setReplaceError("Sign in first, then replace your photos.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setReplacing(true);
     try {
       // Morning deep check 2026-12-01 (m27): check the server row
@@ -901,6 +988,7 @@ export default function Verify({ onVerified, initialVerification }) {
         err?.message || "Could not replace your ID photos. Please check your connection and try again."
       );
     } finally {
+      inFlightRef.current = false;
       setReplacing(false);
     }
   }
@@ -932,6 +1020,12 @@ export default function Verify({ onVerified, initialVerification }) {
     setFile(f);
     const r = new FileReader();
     r.onload = () => setPreview(r.result);
+    r.onerror = () => {
+      setReplaceFaceError("Could not read that photo — try picking it again.");
+      e.target.value = "";
+      setPreview(null);
+      setFile(null);
+    };
     r.readAsDataURL(f);
   }
 
@@ -954,6 +1048,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setReplaceFaceError("Sign in first, then replace your photos.");
       return;
     }
+    // Morning deep check 2026-12-02: the state flag above only
+    // flips AFTER a re-render, so a same-tick double-tap passed the
+    // guard twice (submitVerification once generated TWO invite
+    // codes). The synchronous ref flips in the same tick.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setReplacingFace(true);
     try {
       const checked = await fetchVerificationRowChecked(user.id);
@@ -992,6 +1092,7 @@ export default function Verify({ onVerified, initialVerification }) {
         err?.message || "Could not replace your photos. Please check your connection and try again."
       );
     } finally {
+      inFlightRef.current = false;
       setReplacingFace(false);
     }
   }
@@ -1454,6 +1555,7 @@ export default function Verify({ onVerified, initialVerification }) {
         <label className="block text-sm font-semibold">
           University
           <select value={university} onChange={(e) => setUniversity(e.target.value)} disabled={isResubmitForm} className={`${inputCls} mt-1`}>
+            <option value="">Choose your university…</option>
             {UNIVERSITY_NAMES.map((u) => <option key={u}>{u}</option>)}
           </select>
         </label>

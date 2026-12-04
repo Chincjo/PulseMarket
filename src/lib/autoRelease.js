@@ -267,8 +267,8 @@ export async function runReservationExpirySweep(user) {
     return result;
   }
 
-  // Server time for the 48h cutoff (see fetchServerNowMs above):
-  // the expiry window must not be measured on the phone's clock.
+  // Server time for the cutoff (see fetchServerNowMs above): the
+  // expiry window must not be measured on the phone's clock.
   // Morning deep check 2026-11-30: same fail-closed rule as the
   // release check above — a fast clock used to cancel the other
   // party's reserved order early, and the sweep has no server-side
@@ -278,12 +278,19 @@ export async function runReservationExpirySweep(user) {
     console.error("[PulseMarket] reservation sweep: server time unavailable — skipping this run.");
     return result;
   }
-  const cutoff =
-    serverNowMs - RESERVATION_EXPIRY_HOURS * 60 * 60 * 1000;
+  // Morning deep check 2026-12-02: cash orders get a LONGER window
+  // (7 days, not 48 hours) — cash has no transfer to wait for, so a
+  // meetup planned 3 days out is a plan, not a ghosted payment, and
+  // cancelling it called the buyer unpaid. The per-order window
+  // below keeps the sweep's job (freeing listings from ghosted
+  // reservations) without killing legit cash meetups.
+  const CASH_EXPIRY_HOURS = 7 * 24;
   for (const order of orders || []) {
     if (order.status !== "reserved") continue;
     if (!order.created_at) continue;
-    if (new Date(order.created_at).getTime() > cutoff) continue;
+    const isCash = order.payment_method === "cash";
+    const windowMs = (isCash ? CASH_EXPIRY_HOURS : RESERVATION_EXPIRY_HOURS) * 60 * 60 * 1000;
+    if (new Date(order.created_at).getTime() > serverNowMs - windowMs) continue;
     if (order.frozen) {
       result.skipped.push({
         code: order.code,
@@ -304,12 +311,16 @@ export async function runReservationExpirySweep(user) {
         order.id,
         currentUser.id,
         "reserved_order_expired",
-        `Reserved order ${order.code} expired after 48 hours without payment and was cancelled. Check whether the buyer transferred off-app before treating it as unpaid.`
+        isCash
+          ? `Reserved order ${order.code} expired after 7 days without the meetup happening and was cancelled.`
+          : `Reserved order ${order.code} expired after 48 hours without payment and was cancelled. Check whether the buyer transferred off-app before treating it as unpaid.`
       );
       await notifyUser(currentUser.id, {
         kind: "order",
         title: "Reserved order expired",
-        body: `Order ${order.code} was reserved for more than 48 hours without payment, so it was cancelled and the item is listed again.`,
+        body: isCash
+          ? `Order ${order.code} was reserved for more than 7 days without the meetup happening, so it was cancelled and the item is listed again.`
+          : `Order ${order.code} was reserved for more than 48 hours without payment, so it was cancelled and the item is listed again.`,
         link: `/order/${order.id}`,
         orderId: order.id,
       });

@@ -199,7 +199,12 @@ function UploadBox({ order, defaultKind, onUploaded }) {
   async function startRecording() {
     // No guard before: a double-tap opened two camera streams and
     // the second overwrote recorderRef, leaking the first stream.
-    if (recording) return;
+    // Morning deep check 2026-12-02: `recording` is state, so a
+    // same-tick double-tap passed it twice before React re-rendered
+    // — same bug Dispute fixed last night. The synchronous busyRef
+    // (already used by uploadClip/uploadPhoto in this file) guards it.
+    if (recording || busyRef.current) return;
+    busyRef.current = true;
     setError("");
     setNotice("");
     resetClip();
@@ -224,6 +229,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
       setError(err?.message || "Could not start the camera.");
     } finally {
       recorderRef.current = null;
+      busyRef.current = false;
     }
   }
 
@@ -261,7 +267,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
           ? "Saved — verified ✓"
           : `Saved, but not verified — ${row.verified_reason || "it did not pass the rule."}`
       );
-      onUploaded();
+      onUploaded({ silent: true });
     } catch (err) {
       setError(err?.message || "Could not save this video.");
     } finally {
@@ -298,7 +304,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
         fileOrBlob: file,
       });
       setNotice(row.verified ? "Saved — verified ✓" : "Saved.");
-      onUploaded();
+      onUploaded({ silent: true });
     } catch (err) {
       setError(err?.message || "Could not save this photo.");
     } finally {
@@ -434,12 +440,16 @@ export default function EvidenceLocker() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ silent } = {}) => {
     if (!user) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // Night deep check 2026-12-03: a post-upload refresh used to set
+    // loading true, unmounting the UploadBox (and its "Saved —
+    // verified ✓" notice) before it ever painted. Silent refreshes
+    // keep the box mounted so the confirmation shows.
+    if (!silent) setLoading(true);
     setError("");
     try {
       // Night deep check 2026-12-01: the checked reads tell a
@@ -648,7 +658,10 @@ export default function EvidenceLocker() {
                     </ul>
                   )}
 
-                  {["cancelled", "refunded"].includes(order.status) ? (
+                  {/* Night deep check 2026-12-02: a released order
+                      showed the upload box too — every upload then
+                      failed with "This order is finished". */}
+                  {["cancelled", "refunded", "released"].includes(order.status) ? (
                     <p className="mt-3 text-sm text-neutral-500">
                       This order is {order.status} — no more evidence is needed for it.
                     </p>

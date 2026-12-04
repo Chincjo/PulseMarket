@@ -125,6 +125,20 @@ export default function Tracking() {
   // found". load() returns true when the re-read fails, so run()
   // below can say so after a money action too.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Morning deep check 2026-12-04: ~15s ceiling (ChatThread's
+  // pattern) — a hung fetch used to sit on "Loading tracking…" for
+  // ever. Armed only for the first load and the retry tap, never for
+  // silent re-reads after a money action (those must not flip a
+  // loaded order to the retry screen). load() clears the timer when
+  // it settles; a late fetch still heals the page.
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setLoadFailed(true);
+      setLoading(false);
+    }, 15000);
+  }
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -173,13 +187,19 @@ export default function Tracking() {
   const isOwner = user?.email === OWNER_EMAIL;
   // Same-city is a LOCATION comparison, not a transport name: the
   // ship-to state AND country match the listing's state and country.
+  // Night deep check 2026-12-03: regions are free text for ordinary
+  // sellers and non-Nigerian buyers, so "Greater Accra" vs "greater
+  // accra" is the same place — compare trimmed and lowercased, or
+  // the same-city view (rider card, progress bar, rider form)
+  // silently disappears.
+  const samePlace = (a, b) =>
+    Boolean(a) && Boolean(b) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   const isSameCity =
     Boolean(order) &&
     Boolean(listing) &&
     order.delivery_method === "shipping" &&
-    Boolean(order.ship_to_state) &&
-    order.ship_to_state === listing.state &&
-    (order.ship_to_country || "Nigeria") === (listing.country || "Nigeria");
+    samePlace(order.ship_to_state, listing.state) &&
+    samePlace(order.ship_to_country || "Nigeria", listing.country || "Nigeria");
   const isInterstate = order && !isSameCity;
   // The PIN confirm is gated on the buyer's verified unboxing video
   // (lib rule in orders.js) — disable the button with a hint when
@@ -201,6 +221,10 @@ export default function Tracking() {
         // notice already says what happened.
         return true;
       }
+      // Morning deep check 2026-12-04: a late fetch heals a timer
+      // trip — without this, the retry screen stayed up even after
+      // the order landed.
+      setLoadFailed(false);
       if (result.order) {
         setOrder(result.order);
         setCheckpoints(result.checkpoints || []);
@@ -234,12 +258,23 @@ export default function Tracking() {
       setError(err?.message || "Could not load tracking. Try again.");
       return true;
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
   }, [orderId, user]);
 
   useEffect(() => {
+    armLoadTimer();
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   // Pre-fill the rider form with whatever is already saved, so the
@@ -363,7 +398,11 @@ export default function Tracking() {
       setError("Take a photo of the waybill first.");
       return false;
     }
-    const phone = driverPhone.trim();
+    // Morning deep check 2026-12-02: the rider-phone handler strips
+    // spaces before this same regex — a spaced number like
+    // "+234 803 123 4567" is 17 characters and used to be refused
+    // here as "does not look right". Strip spaces first.
+    const phone = driverPhone.trim().replace(/\s+/g, "");
     if (phone && !/^\+?[0-9][0-9 ()-]{6,14}$/.test(phone)) {
       setError("That driver phone number does not look right.");
       return false;
@@ -404,7 +443,7 @@ export default function Tracking() {
           body="Check your connection and try again — the order is still there."
           action={
             <div className="flex flex-wrap gap-2">
-              <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+              <PrimaryButton onClick={() => { setLoading(true); armLoadTimer(); load(); }}>Try again</PrimaryButton>
               <Link to="/dashboard">
                 <GhostButton>Back to dashboard</GhostButton>
               </Link>
@@ -709,7 +748,12 @@ export default function Tracking() {
       )}
 
       {/* ---- Delivery PIN — buyer only ---- */}
-      {isBuyer && order.delivery_pin && ["shipped", "delivered"].includes(order.status) && (
+      {/* Morning deep check 2026-12-04: the PIN used to stay on
+          screen after delivery, with "Share this PIN with the driver
+          at handover" — but the handover already happened and the
+          PIN is spent. Show it only while shipped; once delivered,
+          say so instead. */}
+      {isBuyer && order.delivery_pin && order.status === "shipped" && (
         <section className="rounded-2xl border border-brown bg-brown-soft p-4 text-center">
           <h2 className="text-lg font-bold">Delivery PIN</h2>
           <p className="mt-2 text-4xl font-bold tracking-[0.3em]">{order.delivery_pin}</p>
@@ -717,6 +761,12 @@ export default function Tracking() {
           <p className="mt-1 text-xs text-neutral-500">
             The driver says the PIN back to you, or you type it below to confirm delivery.
           </p>
+        </section>
+      )}
+      {isBuyer && order.delivery_pin && order.status === "delivered" && (
+        <section className="rounded-2xl border border-brown bg-brown-soft p-4 text-center">
+          <h2 className="text-lg font-bold">Delivery PIN</h2>
+          <p className="mt-2 text-sm">PIN used — delivery confirmed.</p>
         </section>
       )}
 
@@ -920,7 +970,7 @@ export default function Tracking() {
                         waybillNumber: waybillNumber.trim(),
                         waybillPhoto,
                         receiptPhoto,
-                        driverPhone: driverPhone.trim(),
+                        driverPhone: driverPhone.trim().replace(/\s+/g, ""),
                         transportName: transportName.trim(),
                         transportRef: transportRef.trim(),
                       }),
@@ -1059,7 +1109,10 @@ export default function Tracking() {
       {/* Cash orders have no held money to refund, so the return form
           would always fail in openReturn() — cash returns are sorted
           out with the seller directly. */}
-      {isBuyer && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.payment_method === "cash" && (
+      {/* Night deep check 2026-12-02: a rejected return is terminal
+          too — openReturn refuses it, so the form only ever failed.
+          Excluded here alongside opened/resolved, on both forms. */}
+      {isBuyer && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method === "cash" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Open a return</h2>
           <p className="text-sm text-neutral-500">
@@ -1067,7 +1120,7 @@ export default function Tracking() {
           </p>
         </section>
       )}
-      {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.payment_method !== "cash" && (
+      {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Open a return</h2>
           <p className="text-sm text-neutral-500">

@@ -301,11 +301,28 @@ export function recordVideo({ onData, onTick, maxSeconds } = {}) {
         recorder.stop();
       }
     }, 1000);
-    const done = new Promise((resolve) => {
+    const done = new Promise((resolve, reject) => {
       recorder.onstop = () => finish(resolve);
+      // Morning deep check 2026-12-04: a mid-record device error
+      // used to leave this promise pending for ever — the recording
+      // screen hung and the camera tracks stayed live. Reject
+      // instead (unless the recording already stopped cleanly).
+      recorder.onerror = () => {
+        if (stopped) return;
+        stopped = true;
+        cleanup();
+        reject(new Error("Recording failed — try again."));
+      };
     });
     startedAt = Date.now();
-    recorder.start(250);
+    try {
+      recorder.start(250);
+    } catch {
+      // A start failure used to leave the same hanging promise (and
+      // a live camera stream) — clean up and say so plainly.
+      cleanup();
+      throw new Error("Recording could not start — try again.");
+    }
     return done;
   })();
 
@@ -354,7 +371,13 @@ async function toBlob(fileOrBlob, mediaType) {
     // the delivery / dispute money gates, breaking the in-app
     // camera-only rule (handoff.js and shipping.js already refuse
     // anything that is not a data:image: URL). Only a data: URL
-    // captured in the app may come through as a string.
+    // may come through as a string.
+    // Night deep check 2026-12-02: note honestly what that gate
+    // does NOT prove — a data: URL is just a base64-encoded file,
+    // so any downloaded photo or video re-encoded as data: passes
+    // it too. It refuses web links, not fakes; the backstop is the
+    // team's spot-check of unboxing videos, with server-side
+    // attestation as the future fix.
     const prefix = mediaType === "photo" ? "data:image/" : "data:video/";
     if (!fileOrBlob.startsWith(prefix)) {
       throw new Error(
@@ -401,13 +424,46 @@ async function measureVideoDuration(blob) {
       video.onloadedmetadata = () => {
         const d = video.duration;
         if (Number.isFinite(d) && d > 0) {
-          clearTimeout(timer);
-          // Floor, never round up: a 9.6s clip must not round up to a
-          // passing 10s, and a 14.9s clip must not pass a 15s minimum.
-          // (A clip up to ~1s over a maximum can still floor inside
-          // it — the recorder auto-stops at the maximum, so the
-          // overshoot is bounded there.)
-          done(Math.floor(d));
+          // Night deep check 2026-12-02 (PARTIAL mitigation): the
+          // duration above comes from the container metadata, which
+          // the browser reads without decoding any frames — a
+          // crafted WebM with a fake Duration header used to earn a
+          // verified tick for a clip that is really 1 second long.
+          // So do not settle on the header alone: seek to just
+          // before the claimed end and settle only once the seek
+          // lands there — frames must provably exist near the
+          // claimed end. A seek that errors or lands far short
+          // settles null (unmeasurable), and uploadEvidence refuses
+          // a null measurement outright. This is NOT the real fix:
+          // measuring the true duration server-side (Edge Function)
+          // still needs the owner's decision.
+          const target = Math.max(0, d - 0.5);
+          const onSeeked = () => {
+            clearTimeout(timer);
+            if (video.currentTime >= d - 1.5) {
+              // Floor, never round up: a 9.6s clip must not round up to a
+              // passing 10s, and a 14.9s clip must not pass a 15s minimum.
+              // (A clip up to ~1s over a maximum can still floor inside
+              // it — the recorder auto-stops at the maximum, so the
+              // overshoot is bounded there.)
+              done(Math.floor(d));
+            } else {
+              // The seek landed far short of the claimed end — the
+              // header duration does not match the real frames.
+              done(null);
+            }
+          };
+          video.onseeked = onSeeked;
+          video.onerror = () => {
+            clearTimeout(timer);
+            done(null);
+          };
+          try {
+            video.currentTime = target;
+          } catch {
+            clearTimeout(timer);
+            done(null);
+          }
           return;
         }
         // MediaRecorder webm files often report Infinity until the
@@ -475,13 +531,34 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
   if (!user) throw new Error("Sign in first to upload evidence.");
   const { data: order, error: orderError } = await supabase
     .from("orders")
-    .select("id, buyer_id, seller_id, frozen")
+    .select("id, buyer_id, seller_id, status, frozen")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError) throw orderError;
   if (!order) throw new Error("Order not found.");
   if (order.buyer_id !== user.id && order.seller_id !== user.id) {
     throw new Error("Only the buyer or seller of this order can add evidence for it.");
+  }
+  // Morning deep check 2026-12-02: evidence was accepted for orders
+  // in ANY status, with no per-kind cap — unlimited videos could be
+  // piled onto a cancelled / refunded / released order (storage-bill
+  // abuse and junk rows; the delivery/dispute gates re-check status,
+  // so no money moved, but the rows still landed). Evidence belongs
+  // to a live order only, and 10 recordings of one kind per order
+  // is more than any real flow needs.
+  if (!["reserved", "paid", "held", "shipped", "delivered"].includes(order.status)) {
+    throw new Error("This order is finished — evidence can no longer be added for it.");
+  }
+  const { count: kindCount, error: kindCountError } = await supabase
+    .from("evidence")
+    .select("id", { count: "exact", head: true })
+    .eq("order_id", orderId)
+    .eq("kind", kind);
+  if (kindCountError) {
+    throw new Error("Could not check your evidence — check your connection and try again.");
+  }
+  if ((kindCount || 0) >= 10) {
+    throw new Error(`You already have 10 ${rule.label} recordings for this order.`);
   }
   // Morning deep check 2026-11-28: no evidence may change while a
   // dispute is open — the evidence is part of what the team is
@@ -651,7 +728,12 @@ export async function fetchMyEvidence(userId, { before } = {}) {
     .from("evidence")
     .select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Night deep check 2026-12-03: no id tiebreak — with ~100 rows
+    // stamped in the same instant, a page could return only
+    // duplicates of the previous page and the caller's paging loop
+    // never advanced. Same tiebreak as fetchMyOrders.
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {
@@ -682,7 +764,11 @@ export async function fetchMyEvidenceChecked(userId, { before } = {}) {
     .from("evidence")
     .select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Night deep check 2026-12-03: id tiebreak, same as
+    // fetchMyEvidence above — without it a page of same-instant
+    // rows could repeat for ever.
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {

@@ -69,7 +69,14 @@ async function readOrder(id) {
     .select("*")
     .eq("id", id)
     .maybeSingle();
-  if (error) return dbError(error, "fetch order for rating");
+  // Morning deep check 2026-12-02: a failed read used to return null
+  // exactly like a missing order, so submitRating threw the
+  // misleading "Order not found." A failed read throws instead — the
+  // buyer retries instead of giving up on rating.
+  if (error) {
+    dbError(error, "fetch order for rating");
+    throw new Error("Could not load this order — check your connection and try again.");
+  }
   return data;
 }
 
@@ -175,10 +182,21 @@ export async function fetchSellerRating(sellerId) {
       .from("ratings")
       .select("stars")
       .eq("rated_id", sellerId)
+      // Night deep check 2026-12-03: offset paging with no order
+      // at all — a rating landing mid-page could shift rows and
+      // double-count or skip one, skewing the average. Same
+      // tiebreak as the dispute/order pagers.
+      .order("created_at")
+      .order("id")
       .range(from, from + PAGE - 1);
     if (error) {
       dbError(error, "fetch seller rating");
-      return { average: 0, count: 0 };
+      // Morning deep check 2026-12-03: this used to return
+      // { average: 0, count: 0 } on a read error — identical to a
+      // genuinely unrated seller, so the page claimed "No ratings
+      // yet" for a failed read. Null now means "could not check";
+      // the caller hides the rating line instead.
+      return null;
     }
     rows = rows.concat(data || []);
     if (!data || data.length < PAGE) break;
@@ -204,7 +222,11 @@ export async function fetchRatingsForSeller(sellerId, { before } = {}) {
     .from("ratings")
     .select("*")
     .eq("rated_id", sellerId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // Morning deep check 2026-12-04: id tiebreak — rows stamped in
+    // the same instant could otherwise repeat or be skipped across
+    // pages (the `lte` cursor + dedupe only covers one page).
+    .order("id", { ascending: false });
   if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {

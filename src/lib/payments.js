@@ -64,26 +64,59 @@ export function bankDetailsFor(currency) {
 // fee is confirmed by the team when the parcel is booked.
 // ---------------------------------------------------------------------------
 
-// Neighbouring states, for the states the app's universities sit in.
-// (Real Nigerian geography; states outside this list are treated as far.)
+// Neighbouring states — the full Nigerian map: all 36 states plus
+// the FCT ("FCT - Abuja", the exact string in NIGERIAN_STATES).
+// Morning deep check 2026-12-04: only the 17 university states were
+// mapped, so any lane touching an unlisted state (Benue, Ebonyi,
+// Akwa Ibom, Taraba, Cross River's real neighbours and the rest)
+// priced as "far" ₦3,500 instead of neighbouring ₦2,500 — up to
+// ₦1,000 overcharged, and checkout to all 36 states + FCT has been
+// possible since the night of 2026-12-03, so real buyers hit it.
+// The list is symmetric (every pair appears in both states' lists)
+// and matches the database copy in pm_shipping_fee (milestone-36
+// carries the same list) — the app and the server must agree on the
+// fee. Two old entries were wrong and are removed: Oyo–Ondo and
+// Osun–Edo share no border; Cross River was listed with no
+// neighbours at all. States outside this list are treated as far.
+// (Real Nigerian geography; the FCT key is "FCT - Abuja".)
 const NEIGHBOURING_STATES = {
-  Rivers: ["Delta", "Imo"],
+  Abia: ["Anambra", "Imo", "Rivers", "Akwa Ibom", "Ebonyi", "Cross River", "Enugu"],
+  Adamawa: ["Taraba", "Gombe", "Borno"],
+  "Akwa Ibom": ["Abia", "Cross River", "Rivers"],
+  Anambra: ["Enugu", "Imo", "Abia", "Delta", "Kogi", "Edo"],
+  Bauchi: ["Kano", "Jigawa", "Yobe", "Gombe", "Taraba", "Plateau", "Kaduna"],
+  Bayelsa: ["Rivers", "Delta"],
+  Benue: ["Nasarawa", "Taraba", "Cross River", "Ebonyi", "Enugu", "Kogi"],
+  Borno: ["Yobe", "Gombe", "Adamawa"],
+  "Cross River": ["Benue", "Ebonyi", "Abia", "Akwa Ibom"],
+  Delta: ["Edo", "Ondo", "Anambra", "Imo", "Rivers", "Bayelsa"],
+  Ebonyi: ["Enugu", "Abia", "Cross River", "Benue"],
+  Edo: ["Delta", "Ondo", "Kogi", "Anambra"],
+  Ekiti: ["Ondo", "Osun", "Kwara", "Kogi"],
+  Enugu: ["Anambra", "Ebonyi", "Benue", "Kogi", "Abia"],
+  "FCT - Abuja": ["Niger", "Kaduna", "Nasarawa", "Kogi"],
+  Gombe: ["Bauchi", "Yobe", "Borno", "Adamawa", "Taraba"],
+  Imo: ["Anambra", "Rivers", "Abia", "Delta"],
+  Jigawa: ["Kano", "Bauchi", "Yobe", "Katsina"],
+  Kaduna: ["Niger", "Katsina", "Kano", "Plateau", "Nasarawa", "FCT - Abuja", "Zamfara", "Bauchi"],
+  Kano: ["Kaduna", "Katsina", "Jigawa", "Bauchi", "Plateau"],
+  Katsina: ["Kaduna", "Kano", "Jigawa", "Zamfara"],
+  Kebbi: ["Sokoto", "Zamfara", "Niger"],
+  Kogi: ["Niger", "Kwara", "Ekiti", "Ondo", "Edo", "Anambra", "Enugu", "Benue", "Nasarawa", "FCT - Abuja"],
+  Kwara: ["Niger", "Kogi", "Ekiti", "Osun", "Oyo"],
   Lagos: ["Ogun"],
-  Oyo: ["Osun", "Ogun", "Kwara", "Ondo"],
-  Osun: ["Oyo", "Ondo", "Kwara", "Edo"],
-  Enugu: ["Anambra"],
-  Kaduna: ["Niger", "Plateau", "Kano"],
-  Edo: ["Delta", "Ondo"],
-  Kwara: ["Oyo", "Osun", "Niger"],
-  Ondo: ["Oyo", "Osun", "Edo", "Delta", "Ogun"],
-  Imo: ["Rivers", "Anambra"],
-  Niger: ["Kaduna", "Kwara", "Plateau"],
-  Anambra: ["Enugu", "Imo", "Delta"],
-  "Cross River": [],
-  Plateau: ["Kaduna", "Niger"],
-  Kano: ["Kaduna"],
-  Delta: ["Edo", "Rivers", "Anambra", "Ondo"],
-  Ogun: ["Lagos", "Oyo", "Ondo"],
+  Nasarawa: ["Kaduna", "Plateau", "Taraba", "Benue", "Kogi", "FCT - Abuja", "Niger"],
+  Niger: ["Kwara", "Kogi", "FCT - Abuja", "Kaduna", "Zamfara", "Kebbi", "Nasarawa", "Plateau"],
+  Ogun: ["Lagos", "Oyo", "Osun", "Ondo"],
+  Ondo: ["Edo", "Delta", "Ogun", "Osun", "Ekiti", "Kogi"],
+  Osun: ["Oyo", "Kwara", "Ekiti", "Ondo", "Ogun"],
+  Oyo: ["Kwara", "Osun", "Ogun"],
+  Plateau: ["Kaduna", "Kano", "Bauchi", "Taraba", "Nasarawa", "Niger"],
+  Rivers: ["Imo", "Abia", "Akwa Ibom", "Delta", "Bayelsa"],
+  Sokoto: ["Zamfara", "Kebbi"],
+  Taraba: ["Adamawa", "Gombe", "Bauchi", "Plateau", "Nasarawa", "Benue"],
+  Yobe: ["Bauchi", "Gombe", "Borno", "Jigawa"],
+  Zamfara: ["Sokoto", "Katsina", "Kaduna", "Niger", "Kebbi"],
 };
 
 // Milestone 26 (H3) — shipping is priced in the ORDER's currency,

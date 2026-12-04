@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { fetchOrder } from "../lib/orders";
+import { fetchOrderChecked } from "../lib/orders";
 import {
   EVIDENCE_RULES,
   fetchEvidenceForOrderChecked,
@@ -68,6 +68,11 @@ export default function Dispute() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  // Morning deep check 2026-12-02: whether the ORDER read itself
+  // failed — the unchecked fetchOrder returned null on any error, so
+  // a network blip rendered "Order not found." with no retry (the
+  // same bug class fixed on the other pages last night).
+  const [loadFailed, setLoadFailed] = useState(false);
   const [sentTicket, setSentTicket] = useState(null);
 
   // In-app dispute video capture (10–20s, MediaRecorder — same flow
@@ -106,17 +111,27 @@ export default function Dispute() {
     }
     setLoading(true);
     setError("");
+    setLoadFailed(false);
     setEvidenceFailed(false);
     try {
-      const [foundOrder, checked, open, video] = await Promise.all([
-        fetchOrder(orderId),
+      // The order read goes first and checked: a failed read is a
+      // retry screen, not "Order not found". The other reads only
+      // run once the order is known to exist.
+      const orderRes = await fetchOrderChecked(orderId);
+      if (orderRes.failed) {
+        setLoadFailed(true);
+        setOrder(null);
+        return;
+      }
+      const foundOrder = orderRes.row;
+      const [checked, open, video] = await Promise.all([
         fetchEvidenceForOrderChecked(orderId),
         fetchMyOpenDisputeForOrder(orderId, user.id),
         fetchDisputeVideoReady(orderId, user.id),
       ]);
       setOrder(foundOrder);
       setEvidence(checked.rows || []);
-      setEvidenceFailed(checked.failed);
+      setEvidenceFailed(checked.failed || video?.failed === true);
       setVideoReady(video?.ready === true);
       if (open) setExistingTicket(open.ticket_id);
     } catch (err) {
@@ -284,6 +299,25 @@ export default function Dispute() {
   }
 
   if (!order) {
+    if (loadFailed) {
+      return (
+        <div className="mx-auto max-w-2xl px-4 py-6">
+          <h1 className="text-xl font-bold">Report a problem</h1>
+          <EmptyState
+            title="Could not load this order"
+            body="Check your connection and try again — the order is still there."
+            action={
+              <div className="flex flex-wrap gap-2">
+                <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+                <Link to="/dashboard">
+                  <GhostButton>Back to dashboard</GhostButton>
+                </Link>
+              </div>
+            }
+          />
+        </div>
+      );
+    }
     return (
       <div className="mx-auto max-w-2xl px-4 py-6">
         <h1 className="text-xl font-bold">Report a problem</h1>

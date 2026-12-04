@@ -49,6 +49,7 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
+import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
 function timeAgo(iso) {
@@ -120,6 +121,21 @@ export default function Admin() {
   // Milestone 19 — withdrawal debt check (seller user id -> amount owed).
   const [debtSellerId, setDebtSellerId] = useState("");
   const [debtResult, setDebtResult] = useState(null);
+  // Night deep check 2026-12-02 — record a manual withdrawal payout
+  // in the ledger (seller user id, amount, currency). Before this
+  // the payout left no ledger row, so the seller's available balance
+  // never dropped and the same money could be paid out twice.
+  const [payoutSellerId, setPayoutSellerId] = useState("");
+  const [payoutAmount, setPayoutAmount] = useState("");
+  const [payoutCurrency, setPayoutCurrency] = useState("");
+  // Morning deep check 2026-12-04 (M35 §2): the payout note was
+  // hard-coded, so the "give a second same-amount payout a note
+  // that tells it apart" escape in the milestone-35 header did not
+  // exist in the UI — a seller with two same-amount payouts could
+  // only wait 10 minutes. The team can now tell payouts apart.
+  const [payoutNote, setPayoutNote] = useState(
+    "Manual withdrawal payout — paid by hand by the PulseMarket team."
+  );
   const [busyAction, setBusyAction] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -646,7 +662,13 @@ export default function Admin() {
         orderId: order.id,
       });
       if (!sent) {
-        throw new Error("The nudge could not be sent — the notification was refused. Try again.");
+        // Night deep check 2026-12-03: notifyUser() also returns
+        // null when the buyer turned order notifications OFF in
+        // Settings (only dispute/system are forced on) — "try
+        // again" then misleads the team, because retrying can never
+        // succeed. Say so plainly. Whether a team nudge should
+        // bypass that opt-out is a decision for Richard.
+        throw new Error("The nudge could not be sent — the buyer may have turned off order notifications, or the send failed. Try again, or contact them another way.");
       }
       setNudgedIds((prev) => (prev.includes(order.id) ? prev : [...prev, order.id]));
       try {
@@ -723,6 +745,62 @@ export default function Admin() {
     } catch (err) {
       setError(err?.message || "Could not check that seller's debt.");
       setDebtResult(null);
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Night deep check 2026-12-02: record a manual withdrawal payout
+  // AFTER paying the seller by hand, so the ledger drops their
+  // available balance and the same money cannot be paid twice. This
+  // does not pay anything itself — the hand payment happens first,
+  // outside the app. It does NOT run the debt check: the page
+  // already tells the team to check debt above first.
+  async function handleRecordPayout(e) {
+    e.preventDefault();
+    const sellerId = payoutSellerId.trim();
+    const amount = Number(payoutAmount);
+    const currency = payoutCurrency.trim().toUpperCase();
+    if (!sellerId) {
+      setError("Enter the seller's user ID first — it is shown on their pending verification row and on their orders.");
+      return;
+    }
+    if (!Number.isInteger(amount) || amount <= 0) {
+      setError("Enter a payout amount above zero, with no kobo or cents.");
+      return;
+    }
+    if (!currency) {
+      setError("Enter the payout currency (for example NGN).");
+      return;
+    }
+    if (actionRef.current) return;
+    actionRef.current = "record-payout";
+    setError("");
+    setNotice("");
+    setBusyAction("record-payout");
+    try {
+      // Morning deep check 2026-12-04 (M35 §2): the note used to be
+      // hard-coded here, so a second genuine payout of the same
+      // amount to the same seller was refused with no way to tell it
+      // apart except waiting 10 minutes. The form now carries a note
+      // field (prefilled with the old fixed text); a blank note falls
+      // back to it.
+      await recordWithdrawalPayout(
+        sellerId,
+        amount,
+        currency,
+        payoutNote.trim() ||
+          "Manual withdrawal payout — paid by hand by the PulseMarket team.",
+        user
+      );
+      setNotice(
+        `Recorded ${formatMoney(amount, currency)} payout for this seller — their available balance is now reduced. The debt check above must still pass before any payout.`
+      );
+      setPayoutAmount("");
+      setPayoutCurrency("");
+    } catch (err) {
+      setError(err?.message || "Could not record this payout.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -1384,11 +1462,71 @@ export default function Admin() {
                 </p>
               ) : (
                 <p className="mt-2 rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">
-                  No debt owed — a manual payout may go ahead. Pay by hand as usual; this page
-                  does not move any money.
+                  No debt owed — a manual payout may go ahead. Pay by hand as usual, then record the payout in the form below so the seller&apos;s balance drops.
                 </p>
               )
             ) : null}
+          </section>
+
+          {/* Night deep check 2026-12-02 — record a manual withdrawal
+              payout in the ledger. The seller is paid by hand first
+              (outside the app); this form records it so their
+              available balance drops and the same money cannot be
+              paid out twice. Check the seller's debt above first —
+              do not record a payout while debt is owed. */}
+          <section className="mt-8">
+            <h2 className="font-semibold">Record payout</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              After paying a seller by hand, record the payout here so their available balance drops. Check the
+              seller&apos;s debt above first — do not record a payout while debt is owed.
+            </p>
+            <form onSubmit={handleRecordPayout} className="mt-2 space-y-2">
+              <label className="block text-sm font-semibold">
+                Seller user ID
+                <input
+                  className={`${inputCls} mt-1`}
+                  placeholder="Seller's user ID (from their verification row or an order)"
+                  value={payoutSellerId}
+                  onChange={(e) => setPayoutSellerId(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm font-semibold">
+                Amount paid
+                <input
+                  className={`${inputCls} mt-1`}
+                  placeholder="Amount paid by hand, no kobo or cents"
+                  value={payoutAmount}
+                  onChange={(e) => setPayoutAmount(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm font-semibold">
+                Currency
+                <input
+                  className={`${inputCls} mt-1`}
+                  placeholder="NGN"
+                  value={payoutCurrency}
+                  onChange={(e) => setPayoutCurrency(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm font-semibold">
+                Note
+                <input
+                  className={`${inputCls} mt-1`}
+                  placeholder="Manual withdrawal payout — paid by hand by the PulseMarket team."
+                  value={payoutNote}
+                  onChange={(e) => setPayoutNote(e.target.value)}
+                />
+                <span className="mt-1 block text-xs font-normal text-neutral-500">
+                  Change the note when recording a second payout of the same amount to the same seller — an
+                  identical payout within 10 minutes is refused as a possible duplicate.
+                </span>
+              </label>
+              <div>
+                <PrimaryButton type="submit" disabled={busyAction !== ""}>
+                  {busyAction === "record-payout" ? "Recording…" : "Record payout"}
+                </PrimaryButton>
+              </div>
+            </form>
           </section>
 
           {/* (e) Locked handoffs */}
