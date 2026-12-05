@@ -222,7 +222,14 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
       .eq("amount", -amount)
       .eq("currency", cur)
       .gte("created_at", new Date(windowStartMs).toISOString())
-      .limit(10);
+      // Night deep check 2026-12-04: newest first with a wider
+      // bound — the unordered 10-row page could miss the row
+      // carrying the matching note once a seller had more than 10
+      // same-amount withdrawals in 10 minutes, and a double payout
+      // slipped past the app check (the M35/M36 trigger is still
+      // the backstop).
+      .order("created_at", { ascending: false })
+      .limit(50);
     if (dupError) throw dupError;
     const sameNote = (a, b) => String(a || "").trim() === String(b || "").trim();
     if ((recent || []).some((r) => sameNote(r.note, cleanNote))) {

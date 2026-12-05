@@ -73,6 +73,19 @@ export default function Dispute() {
   // a network blip rendered "Order not found." with no retry (the
   // same bug class fixed on the other pages last night).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
+  // — a hung fetch used to sit on "Loading…" for ever. Armed only
+  // for the first load and the retry tap. load() clears the timer
+  // when it settles; a late fetch still heals the page (load()
+  // resets loadFailed once the order lands).
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setLoadFailed(true);
+      setLoading(false);
+    }, 15000);
+  }
   const [sentTicket, setSentTicket] = useState(null);
 
   // In-app dispute video capture (10–20s, MediaRecorder — same flow
@@ -104,12 +117,20 @@ export default function Dispute() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipUrl]);
 
-  const load = useCallback(async () => {
+  // Morning deep check 2026-12-05: the re-read after saving a
+  // dispute video used to blank the whole report form to
+  // "Loading…" — including the explanation already typed — because
+  // load() always set loading true. A silent re-read (silent=true)
+  // refreshes the evidence list behind the form instead, the same
+  // pattern OrderDetail uses. A failed silent re-read keeps the
+  // form as it is (the "Saved" notice already stands) instead of
+  // nulling the order into the retry screen.
+  const load = useCallback(async (silent = false) => {
     if (!user || !orderId) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError("");
     setLoadFailed(false);
     setEvidenceFailed(false);
@@ -119,6 +140,7 @@ export default function Dispute() {
       // run once the order is known to exist.
       const orderRes = await fetchOrderChecked(orderId);
       if (orderRes.failed) {
+        if (silent) return;
         setLoadFailed(true);
         setOrder(null);
         return;
@@ -134,15 +156,31 @@ export default function Dispute() {
       setEvidenceFailed(checked.failed || video?.failed === true);
       setVideoReady(video?.ready === true);
       if (open) setExistingTicket(open.ticket_id);
+      // A late fetch heals the page: the timer may have set
+      // loadFailed while these reads were still in flight.
+      setLoadFailed(false);
     } catch (err) {
-      setError(err?.message || "Could not load this order.");
+      // A silent re-read that throws leaves the form alone — the
+      // upload notice already told the student the video saved.
+      if (!silent) setError(err?.message || "Could not load this order.");
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
   }, [user, orderId]);
 
   useEffect(() => {
+    armLoadTimer();
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   useEffect(() => {
@@ -216,7 +254,9 @@ export default function Dispute() {
           ? "Saved — verified ✓"
           : `Saved, but not verified — ${row.verified_reason || "it did not pass the rule."}`
       );
-      await load();
+      // Silent re-read: the evidence list refreshes behind the
+      // form instead of blanking it to "Loading…".
+      await load(true);
     } catch (err) {
       setClipError(err?.message || "Could not save this video.");
     } finally {
@@ -308,7 +348,7 @@ export default function Dispute() {
             body="Check your connection and try again — the order is still there."
             action={
               <div className="flex flex-wrap gap-2">
-                <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+                <PrimaryButton onClick={() => { setLoading(true); armLoadTimer(); load(); }}>Try again</PrimaryButton>
                 <Link to="/dashboard">
                   <GhostButton>Back to dashboard</GhostButton>
                 </Link>
@@ -341,6 +381,25 @@ export default function Dispute() {
   // 'reserved' order has not started (cancel it instead) and a
   // closed order's money has already moved. Say so here instead of
   // showing a form that can only fail on submit.
+  // Night deep check 2026-12-04: a cash order holds no money
+  // either — it is settled face to face, so a report here could
+  // never resolve through the ledger (fileDispute refuses cash
+  // too). Same treatment: say so instead of showing the form.
+  if (order.payment_method === "cash") {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-6">
+        <h1 className="text-xl font-bold">Report a problem</h1>
+        <p className="mt-4 text-sm text-neutral-500">
+          Cash orders are settled face to face — there is no held money to freeze. Email pulsemarketsupport@gmail.com with the order code and the team will look into it.
+        </p>
+        <div className="mt-4">
+          <Link to={`/order/${order.id}`}>
+            <GhostButton>Back to order</GhostButton>
+          </Link>
+        </div>
+      </div>
+    );
+  }
   const DISPUTABLE_STATUSES = ["paid", "held", "shipped", "delivered"];
   if (!DISPUTABLE_STATUSES.includes(order.status)) {
     return (

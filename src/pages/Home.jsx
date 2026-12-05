@@ -108,10 +108,12 @@ export default function Home({ user, verification }) {
   // state, so `l.state === ""` never matched and "Near you" was
   // empty for ever while the page promised listings would appear.
   // Match them by country instead — the best "near" available when
-  // there is no campus state.
+  // there is no campus state. Listings from before Milestone 25
+  // carry country null; they are Nigerian, so a missing country
+  // counts as Nigeria (night deep check 2026-12-04).
   const nearYou = sortListings(
     visible.filter((l) =>
-      myState ? l.state === myState : myCountry ? l.country === myCountry : false
+      myState ? l.state === myState : myCountry ? (l.country || "Nigeria") === myCountry : false
     )
   );
   // Milestone 20 (APP-16): "Just dropped" must not repeat the

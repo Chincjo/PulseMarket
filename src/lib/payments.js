@@ -163,14 +163,28 @@ export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", 
   let key;
   let label;
   let isEstimate;
-  if (!buyerState || !sellerState || buyerState === sellerState) {
+  // Night deep check 2026-12-04: states are free text outside the
+  // Nigerian list — the seller's region is typed at Sell time and
+  // the buyer types the ship-to state at checkout — so "Greater
+  // Accra" vs "greater accra" (or a trailing space) used to price
+  // as "far" instead of same-state, and "ogun" vs "Ogun" missed
+  // the neighbour list entirely. Compare trimmed and lowercased on
+  // both sides, and find the seller's map key the same way (the
+  // map keys are exact-case Nigerian names). The database copy in
+  // pm_shipping_fee (milestone-37 §2) normalises the same way, so
+  // the app and the server still agree on the fee.
+  const normState = (s) => String(s || "").trim().toLowerCase();
+  if (!buyerState || !sellerState || normState(buyerState) === normState(sellerState)) {
     ngnFee = 1500;
     key = "same";
     label = "Same state";
     isEstimate = false;
   } else {
-    const neighbours = NEIGHBOURING_STATES[sellerState] || [];
-    if (neighbours.includes(buyerState)) {
+    const sellerKey = Object.keys(NEIGHBOURING_STATES).find(
+      (k) => k.toLowerCase() === normState(sellerState)
+    );
+    const neighbours = (sellerKey ? NEIGHBOURING_STATES[sellerKey] : []).map((n) => n.toLowerCase());
+    if (neighbours.includes(normState(buyerState))) {
       ngnFee = 2500;
       key = "neighbouring";
       label = "Neighbouring state";

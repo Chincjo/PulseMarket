@@ -135,7 +135,10 @@
 --   a restore from an old backup, must never silently re-install a
 --   version of these functions that pre-dates the fix.
 --     (a) auto_release_overdue_orders() still carries the frozen
---         guard (M12/M22: 'frozen' in the definition).
+--         guard (M12/M22: 'coalesce(ord.frozen, false)' in the
+--         definition — the bare word 'frozen' is not enough: it
+--         could survive in a comment after the guard itself was
+--         dropped).
 --     (b) insert_notification() still carries the other-party check
 --         (the caller may notify only the other party to the order).
 --     (c) The "Anyone reads evidence media" policy no longer exists
@@ -149,7 +152,7 @@ begin
   from pg_proc
   where proname = 'auto_release_overdue_orders'
     and pronamespace = 'public'::regnamespace;
-  if v_def is null or position('frozen' in v_def) = 0 then
+  if v_def is null or position('coalesce(ord.frozen' in v_def) = 0 then
     raise exception 'M36 regression guard: auto_release_overdue_orders() has lost the frozen guard — restore the live definition before running this file.';
   end if;
 
@@ -309,17 +312,17 @@ begin
 
     if not v_has_held_leg then
       insert into public.wallet_ledger
-        (order_id, user_id, bucket, kind, amount, note, created_by)
+        (order_id, user_id, bucket, kind, amount, currency, note, created_by)
       values
-        (o.id, o.seller_id, 'held', 'release', -v_held_out,
+        (o.id, o.seller_id, 'held', 'release', -v_held_out, o.currency,
          'Auto-release (48h) — released from hold for order ' || o.code,
          null);
     end if;
     if not v_has_avail_leg then
       insert into public.wallet_ledger
-        (order_id, user_id, bucket, kind, amount, note, created_by)
+        (order_id, user_id, bucket, kind, amount, currency, note, created_by)
       values
-        (o.id, o.seller_id, 'available', 'release', v_release_in,
+        (o.id, o.seller_id, 'available', 'release', v_release_in, o.currency,
          'Auto-release (48h) — released to seller for order ' || o.code,
          null);
     end if;

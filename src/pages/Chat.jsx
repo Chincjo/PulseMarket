@@ -110,6 +110,27 @@ export default function Chat({ verification }) {
     async function load() {
       if (loadRunning.current) return;
       loadRunning.current = true;
+      // Night deep check 2026-12-04: ~15s ceiling (ChatThread's
+      // pattern) — a hung first fetch used to hold loadRunning for
+      // ever, so every later poll returned early and "Loading your
+      // chats…" never cleared. The timer frees loadRunning: a hung
+      // first load gets the retry screen, a hung later poll gets
+      // the refresh note instead (the chats stay on screen). A
+      // late fetch still heals the page (the success path below
+      // clears loadFailed / the refresh error).
+      const loadTimer = setTimeout(() => {
+        if (!cancelled) {
+          loadRunning.current = false;
+          if (!hasLoadedOnce.current) {
+            setConversations([]);
+            setHasMore(false);
+            setLoadFailed(true);
+            setLoading(false);
+          } else {
+            setRefreshError("Could not refresh your chats — check your connection. They will refresh on their own.");
+          }
+        }
+      }, 15000);
       try {
         const { rows, hasMore: more, failed } = await loadPages(user.id, pagesLoaded.current);
         if (cancelled) return;
@@ -176,6 +197,7 @@ export default function Chat({ verification }) {
           setLoading(false);
         }
       } finally {
+        clearTimeout(loadTimer);
         loadRunning.current = false;
       }
     }

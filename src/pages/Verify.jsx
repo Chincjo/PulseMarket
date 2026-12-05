@@ -52,6 +52,24 @@ function friendlyError(err) {
   return "Something went wrong. Please try again.";
 }
 
+// Night deep check 2026-12-04: the resubmit/replace catches used to
+// show err.message first — right for the RPCs' own plain-English
+// refusals ("Submit different ID photos…"), but a transport or
+// database failure surfaced raw ("Failed to fetch", "Database
+// error…"). Map only the infrastructure patterns; anything else
+// passes through untouched, so a deliberate refusal still reads as
+// the team wrote it. Returns null when nothing matches.
+function infraErrorMessage(err) {
+  const msg = err?.message || "";
+  if (/network|fetch failed/i.test(msg))
+    return "Could not reach the server. Check your connection and try again.";
+  if (/database error/i.test(msg))
+    return "Something went wrong. Please try again.";
+  if (/jwt expired|invalid jwt|session expired|invalid session/i.test(msg))
+    return "Your session expired — please sign in again and try again.";
+  return null;
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FILE_MB = 10;
 
@@ -549,7 +567,8 @@ export default function Verify({ onVerified, initialVerification }) {
             [photoPaths.facePath, photoPaths.govIdPath].filter(Boolean)
           );
           setFormError(
-            err?.message ||
+            infraErrorMessage(err) ||
+              err?.message ||
               "Could not submit your verification again. Please check your connection and try again."
           );
           return;
@@ -782,7 +801,8 @@ export default function Verify({ onVerified, initialVerification }) {
         } catch (err) {
           await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);
           setFormError(
-            err?.message ||
+            infraErrorMessage(err) ||
+              err?.message ||
               "Could not submit your verification again. Please check your connection and try again."
           );
           return;
@@ -985,7 +1005,7 @@ export default function Verify({ onVerified, initialVerification }) {
       setReplaceDone("Photos replaced — the team will review your new photos. You are still in the queue.");
     } catch (err) {
       setReplaceError(
-        err?.message || "Could not replace your ID photos. Please check your connection and try again."
+        infraErrorMessage(err) || err?.message || "Could not replace your ID photos. Please check your connection and try again."
       );
     } finally {
       inFlightRef.current = false;
@@ -1089,7 +1109,7 @@ export default function Verify({ onVerified, initialVerification }) {
       setReplaceFaceDone("Photos replaced — the team will review your new photos. You are still in the queue.");
     } catch (err) {
       setReplaceFaceError(
-        err?.message || "Could not replace your photos. Please check your connection and try again."
+        infraErrorMessage(err) || err?.message || "Could not replace your photos. Please check your connection and try again."
       );
     } finally {
       inFlightRef.current = false;

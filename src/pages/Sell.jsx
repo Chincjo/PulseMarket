@@ -127,6 +127,13 @@ export default function Sell({ verification }) {
         return missing;
       }
       case 1: {
+        // Morning deep check 2026-12-05: the price used to be
+        // silently rounded (8500.6 became 8501, "1e3" became 1000)
+        // — the seller never saw the change. Only plain whole
+        // digits are accepted now, same rule as the edit form.
+        if (!/^\d+$/.test(String(price).trim())) {
+          return ["Your price (whole numbers only — no decimals)"];
+        }
         const n = Math.round(Number(price) || 0);
         if (!price || n <= 0) return ["Your price (above 0)"];
         // Night deep check 2026-11-30: the cap is currency-aware
@@ -436,7 +443,7 @@ export default function Sell({ verification }) {
             </div>
           ) : null}
           {price && Math.round(Number(price) || 0) > maxPriceFor(currency) ? (
-            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
               That price is over the {formatMoney(maxPriceFor(currency), currency)} limit — lower it to continue.
             </p>
           ) : null}
@@ -595,7 +602,7 @@ export default function Sell({ verification }) {
             </ul>
           </div>
           {missingAll().length > 0 && (
-            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
               {missingMessage(missingAll())}
             </p>
           )}

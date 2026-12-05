@@ -87,6 +87,25 @@ async function readOrder(id) {
   return data;
 }
 
+// Night deep check 2026-12-04: the plain readOrder returns null
+// for a failed read AND for a missing order, so every money
+// action said "Order not found." on a network blip. The checked
+// variant tells them apart: a failed read is a connection
+// problem, not a missing order.
+async function readOrderChecked(id) {
+  if (!supabase || !id) return { order: null, failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch order for handoff");
+    return { order: null, failed: true };
+  }
+  return { order: data || null, failed: false };
+}
+
 async function updateOrder(id, patch) {
   const { data, error } = await supabase
     .from("orders")
@@ -142,7 +161,8 @@ export async function logSecurityEvent(orderId, userId, action, detail) {
 // the QR code — it is not saved on the order.
 export async function ensureSellerCode(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.delivery_method !== "meetup") {
     throw new Error("This handoff is only for meet-in-person orders.");
@@ -223,7 +243,8 @@ export async function scanSellerCode(orderId, code) {
   });
   if (error) throw new Error(error.message || "Could not check the seller code. Try again.");
   if (data) return readOrder(orderId);
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.handoff_locked) {
     throw new Error("Too many wrong codes — this handoff is locked.");
@@ -262,8 +283,18 @@ export async function uploadHandoffPhoto(orderId, role, dataUrl) {
     throw new Error("Choose buyer or seller for the handoff photo.");
   }
   if (!dataUrl) throw new Error("Take a photo first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
+  // Morning deep check 2026-12-05: a shipping order has no
+  // face-to-face handoff — its confirmations and photos mean
+  // nothing (the release gates already treat shipping as
+  // handoff-complete), so a handover photo here could only
+  // mislead the team reading the order row. Refuse it plainly;
+  // the Handoff page never offers it for shipping orders.
+  if (order.delivery_method !== "meetup") {
+    throw new Error("This order is being shipped — there is no face-to-face handoff to photograph.");
+  }
   const userId = await currentUserId();
   if (!userId) throw new Error("Sign in first to upload a handoff photo.");
   const expectedId = role === "buyer" ? order.buyer_id : order.seller_id;
@@ -341,8 +372,16 @@ export async function confirmHandoff(orderId, role) {
   if (role !== "buyer" && role !== "seller") {
     throw new Error("Choose buyer or seller to confirm the handoff.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
+  // Morning deep check 2026-12-05: same as uploadHandoffPhoto —
+  // a shipping order has no handoff to confirm, and a confirm
+  // flag on one would mislead the team reading the order row.
+  // The Handoff page never offers it for shipping orders.
+  if (order.delivery_method !== "meetup") {
+    throw new Error("This order is being shipped — there is no face-to-face handoff to confirm.");
+  }
   // Same closed-order guard as uploadHandoffPhoto: confirming a
   // handoff on a closed order writes confirmations that can never
   // be used (release / delivery refuse closed orders).
@@ -415,7 +454,8 @@ export async function unlockHandoff(orderId) {
   if (!user?.user || user.user.email !== OWNER_EMAIL) {
     throw new Error("Only the PulseMarket team can unlock a handoff.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (!order.handoff_locked && !(order.code_attempts || 0)) return order;
   const updated = await updateOrder(orderId, {

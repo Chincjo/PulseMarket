@@ -172,6 +172,20 @@ export default function Admin() {
   const [resolving, setResolving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
+  // — a hung fetch used to sit on "Loading…" for ever, and the
+  // panel has no retry button. Armed for the first load; load()
+  // clears the timer when the core lists settle, and a late fetch
+  // still heals the page (load() clears the error when no list
+  // failed). The team reloads the page to retry.
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setError("Could not load the team panel. Check your connection and reload the page.");
+      setLoading(false);
+    }, 15000);
+  }
   const [notice, setNotice] = useState("");
   // Milestone 20 (APP-9): paid-but-unconfirmed orders, oldest first.
   const [paidOrders, setPaidOrders] = useState([]);
@@ -188,13 +202,22 @@ export default function Admin() {
 
   const isOwner = isOwnerUser(user);
 
-  const load = useCallback(async () => {
+  // Morning deep check 2026-12-05: every team action ended with
+  // load(), which set loading true and blanked the whole panel to
+  // "Loading…" while it re-read — the team lost their place after
+  // every resolve / refund / payout. A silent re-read (silent=true)
+  // refreshes the lists behind the panel instead, the same pattern
+  // OrderDetail uses. Silent re-reads do not arm the load timer
+  // either: the timer's "Could not load the team panel" error
+  // belongs to the first load, not a post-action refresh.
+  const load = useCallback(async (silent = false) => {
     if (!isOwner) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError("");
+    if (!silent) armLoadTimer();
     // Night deep check 2026-11-29: the five core lists used to load
     // in one Promise.all — one failure (e.g. disputes) blanked all
     // five AND left "Could not load the team panel." over sections
@@ -222,6 +245,14 @@ export default function Admin() {
       setError(
         `Could not load: ${failedLists.join(", ")}. The other sections below loaded on their own — try again for the failed ones.`
       );
+    } else {
+      // A late fetch heals the page: the timer may have set the
+      // error while these lists were still in flight.
+      setError("");
+    }
+    if (loadTimerRef.current) {
+      clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
     }
     setLoading(false);
     // Milestone 17: pending verifications load separately, so a
@@ -281,6 +312,12 @@ export default function Admin() {
 
   useEffect(() => {
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   async function openDispute(dispute) {
@@ -341,7 +378,7 @@ export default function Admin() {
       setSelectedOrder(null);
       setSelectedEvidence([]);
       setResolutionNote("");
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not resolve this dispute.");
     } finally {
@@ -373,7 +410,7 @@ export default function Admin() {
     try {
       await cancelOrder(order.id, user);
       setNotice(`Paid order ${order.code} cancelled — return the transfer to the buyer by hand.`);
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not cancel this order.");
     } finally {
@@ -402,7 +439,7 @@ export default function Admin() {
     try {
       await confirmBoostPurchase(row);
       setNotice("Boost confirmed — the listing is boosted now.");
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not confirm this boost.");
     } finally {
@@ -441,7 +478,7 @@ export default function Admin() {
     try {
       const { note } = await refundHeldOrder(order.id, user);
       setNotice(note || "Order refunded.");
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not refund this order.");
     } finally {
@@ -470,7 +507,7 @@ export default function Admin() {
     try {
       await unlockHandoff(order.id);
       setNotice(`Handoff unlocked for order ${order.code} — the buyer can try the seller code again.`);
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not unlock this handoff.");
     } finally {
@@ -568,7 +605,7 @@ export default function Admin() {
       await reviewVerification(row.user_id, "approved");
       setNotice(`Verification approved for ${who}. They can now post and chat.`);
       setViewingPhotos(null);
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not update this verification.");
     } finally {
@@ -618,7 +655,7 @@ export default function Admin() {
       setRejectReason("");
       setRejectNote("");
       setViewingPhotos(null);
-      await load();
+      await load(true);
     } catch (err) {
       const message = String(err?.message || "");
       const rpcMissing =
@@ -700,7 +737,7 @@ export default function Admin() {
     try {
       const { note } = await reconcileOrder(order.id, user);
       setNotice(note || "Order reconciled.");
-      await load();
+      await load(true);
     } catch (err) {
       setError(err?.message || "Could not reconcile this order.");
     } finally {
@@ -755,8 +792,15 @@ export default function Admin() {
   // AFTER paying the seller by hand, so the ledger drops their
   // available balance and the same money cannot be paid twice. This
   // does not pay anything itself — the hand payment happens first,
-  // outside the app. It does NOT run the debt check: the page
-  // already tells the team to check debt above first.
+  // outside the app.
+  // Night deep check 2026-12-04: the debt check now runs HERE, for
+  // this seller, before anything is recorded. The page used to only
+  // TELL the team to check debt above first, and the success notice
+  // even said the check "must still pass" AFTER the payout was
+  // already recorded — so a seller in debt could be paid by
+  // mistake (or by checking a different seller's debt above).
+  // Any debt owed, in any currency, refuses the payout; a failed
+  // check fails closed.
   async function handleRecordPayout(e) {
     e.preventDefault();
     const sellerId = payoutSellerId.trim();
@@ -780,6 +824,22 @@ export default function Admin() {
     setNotice("");
     setBusyAction("record-payout");
     try {
+      // Night deep check 2026-12-04: the debt check for THIS seller
+      // runs here, before the payout is recorded (see the comment
+      // above handleRecordPayout). Any debt owed refuses the
+      // payout; a failed check fails closed.
+      let debt;
+      try {
+        debt = await checkSellerDebtForPayout(sellerId);
+      } catch {
+        throw new Error("Could not check this seller's debt — check your connection and try again. The payout was not recorded.");
+      }
+      if (!debt.sellerFound) {
+        throw new Error("No verification record for that seller ID — check the ID and try again. Do not pay until the seller is found.");
+      }
+      if (Object.keys(debt.byCurrency || {}).length > 0) {
+        throw new Error(`Do NOT pay this withdrawal — this seller owes ${formatDebtByCurrency(debt.byCurrency)} back to PulseMarket. Settle the debt first.`);
+      }
       // Morning deep check 2026-12-04 (M35 §2): the note used to be
       // hard-coded here, so a second genuine payout of the same
       // amount to the same seller was refused with no way to tell it
@@ -795,7 +855,7 @@ export default function Admin() {
         user
       );
       setNotice(
-        `Recorded ${formatMoney(amount, currency)} payout for this seller — their available balance is now reduced. The debt check above must still pass before any payout.`
+        `Recorded ${formatMoney(amount, currency)} payout for this seller — their available balance is now reduced. The debt check passed before this payout was recorded.`
       );
       setPayoutAmount("");
       setPayoutCurrency("");

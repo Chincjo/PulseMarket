@@ -90,6 +90,19 @@ export default function Notifications() {
   const [orders, setOrders] = useState([]);
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
+  // — a hung fetch used to sit on "Loading notifications…" for
+  // ever. Armed only for the first load and the retry tap. load()
+  // clears the timer when it settles; a late fetch still heals
+  // the page (load() clears the error once the lists land).
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setError("Could not load notifications. Try again.");
+      setLoading(false);
+    }, 15000);
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Morning deep check 2026-12-01 (m13): synchronous ref guard
@@ -139,16 +152,35 @@ export default function Notifications() {
       }
       if (anyFailed) {
         setError("Could not load notifications. Try again.");
+      } else {
+        // A late fetch heals the page: the timer may have set the
+        // error while these reads were still in flight.
+        setError("");
       }
     } catch (err) {
       setError(err?.message || "Could not load notifications. Try again.");
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
-  }, [user]);
+    // Night deep check 2026-12-04: setError is listed so the
+    // manual memoization stays preservable (the compiler infers
+    // it as a dependency); it is a stable setter, so the callback
+    // still only re-creates when `user` changes.
+  }, [user, setError]);
 
   useEffect(() => {
+    armLoadTimer();
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   async function openItem(item) {
@@ -172,7 +204,15 @@ export default function Notifications() {
         // Still navigate below.
       }
     }
-    if (item.link) navigate(item.link);
+    // Night deep check 2026-12-04: only in-app links are ever
+    // written now (M36 §11), but a legacy row could carry an
+    // external URL — react-router would treat it as an in-app path
+    // and land on NotFound. Navigate only for in-app links.
+    // Morning deep check 2026-12-05: a "//evil.com" link also
+    // starts with "/" — and react-router would follow it out of
+    // the app as a protocol-relative URL. Refuse those too.
+    const link = String(item.link || "");
+    if (link.startsWith("/") && !link.startsWith("//")) navigate(item.link);
   }
 
   async function onMarkAllRead() {
@@ -292,7 +332,7 @@ export default function Notifications() {
       {error && (
         <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}{" "}
-          <button type="button" className="font-semibold underline" onClick={() => load()}>
+          <button type="button" className="font-semibold underline" onClick={() => { setLoading(true); armLoadTimer(); load(); }}>
             Try again
           </button>
         </p>

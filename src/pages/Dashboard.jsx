@@ -418,9 +418,12 @@ export default function Dashboard() {
                     <GhostButton disabled={busyId !== null} onClick={() => setStatus(d, "sold")}>Mark sold</GhostButton>
                     <GhostButton disabled={busyId !== null} onClick={() => reactivate(d)}>Back to active</GhostButton>
                   </>
-                ) : (
-                  <GhostButton disabled={busyId !== null} onClick={() => reactivate(d)}>Back to active</GhostButton>
-                )}
+                ) : /* Night deep check 2026-12-04: sold is terminal
+                        — "Back to active" used to render here too
+                        (ListingDetail lost it in the morning;
+                        Dashboard was missed) and the tap could only
+                        fail with plain words. */
+                null}
                 <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>
               </div>
               {editingId === d.id ? (

@@ -827,18 +827,25 @@ export async function deleteEvidence(id) {
       throw new Error("This order has an open return — its evidence stays until the return is resolved.");
     }
     if (row.kind === "dispute") {
-      const { data: openDispute, error: disputeError } = await supabase
+      // Morning deep check 2026-12-05: the check used to cover
+      // only OPEN disputes — once the team resolved one, the buyer
+      // could delete the verified video the decision rested on,
+      // and the case had no proof left if it was ever questioned.
+      // A dispute video stays as the record of what was reported,
+      // even after the team resolves it. (Deleting before any
+      // dispute is filed stays allowed; a re-file needs a fresh
+      // video recorded after the last resolution anyway.)
+      const { data: anyDispute, error: disputeError } = await supabase
         .from("disputes")
         .select("id")
         .eq("order_id", row.order_id)
-        .in("status", ["open", "under_review"])
         .limit(1)
         .maybeSingle();
       if (disputeError) {
         throw new Error("Could not check this order — try again.");
       }
-      if (openDispute) {
-        throw new Error("This video backs an open dispute — it stays until the team resolves it.");
+      if (anyDispute) {
+        throw new Error("This video backs a dispute on this order — it stays as the record of what was reported, even after the team resolves it.");
       }
     }
   }

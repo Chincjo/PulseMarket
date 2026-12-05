@@ -41,6 +41,9 @@ export default function Invite() {
           return;
         }
         setCode(inviteCode);
+        // A late fetch heals the page: the timer below may have set
+        // the error while this read was still in flight.
+        setError("");
         // Morning deep check 2026-12-01 (m41): the count read fails
         // on its own — the code above still shows when it does.
         try {
@@ -54,12 +57,27 @@ export default function Invite() {
       } catch (err) {
         if (alive) setError(err?.message || "Could not load your invite code. Try again.");
       } finally {
+        clearTimeout(loadTimer);
         if (alive) setLoading(false);
       }
     }
+    // Night deep check 2026-12-04: ~15s ceiling — a hung fetch
+    // used to sit on "Loading your invite code…" for ever. Cleared
+    // when the read settles; a late fetch still heals the page
+    // (the success path above clears the error).
+    const loadTimer = setTimeout(() => {
+      // No user: the load returned early without clearing the
+      // timer (it never entered the try), so guard here instead of
+      // showing a load error to a signed-out visit.
+      if (alive && user) {
+        setError("Could not load your invite code. Check your connection and try again.");
+        setLoading(false);
+      }
+    }, 15000);
     load();
     return () => {
       alive = false;
+      clearTimeout(loadTimer);
     };
   }, [user]);
 

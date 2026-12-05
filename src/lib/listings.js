@@ -234,7 +234,13 @@ export function sortListings(list) {
 // differ, only nationwide listings cross the border — a same-state-only
 // listing never reaches a buyer in another country.
 export function visibleTo(listing, buyerState, buyerCountry = null) {
-  if (buyerCountry && listing.country && listing.country !== buyerCountry) {
+  // Night deep check 2026-12-04: listings created before Milestone
+  // 25 carry country null — they are Nigerian (only verified
+  // students could list before then), so treat a missing country
+  // as Nigeria instead of skipping the check and showing a
+  // same-state-only Nigerian listing to a foreign buyer.
+  const listingCountry = listing.country || "Nigeria";
+  if (buyerCountry && listingCountry !== buyerCountry) {
     return listing.ships_to === "nationwide";
   }
   if (!buyerState) return true;
@@ -1303,7 +1309,11 @@ export async function updateListing(id, patch, opts = {}) {
   validateListingKeys(patch, allowed);
   // The listing's currency prices the cap in checkListingValues —
   // read the row once here and reuse it in both branches below.
-  const listing = await fetchListing(id);
+  // Night deep check 2026-12-04: the plain read returns null for
+  // a failed read AND a missing listing, so a network blip during
+  // an edit said "Listing not found." Use the checked read.
+  const { row: listing, failed: listingFailed } = await fetchListingChecked(id);
+  if (listingFailed) throw new Error("Could not check this listing — try again.");
   if (!listing) throw new Error("Listing not found.");
   const clean = checkListingValues(patch, listing.currency || "NGN", listing.seller_id);
   if (clean.boost_tier !== undefined && ![500, 1000].includes(clean.boost_tier)) {
@@ -1405,7 +1415,11 @@ export async function reactivateListing(id) {
   // this the tap failed with a raw database error. A sold item stays
   // sold even after the money is released; it must not go live again
   // for a second buyer to reserve and pay for.
-  const listing = await fetchListing(id);
+  // Night deep check 2026-12-04: checked read — a failed read
+  // during a reactivate said "Listing not found." instead of
+  // "try again".
+  const { row: listing, failed: listingFailed } = await fetchListingChecked(id);
+  if (listingFailed) throw new Error("Could not check this listing — try again.");
   if (!listing) throw new Error("Listing not found.");
   if (listing.status === "sold") {
     throw new Error("This item is sold — a sold listing cannot go back on sale.");
@@ -1427,7 +1441,11 @@ export async function deleteListing(id) {
   // delete it. updateListing checks this; deleteListing had no
   // app-side check at all, so any signed-in caller could delete
   // another student's listing (RLS was the only backstop).
-  const listing = await fetchListing(id);
+  // Night deep check 2026-12-04: checked read — a failed read
+  // during a delete said "Listing not found." instead of
+  // "try again".
+  const { row: listing, failed: listingFailed } = await fetchListingChecked(id);
+  if (listingFailed) throw new Error("Could not check this listing — try again.");
   if (!listing) throw new Error("Listing not found.");
   const { data: authData } = await supabase.auth.getUser();
   const caller = authData?.user || null;
@@ -1852,6 +1870,25 @@ export async function fetchWatchlistIds(userId) {
     return [];
   }
   return (data || []).map((r) => r.listing_id);
+}
+
+// Night deep check 2026-12-04: fetchWatchlistIds reads an
+// unordered, capped 500 rows to test membership for ONE listing —
+// a user with 500+ saved items could see "Save" on an item already
+// saved. Ask the database for that one row instead.
+export async function isWatchlisted(userId, listingId) {
+  if (!supabase || !userId || !listingId) return false;
+  const { data, error } = await supabase
+    .from("watchlist")
+    .select("listing_id")
+    .eq("user_id", userId)
+    .eq("listing_id", listingId)
+    .limit(1);
+  if (error) {
+    dbError(error, "check watchlist");
+    return false;
+  }
+  return (data || []).length > 0;
 }
 
 export async function setWatchlisted(userId, listingId, saved) {

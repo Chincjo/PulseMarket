@@ -564,10 +564,20 @@ async function fetchConversationsImpl(userId, { before } = {}) {
           // oldest batched message is still unread may have more
           // unread messages below the window — the count above is a
           // lower bound. Count it exactly, like the no-rows branch.
+          // Night deep check 2026-12-04: the backstop only fired
+          // when the oldest batched row was from the other side.
+          // When it is the user's OWN message — the user replied
+          // after unread messages arrived, and the global 1000-row
+          // batch cut off below the reply — unread messages below
+          // the window were counted as 0. The sender no longer
+          // matters: whenever the oldest batched row is newer than
+          // the read mark (or there is no mark), unread messages
+          // may sit below the window, so count exactly. When the
+          // oldest batched row is already read, nothing older can
+          // be unread, so no extra query is needed.
           const oldest = rows[rows.length - 1];
           if (
             oldest &&
-            oldest.sender_id !== userId &&
             (!lastRead || oldest.created_at > lastRead)
           ) {
             let q = supabase
@@ -1319,6 +1329,15 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) {
     return dbError("Pick a valid time for the meetup.", "schedule pickup");
   }
+  // Night deep check 2026-12-04: only the DATE was compared to
+  // today, so at 15:00 a meetup could be scheduled for today at
+  // 08:00 — a stale plan that looks confirmed. Refuse a time that
+  // has already passed. Only bites for today: a future date is
+  // always ahead of now, so it passes untouched.
+  const pickedAt = new Date(`${date}T${time}:00`);
+  if (!Number.isNaN(pickedAt.getTime()) && pickedAt.getTime() <= Date.now()) {
+    return dbError("That time has already passed today — pick a later time or another day.", "schedule pickup");
+  }
   const me = await currentUserId();
   if (!me) return null;
   const conv = await fetchConversation(conversationId);
@@ -1365,8 +1384,35 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
       return dbError(lastGateError, "schedule pickup");
     }
     if (listingRow.status && listingRow.status !== "active") {
-      lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
-      return dbError(lastGateError, "schedule pickup");
+      // Morning deep check 2026-12-05: a listing turns 'reserved'
+      // the moment an order is placed, so the blanket refusal
+      // above shut the meetup door for a live deal — the parties
+      // could cancel a meetup but never (re)plan one, even while
+      // the order was open. A reserved listing with an open order
+      // in THIS conversation may still be (re)planned: the deal is
+      // live and the meetup is part of it. A reserved listing with
+      // no order here (another buyer's deal) stays refused, as
+      // does a sold one.
+      if (listingRow.status === "reserved") {
+        const { data: liveOrder, error: liveOrderError } = await supabase
+          .from("orders")
+          .select("id")
+          .eq("listing_id", conv.listing_id)
+          .eq("buyer_id", conv.buyer_id)
+          .in("status", ["reserved", "paid", "held", "shipped", "delivered"])
+          .limit(1);
+        if (liveOrderError) {
+          lastGateError = "Could not check this order — try again.";
+          return dbError(lastGateError, "schedule pickup");
+        }
+        if (!liveOrder || liveOrder.length === 0) {
+          lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
+          return dbError(lastGateError, "schedule pickup");
+        }
+      } else {
+        lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
+        return dbError(lastGateError, "schedule pickup");
+      }
     }
   } else {
     lastGateError = "Could not check the item — try again.";
@@ -1422,6 +1468,21 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
     dbError(error, "schedule pickup");
     return null;
   }
+  // Morning deep check 2026-12-05: the ticket used to appear only
+  // in the chat — the other side never heard about a new or moved
+  // meetup unless the app was open (10s poll). Tell them, so
+  // nobody plans around a meetup they never saw. kind 'message'
+  // with the conversation id, like sendMessage's notice.
+  const otherId = conv.buyer_id === me ? conv.seller_id : conv.buyer_id;
+  if (otherId) {
+    notifyUser(otherId, {
+      kind: "message",
+      title: "Meetup planned",
+      body: `Meetup planned: ${spot} — ${date} at ${time}.`,
+      link: `/chat/${conversationId}`,
+      conversationId,
+    });
+  }
   lastGateError = "";
   return data;
 }
@@ -1472,6 +1533,19 @@ export async function cancelPickupTicket(ticketId) {
     lastGateError = "Could not cancel this meetup — try again.";
     dbError(error, "cancel pickup ticket");
     throw new Error("Could not cancel this meetup — try again.");
+  }
+  // Morning deep check 2026-12-05: cancelling used to tell nobody
+  // — the other side could travel to a meetup that no longer
+  // exists. Tell them, same shape as the plan notice above.
+  const otherId = conv.buyer_id === me ? conv.seller_id : conv.buyer_id;
+  if (otherId) {
+    notifyUser(otherId, {
+      kind: "message",
+      title: "Meetup cancelled",
+      body: `The meetup at ${data?.meetup_spot || "the planned spot"} on ${data?.date || ""} at ${data?.time || ""} was cancelled.`,
+      link: `/chat/${ticket.conversation_id}`,
+      conversationId: ticket.conversation_id,
+    });
   }
   lastGateError = "";
   return data;

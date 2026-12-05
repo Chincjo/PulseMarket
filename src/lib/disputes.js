@@ -29,6 +29,7 @@ import { supabase } from "./supabase";
 import { OWNER_EMAIL } from "./payments";
 import { fetchEvidenceForOrder } from "./evidence";
 import { logSecurityEvent } from "./handoff";
+import { notifyUser } from "./notifications";
 
 export const DISPUTE_CATEGORIES = [
   "Item not as described",
@@ -214,9 +215,14 @@ export async function fileDispute(orderId, { category, explanation, email }) {
     throw new Error("The reply email must be your account email.");
   }
 
+  // Night deep check 2026-12-04: the select MUST include
+  // payment_method — the cash check below reads it, and without the
+  // column it was always undefined, so the morning's cash refusal
+  // never fired and a delivered cash order could still be disputed
+  // and frozen. (The morning fix added the check but not the column.)
   const { data: order, error: orderError } = await supabase
     .from("orders")
-    .select("id, code, buyer_id, seller_id, status, frozen, return_status")
+    .select("id, code, buyer_id, seller_id, status, frozen, return_status, payment_method")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError) throw orderError;
@@ -378,11 +384,19 @@ export async function fileDispute(orderId, { category, explanation, email }) {
       // stayed open on unfrozen money with the buyer locked out of
       // re-filing. Check whether the row actually went, and say so
       // plainly when it did not: the team must freeze it by hand.
-      const { data: deleted } = await supabase.from("disputes").delete().eq("order_id", orderId).eq("reporter_id", user.id).eq("ticket_id", dispute.ticket_id);
+      // Night deep check 2026-12-04: the delete had no .select(), so
+      // PostgREST returned no rows and `deleted` was always null —
+      // the "contact the team" error threw even when the cleanup
+      // actually worked (and the `throw freezeError` line below was
+      // unreachable). With .select() the row count is real: a
+      // successful cleanup means the report is gone and the buyer
+      // can simply file it again; only a refused delete (the M12
+      // no-delete rule) sends them to the team.
+      const { data: deleted } = await supabase.from("disputes").delete().select("id").eq("order_id", orderId).eq("reporter_id", user.id).eq("ticket_id", dispute.ticket_id);
       if (!deleted || deleted.length === 0) {
         throw new Error("Your report was filed but the money could not be frozen — contact the PulseMarket team so they can freeze it by hand.");
       }
-      throw freezeError;
+      throw new Error("Your report was filed but the money could not be frozen — please try filing it again.");
     }
     // Already frozen — the report stands; fall through to the audit
     // log below and return the ticket.
@@ -396,6 +410,20 @@ export async function fileDispute(orderId, { category, explanation, email }) {
     "dispute_filed",
     `Dispute ${dispute.ticket_id} filed (${cleanCategory}) for order ${order.code} — money frozen.`
   );
+
+  // Morning deep check 2026-12-05: the seller was never told a
+  // dispute had frozen their money — they only found out by
+  // opening the order or the admin panel. Tell them now. kind
+  // 'dispute' always lands (it bypasses the recipient's prefs)
+  // and the gate accepts it because the dispute is open on this
+  // order. notifyUser never throws.
+  notifyUser(order.seller_id, {
+    kind: "dispute",
+    title: "A problem was reported",
+    body: `The buyer reported a problem with order ${order.code} (${cleanCategory}) — the money is frozen while the PulseMarket team reviews it.`,
+    link: `/order/${orderId}`,
+    orderId,
+  });
 
   return { ticketId: dispute.ticket_id };
 }

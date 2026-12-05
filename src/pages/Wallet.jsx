@@ -59,9 +59,22 @@ export default function Wallet() {
     setLoading(true);
     setBalanceFailed(false);
     setLedgerFailed(false);
+    // Night deep check 2026-12-04: ~15s ceiling (ChatThread's
+    // pattern) — a hung fetch used to sit on "Loading wallet…" for
+    // ever with no retry. Cleared when the reads settle; a late
+    // fetch still heals the page (the .then below sets the flags
+    // from the results).
+    const loadTimer = setTimeout(() => {
+      if (!cancelled) {
+        setBalanceFailed(true);
+        setLedgerFailed(true);
+        setLoading(false);
+      }
+    }, 15000);
     Promise.all([getBalancesChecked(user.id), fetchLedgerChecked(user.id)])
       .then(([b, l]) => {
         if (cancelled) return;
+        clearTimeout(loadTimer);
         setBalances(b.balances);
         setLedger(l.rows);
         setLedgerHasMore(l.rows.hasMore === true);
@@ -73,6 +86,7 @@ export default function Wallet() {
       })
       .catch(() => {
         if (!cancelled) {
+          clearTimeout(loadTimer);
           setBalanceFailed(true);
           setLedgerFailed(true);
           setLoading(false);
@@ -80,6 +94,7 @@ export default function Wallet() {
       });
     return () => {
       cancelled = true;
+      clearTimeout(loadTimer);
     };
   }, [user, reloadKey]);
 

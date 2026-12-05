@@ -85,6 +85,25 @@ async function readOrder(id) {
   return data;
 }
 
+// Night deep check 2026-12-04: the plain readOrder returns null
+// for a failed read AND for a missing order, so every money
+// action said "Order not found." on a network blip. The checked
+// variant tells them apart: a failed read is a connection
+// problem, not a missing order.
+async function readOrderChecked(id) {
+  if (!supabase || !id) return { order: null, failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch order");
+    return { order: null, failed: true };
+  }
+  return { order: data || null, failed: false };
+}
+
 async function updateOrder(id, patch) {
   const { data, error } = await supabase
     .from("orders")
@@ -164,8 +183,12 @@ async function ledgerMoveAmount(orderId, kind, bucket) {
     .eq("kind", kind)
     .eq("bucket", bucket);
   if (error) {
-    dbError(error, "read ledger move amount");
-    return null;
+    // Night deep check 2026-12-04: a failed read used to return
+    // null — the same as "no such leg" — so the recovery branch in
+    // resolveReturn reported a completed refund as half-recorded
+    // and blocked the retry. Fail closed instead: a read failure is
+    // a connection problem, not a missing leg.
+    throw new Error("Could not check the ledger — check your connection and try again.");
   }
   if (!data || data.length === 0) return null;
   return data.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
@@ -339,7 +362,8 @@ export async function submitShippingProof(
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.seller_id !== user.id) {
     throw new Error("Only the seller can submit shipping proof for this order.");
@@ -635,6 +659,19 @@ export async function submitShippingProof(
     }
   }
   const fresh = (await readOrder(orderId)) || shipped;
+  // Morning deep check 2026-12-05: the buyer was never told the
+  // parcel shipped — and the delivery PIN they need at handover
+  // only lives on the tracking page, so a buyer who never opened
+  // it could not confirm delivery with the PIN at all. Tell them
+  // now. The PIN itself stays off the notice (it lives on the
+  // tracking page). notifyUser never throws.
+  notifyUser(order.buyer_id, {
+    kind: "checkpoint",
+    title: "Your parcel shipped",
+    body: `Order ${shipped.code} is on its way — your delivery PIN is on the tracking page. You will need it when the parcel arrives.`,
+    link: `/tracking/${order.id}`,
+    orderId: order.id,
+  });
   // Seller-facing return: the buyer-only delivery PIN is stripped
   // (see withoutDeliveryPin above).
   return { order: withoutDeliveryPin(fresh), advanceReleased, advancePending, reason };
@@ -649,7 +686,8 @@ export async function retryShippingAdvance(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.seller_id !== user.id) {
     throw new Error("Only the seller can release the shipping advance for this order.");
@@ -734,7 +772,8 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.seller_id !== user.id) {
     throw new Error("Only the seller can add a checkpoint for this order.");
@@ -773,6 +812,11 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
     .select("status, location, note, created_at")
     .eq("order_id", order.id)
     .order("created_at", { ascending: false })
+    // Night deep check 2026-12-04: same id-tiebreak fix as the
+    // cursor pagers — two checkpoints stamped in the same instant
+    // made "latest" ambiguous, so an exact duplicate could slip
+    // through with a duplicate buyer notification.
+    .order("id", { ascending: false })
     .limit(1);
   if (latestError) {
     throw new Error("Could not check the latest update — check your connection and try again.");
@@ -844,7 +888,11 @@ export async function fetchCheckpointsChecked(orderId) {
     .from("shipping_checkpoints")
     .select("*")
     .eq("order_id", orderId)
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: true })
+    // Night deep check 2026-12-04: id tiebreak, as in
+    // addCheckpoint's latest-read — two checkpoints stamped in the
+    // same instant must render in a stable order.
+    .order("id", { ascending: true });
   if (error) {
     dbError(error, "fetch checkpoints");
     return { rows: [], failed: true };
@@ -913,7 +961,8 @@ export async function updateRiderDetails(orderId, { riderName, riderPhone }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.seller_id !== user.id) {
     throw new Error("Only the seller can add rider details for this order.");
@@ -992,7 +1041,8 @@ export async function confirmDeliveryWithPin(orderId, pin, userId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = userId ? { id: userId } : await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.buyer_id !== user.id) {
     throw new Error("Only the buyer can confirm delivery with the PIN.");
@@ -1014,7 +1064,8 @@ export async function openReturn(orderId, { reason, fault }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.buyer_id !== user.id) {
     throw new Error("Only the buyer can open a return for this order.");
@@ -1050,6 +1101,31 @@ export async function openReturn(orderId, { reason, fault }) {
   // words; a dispute is the recourse, as the design intends.
   if (order.return_status === "rejected") {
     throw new Error("This return was already reviewed and rejected — report a problem from the order page if something is still wrong.");
+  }
+  // Night deep check 2026-12-04: a refund or release that already
+  // moved — a crashed refund/close-out left the legs behind while
+  // the order still says 'delivered' — can never be resolved by a
+  // return. resolveReturn prices the refund from the fault, and a
+  // team refund pays item + shipping, which matches neither the
+  // seller-fault total nor the buyer-fault item price, so the
+  // return would sit open for ever with no exit (refund, release
+  // and reconcile all refuse while a return is open). Refuse the
+  // return up front: the money already moved, so the team sorts
+  // out anything still wrong by email. Fail closed on a read
+  // error — guessing "no legs" would open the deadlock again.
+  {
+    const { data: moved, error: movedError } = await supabase
+      .from("wallet_ledger")
+      .select("id")
+      .eq("order_id", order.id)
+      .in("kind", ["refund", "release"])
+      .limit(1);
+    if (movedError) {
+      throw new Error("Could not check whether this order was already refunded — check your connection and try again.");
+    }
+    if (moved && moved.length > 0) {
+      throw new Error("This order was already refunded or released — the money has already moved. Email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
+    }
   }
   if (!["seller", "buyer"].includes(fault)) {
     throw new Error("Say whose fault the return is: the seller's or yours.");
@@ -1098,7 +1174,8 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   if (user.email !== OWNER_EMAIL) {
     throw new Error("Only the PulseMarket team can resolve a return.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
@@ -1468,7 +1545,8 @@ export async function rejectReturn(orderId) {
   if (user.email !== OWNER_EMAIL) {
     throw new Error("Only the PulseMarket team can reject a return.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
@@ -1528,7 +1606,8 @@ export async function recordSellerDebt(orderId, amount, note) {
   if (!user || user.email !== OWNER_EMAIL) {
     throw new Error("Only the PulseMarket team can record a seller debt.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   const owed = Math.max(0, Math.round(Number(amount) || 0));
   if (owed <= 0) return null;

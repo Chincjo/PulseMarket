@@ -500,11 +500,14 @@ export default function OrderDetail() {
             </GhostButton>
           </Link>
           {/* Only the buyer can report, and only while money is in
-              play (paid / held / shipped / delivered). A seller
-              tapping this used to land on a page that just refused
-              them, and a released order's report would fail on
-              submit — both dead ends. */}
-          {isBuyer && ["paid", "held", "shipped", "delivered"].includes(order.status) && (
+              play (paid / held / shipped / delivered) on a HELD
+              order. A seller tapping this used to land on a page
+              that just refused them, and a released order's report
+              would fail on submit — both dead ends. A cash order
+              holds no money, so it is excluded too (night deep
+              check 2026-12-04): the report form would only fail on
+              submit. */}
+          {isBuyer && order.payment_method !== "cash" && ["paid", "held", "shipped", "delivered"].includes(order.status) && (
             <Link to={`/dispute/${order.id}`} className="block">
               <GhostButton className="w-full py-3">
                 Report a problem with this order

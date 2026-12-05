@@ -62,6 +62,19 @@ export default function Handoff() {
   // null on ANY error, so a network blip used to render "Order not
   // found" and the error below was never shown.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
+  // — a hung fetch used to sit on "Loading handoff…" for ever.
+  // Armed only for the first load and the retry taps. load()
+  // clears the timer when it settles; a late fetch still heals
+  // the page (load() resets loadFailed once the order lands).
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setLoadFailed(true);
+      setLoading(false);
+    }, 15000);
+  }
   // Night deep check 2026-12-01: whether creating the seller code
   // failed — the seller section used to say "Creating your code…"
   // for ever, with no retry.
@@ -121,6 +134,9 @@ export default function Handoff() {
         setOrder(null);
         return;
       }
+      // A late fetch heals the page: the timer may have set
+      // loadFailed while this read was still in flight.
+      setLoadFailed(false);
       setOrder(row);
       if (row) {
         const item = await fetchListing(row.listing_id);
@@ -159,12 +175,23 @@ export default function Handoff() {
     } catch (err) {
       setError(err?.message || "Could not load this handoff. Try again.");
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
   }, [orderId, user, createSellerCode]);
 
   useEffect(() => {
+    armLoadTimer();
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   async function run(action, fn) {
@@ -291,7 +318,7 @@ export default function Handoff() {
           body="Check your connection and try again — the order is still there."
           action={
             <div className="flex flex-wrap gap-2">
-              <PrimaryButton onClick={() => { setLoading(true); load(); }}>Try again</PrimaryButton>
+              <PrimaryButton onClick={() => { setLoading(true); armLoadTimer(); load(); }}>Try again</PrimaryButton>
               <Link to="/dashboard">
                 <GhostButton>Back to dashboard</GhostButton>
               </Link>
@@ -472,7 +499,7 @@ export default function Handoff() {
                     ? (
                       <>
                         Could not check your code — check your connection.{" "}
-                        <button type="button" className="font-semibold text-brown underline" onClick={() => { setLoading(true); load(); }}>
+                        <button type="button" className="font-semibold text-brown underline" onClick={() => { setLoading(true); armLoadTimer(); load(); }}>
                           Try again
                         </button>
                       </>
@@ -500,6 +527,20 @@ export default function Handoff() {
       {isBuyer && (
         <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Scan the seller code</h2>
+          {/* Morning deep check 2026-12-05: the seller side already
+              showed this retry line, but the buyer side had none —
+              a failed status read left the buyer staring at the
+              code box with no way to know the check had failed
+              (they only found out when the first Check-code tap
+              failed server-side). */}
+          {statusFailed && !status?.scanned && (
+            <p className="mt-2 text-sm text-neutral-500">
+              Could not check the handoff status — check your connection.{" "}
+              <button type="button" className="font-semibold text-brown underline" onClick={() => { setLoading(true); armLoadTimer(); load(); }}>
+                Try again
+              </button>
+            </p>
+          )}
           {status?.scanned ? (
             <p className="mt-1 text-sm font-semibold">
               Code scanned ✓ — the handoff is under way.

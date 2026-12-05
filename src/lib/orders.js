@@ -109,6 +109,25 @@ async function readOrder(id) {
   return data;
 }
 
+// Night deep check 2026-12-04: the plain readOrder returns null
+// for a failed read AND for a missing order, so every money
+// action said "Order not found." on a network blip. The checked
+// variant tells them apart: a failed read is a connection
+// problem, not a missing order.
+async function readOrderChecked(id) {
+  if (!supabase || !id) return { order: null, failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch order");
+    return { order: null, failed: true };
+  }
+  return { order: data || null, failed: false };
+}
+
 // Shipping advance already paid out for this order (Milestone 8:
 // kind 'shipping_advance' in the seller's available bucket). The
 // release subtracts it so the seller is never paid the same money
@@ -179,8 +198,12 @@ async function ledgerMoveAmount(orderId, kind, bucket) {
     .eq("kind", kind)
     .eq("bucket", bucket);
   if (error) {
-    dbError(error, "read ledger move amount");
-    return null;
+    // Night deep check 2026-12-04: a failed read used to return
+    // null — the same as "no such leg" — so every recovery path
+    // reported a completed refund/release as half-recorded and
+    // blocked the retry. Fail closed instead: a read failure is a
+    // connection problem, not a missing leg.
+    throw new Error("Could not check the ledger — check your connection and try again.");
   }
   if (!data || data.length === 0) return null;
   return data.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
@@ -335,10 +358,20 @@ export async function createOrder({
     throw new Error("This item only sells within the seller's country.");
   }
   if (listing.ships_to === "same_state" && listing.state) {
-    if (deliveryMethod === "shipping" && shipToState && shipToState !== listing.state) {
+    // Morning deep check 2026-12-05: the state / region is free
+    // text for ordinary sellers and international buyers, so
+    // "Greater Accra" vs "greater accra" is the same place — but
+    // the exact comparison below refused a buyer who was in the
+    // seller's region, and the database trigger (M36 §6) refused
+    // it too. Compare trimmed and lowercased, like shippingZone
+    // and the rider check already do. (Student states come from
+    // the university list, so they already match exactly.)
+    const sameRegion = (a, b) =>
+      String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+    if (deliveryMethod === "shipping" && shipToState && !sameRegion(shipToState, listing.state)) {
       throw new Error(`This item only ships within ${listing.state}.`);
     }
-    if (deliveryMethod === "meetup" && checkedBuyerState && checkedBuyerState !== listing.state) {
+    if (deliveryMethod === "meetup" && checkedBuyerState && !sameRegion(checkedBuyerState, listing.state)) {
       throw new Error(`This item is only for buyers in ${listing.state}.`);
     }
   }
@@ -530,6 +563,21 @@ export async function createOrder({
     }
     throw err;
   }
+  // Morning deep check 2026-12-05: the seller was never told a new
+  // order exists — they only found it by opening the Dashboard, so
+  // the transfer / ship / meetup could sit waiting. Tell them now.
+  // notifyUser never throws, so a failed notice cannot undo the
+  // order that was just placed.
+  notifyUser(listing.seller_id, {
+    kind: "order",
+    title: "New order",
+    body:
+      paymentMethod === "cash"
+        ? `Order ${data.code} was reserved for ${listing.title} — cash, paid face to face when you meet.`
+        : `Order ${data.code} was reserved for ${listing.title} — the buyer will transfer the money to PulseMarket.`,
+    link: `/order/${data.id}`,
+    orderId: data.id,
+  });
   return data;
 }
 
@@ -633,7 +681,8 @@ export async function fetchOrdersForListing(listingId) {
 // Buyer says "I have transferred" (held orders only). The money is NOT
 // held yet — the owner must still confirm the transfer arrived.
 export async function markPaid(orderId, userId) {
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
@@ -661,7 +710,8 @@ export async function markPaid(orderId, userId) {
 // the seller. One ledger entry puts the full total in the seller's
 // "held" bucket.
 export async function confirmReceipt(orderId, user) {
-  let order = await readOrder(orderId);
+  let { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (!isOwner(user)) {
     throw new Error("Only the PulseMarket team can confirm a bank transfer arrived.");
@@ -837,8 +887,13 @@ async function requireUnboxingEvidence(order) {
       return;
     }
     dbError(error, "check unboxing evidence");
+    // Night deep check 2026-12-04: a failed read used to blame the
+    // buyer ("Add your unboxing video first") even when the video
+    // was already recorded and verified. The gate still fails
+    // closed — delivery is refused — but the reason is now the
+    // read itself.
     throw new Error(
-      "Add your unboxing video first — it must be recorded in the app and no longer than 60 seconds."
+      "Could not check your unboxing video — check your connection and try again."
     );
   }
   if (!data || data.length === 0) {
@@ -853,7 +908,8 @@ async function requireUnboxingEvidence(order) {
 // orders the buyer confirms delivery only after the handoff — the code
 // scanned, both handover photos taken and both sides confirmed.
 export async function confirmDelivery(orderId, userId) {
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   // Night deep check 2026-11-30: same as markPaid — the buyer check
   // used to be skipped when no userId was passed. Require it.
@@ -893,6 +949,16 @@ export async function confirmDelivery(orderId, userId) {
     } catch (err) {
       console.error("[PulseMarket] delivery: could not mark listing sold:", err?.message || err);
     }
+    // Morning deep check 2026-12-05: the seller was never told the
+    // buyer confirmed delivery — for a cash order this is the sale
+    // completing. notifyUser never throws.
+    notifyUser(order.seller_id, {
+      kind: "order",
+      title: "Delivery confirmed",
+      body: `The buyer confirmed delivery for order ${order.code} — the sale is complete.`,
+      link: `/order/${order.id}`,
+      orderId: order.id,
+    });
     return updated;
   }
   if (!["held", "shipped"].includes(order.status)) {
@@ -912,7 +978,19 @@ export async function confirmDelivery(orderId, userId) {
     throw new Error("Handoff not complete — the buyer must scan the seller code and both sides must confirm with photos.");
   }
   await requireUnboxingEvidence(order);
-  return updateOrder(orderId, { status: "delivered", delivered_at: now });
+  // Morning deep check 2026-12-05: the seller was never told the
+  // buyer confirmed delivery — so they never knew the 48-hour
+  // release clock had started. Tell them now. notifyUser never
+  // throws, so a failed notice cannot undo the confirmation.
+  const delivered = await updateOrder(orderId, { status: "delivered", delivered_at: now });
+  notifyUser(order.seller_id, {
+    kind: "order",
+    title: "Delivery confirmed",
+    body: `The buyer confirmed delivery for order ${order.code} — the money releases in 48 hours unless a return is opened.`,
+    link: `/order/${order.id}`,
+    orderId: order.id,
+  });
+  return delivered;
 }
 
 // True when a Supabase RPC call failed only because the function does
@@ -950,7 +1028,8 @@ function isMissingRpc(err) {
 // shipping fee enters "available". The service and secure fees stay with
 // PulseMarket and never enter the seller's available balance.
 export async function releaseOrder(orderId, user) {
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.payment_method === "cash") {
     throw new Error("Cash orders are settled face to face — there is no held money to release.");
@@ -1021,20 +1100,56 @@ export async function releaseOrder(orderId, user) {
       console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
     }
     if (wasDelivered) {
-      notifyUser(order.buyer_id, {
-        kind: "release",
-        title: "Money released",
-        body: `The held money for order ${order.code} was released to the seller.`,
-        link: `/order/${order.id}`,
-        orderId: order.id,
-      });
-      notifyUser(order.seller_id, {
-        kind: "release",
-        title: "Money released",
-        body: `The held money for order ${order.code} is now in your available balance.`,
-        link: `/order/${order.id}`,
-        orderId: order.id,
-      });
+      // Night deep check 2026-12-04: two devices releasing at once
+      // both read 'delivered' before the RPC, so both would send
+      // the pair of "Money released" notices. The RPC moves the
+      // money once, but the notices are app-side — skip them when
+      // this order already has a release notice.
+      // Morning deep check 2026-12-05 (C-1): the Dec 4 dedup
+      // queried notifications.order_id — a column that does not
+      // exist (milestone-10.sql defines id, user_id, kind, title,
+      // body, link, is_read, created_at; later migrations only add
+      // sender_id). PostgREST errored, the catch swallowed it, and
+      // the duplicate notices still went out — the fix never
+      // worked. Dedup on the link instead: every release notice
+      // links to /order/<uuid>. The RLS select policy only ever
+      // shows the caller their own rows, so this answers "do I
+      // already have a release notice for this order?" — and both
+      // notices always go out together, so a row here proves the
+      // pair was already sent. Best effort, not airtight: two
+      // calls in the same instant can still both pass, and a
+      // caller whose 'release' notices are switched off never
+      // sees their own row, so a retried release can still
+      // re-notify the other side. A failed check still notifies
+      // (a duplicate notice beats a missing one).
+      let alreadyNotified = false;
+      try {
+        const { data: sent } = await supabase
+          .from("notifications")
+          .select("id")
+          .eq("link", `/order/${order.id}`)
+          .eq("kind", "release")
+          .limit(1);
+        alreadyNotified = (sent || []).length > 0;
+      } catch {
+        // Fall through and notify.
+      }
+      if (!alreadyNotified) {
+        notifyUser(order.buyer_id, {
+          kind: "release",
+          title: "Money released",
+          body: `The held money for order ${order.code} was released to the seller.`,
+          link: `/order/${order.id}`,
+          orderId: order.id,
+        });
+        notifyUser(order.seller_id, {
+          kind: "release",
+          title: "Money released",
+          body: `The held money for order ${order.code} is now in your available balance.`,
+          link: `/order/${order.id}`,
+          orderId: order.id,
+        });
+      }
     }
     return releasedOrder;
   }
@@ -1308,7 +1423,8 @@ async function legacyReleaseOrder(order, user) {
 // throws that database error. The team resolves any open dispute
 // first: a frozen order cannot be refunded.
 export async function refundHeldOrder(orderId, user) {
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (!isOwner(user)) {
     throw new Error("Only the PulseMarket team can refund a held order.");
@@ -1828,7 +1944,8 @@ export async function reconcileOrder(orderId, user) {
   if (!isOwner(user)) {
     throw new Error("Only the PulseMarket team can reconcile an order.");
   }
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   if (order.payment_method !== "held") {
     return {
@@ -2028,7 +2145,8 @@ export async function reconcileOrder(orderId, user) {
 // cancels — but if a hold entry ever exists for this order it is
 // reversed with a matching negative entry.
 export async function cancelOrder(orderId, user, opts = {}) {
-  const order = await readOrder(orderId);
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
   const userId = typeof user === "string" ? user : user?.id;
   const userEmail = typeof user === "object" && user ? user.email : null;
@@ -2181,6 +2299,19 @@ export async function cancelOrder(orderId, user, opts = {}) {
         order.status === "paid" && isTeam
           ? `The PulseMarket team cancelled order ${order.code} — if you already transferred the money, the team will return it to you. Email ${OWNER_EMAIL} if it does not arrive.`
           : `The ${isTeam ? "PulseMarket team" : "seller"} cancelled order ${order.code} — the item is listed again.`,
+      link: `/order/${order.id}`,
+      orderId: order.id,
+    });
+  }
+  // Morning deep check 2026-12-05: a team cancel told only the
+  // buyer — the seller (who is neither buyer nor canceller) never
+  // heard their order was cancelled, so the item sat unlisted in
+  // their head while it was already back on sale. Tell them too.
+  if (isTeam) {
+    notifyUser(order.seller_id, {
+      kind: "order",
+      title: "Order cancelled",
+      body: `The PulseMarket team cancelled order ${order.code} — the item is listed again.`,
       link: `/order/${order.id}`,
       orderId: order.id,
     });

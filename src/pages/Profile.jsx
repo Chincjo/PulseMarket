@@ -13,13 +13,20 @@ export default function Profile({ user, verification }) {
   // so two taps in the same tick both fired. Same pattern as
   // sendRef in ChatThread.
   const signOutRef = useRef(false);
+  // Morning deep check 2026-12-05: a failed sign-out used to fail
+  // silently — the button just stopped spinning and the student
+  // stayed signed in with no message. Say so plainly.
+  const [signOutError, setSignOutError] = useState("");
 
   async function handleSignOut() {
     if (signOutRef.current) return;
     signOutRef.current = true;
     setSigningOut(true);
+    setSignOutError("");
     try {
       await signOut();
+    } catch {
+      setSignOutError("Could not sign out — check your connection and try again.");
     } finally {
       signOutRef.current = false;
       setSigningOut(false);
@@ -108,6 +115,9 @@ export default function Profile({ user, verification }) {
           >
             {signingOut ? "Signing out…" : "Sign out"}
           </button>
+          {signOutError ? (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{signOutError}</p>
+          ) : null}
         </div>
       )}
     </div>

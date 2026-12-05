@@ -15,7 +15,7 @@ import {
   fetchListingChecked,
   fetchOpenOrderCount,
   fetchVerificationRowChecked,
-  fetchWatchlistIds,
+  isWatchlisted,
   isBoosted,
   reactivateListing,
   setWatchlisted,
@@ -199,9 +199,12 @@ export default function ListingDetail() {
         }
       });
     if (user) {
-      fetchWatchlistIds(user.id)
-        .then((ids) => {
-          if (!cancelled) setSaved(ids.includes(id));
+      // Night deep check 2026-12-04: ask for this one row instead
+      // of the capped, unordered 500-row watchlist read — the old
+      // read could miss an item saved long ago.
+      isWatchlisted(user.id, id)
+        .then((saved) => {
+          if (!cancelled) setSaved(saved);
         })
         .catch(() => {});
       // Same-state visibility (see buyerState above): a failed read

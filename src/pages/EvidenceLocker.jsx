@@ -157,8 +157,21 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
 // Upload box for one order: kind picker, rule text, in-app camera
 // capture (MediaRecorder for video, camera input for photos), live
 // duration while recording.
-function UploadBox({ order, defaultKind, onUploaded }) {
+function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
   const [kind, setKind] = useState(defaultKind || "unboxing");
+  // Morning deep check 2026-12-05: the picker used to offer every
+  // kind to both sides — a buyer was offered packing / waybill /
+  // receipt and a seller unboxing / return, all refused only at
+  // save time, after the video or photo was already recorded.
+  // Offer only the kinds this side can save (same lists as
+  // uploadEvidence in lib/evidence.js: buyers unboxing, dispute,
+  // return; sellers packing, waybill, receipt). The Dec 4 dispute
+  // filter is folded into this — dispute is a buyer kind.
+  const kindOptions = KIND_OPTIONS.filter((o) =>
+    isBuyer
+      ? ["unboxing", "dispute", "return"].includes(o.value)
+      : ["packing", "waybill", "receipt"].includes(o.value)
+  );
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [clip, setClip] = useState(null);
@@ -330,7 +343,7 @@ function UploadBox({ order, defaultKind, onUploaded }) {
         }}
         disabled={recording || busy}
       >
-        {KIND_OPTIONS.map((o) => (
+        {kindOptions.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
@@ -439,6 +452,21 @@ export default function EvidenceLocker() {
   const [titles, setTitles] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
+  // — a hung fetch used to sit on "Loading your evidence…" for
+  // ever. Armed only for non-silent loads (the first load and the
+  // retry tap) — never for the silent post-upload refresh, which
+  // must not flip a loaded locker to the retry screen. load()
+  // clears the timer when it settles; a late fetch still heals
+  // the page (load() clears the error once the reads land).
+  const loadTimerRef = useRef(null);
+  function armLoadTimer() {
+    if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
+    loadTimerRef.current = setTimeout(() => {
+      setError("Could not load your evidence — check your connection and try again.");
+      setLoading(false);
+    }, 15000);
+  }
 
   const load = useCallback(async ({ silent } = {}) => {
     if (!user) {
@@ -449,7 +477,10 @@ export default function EvidenceLocker() {
     // loading true, unmounting the UploadBox (and its "Saved —
     // verified ✓" notice) before it ever painted. Silent refreshes
     // keep the box mounted so the confirmation shows.
-    if (!silent) setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      armLoadTimer();
+    }
     setError("");
     try {
       // Night deep check 2026-12-01: the checked reads tell a
@@ -474,15 +505,28 @@ export default function EvidenceLocker() {
       const listingIds = [...new Set((myOrders.rows || []).map((o) => o.listing_id).filter(Boolean))];
       const rows = await fetchListingsByIds(listingIds);
       setTitles(Object.fromEntries(rows.map((l) => [l.id, l.title || "Item"])));
+      // A late fetch heals the page: the timer may have set the
+      // error while these reads were still in flight.
+      setError("");
     } catch (err) {
       setError(err?.message || "Could not load your evidence.");
     } finally {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
       setLoading(false);
     }
   }, [user]);
 
   useEffect(() => {
     load();
+    return () => {
+      if (loadTimerRef.current) {
+        clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
   }, [load]);
 
   // Next page of orders, from the last row's created_at — with
@@ -670,6 +714,7 @@ export default function EvidenceLocker() {
                       <UploadBox
                         order={order}
                         defaultKind={isBuyer ? "unboxing" : "packing"}
+                        isBuyer={isBuyer}
                         onUploaded={load}
                       />
                     </div>

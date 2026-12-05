@@ -297,7 +297,7 @@ export default function Tracking() {
   // for the money, shown when the lib returns no reason or note
   // of its own.
   const ACTION_NOTICES = {
-    pin: "Delivery confirmed — the held money is released to the seller.",
+    pin: "Delivery confirmed — the money releases to the seller in 48 hours unless a return is opened first.",
     proof: "Shipping proof submitted.",
     advance: "Shipping advance released — 50% of the shipping fee is in your available balance.",
     checkpoint: "Stop added.",

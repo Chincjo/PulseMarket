@@ -26,7 +26,9 @@
 --     insert, so two devices/tabs can still race past it. A partial
 --     unique index is the backstop. Skipped with a notice (not an
 --     error) when duplicate scheduled tickets already exist — the
---     team cleans those up by hand first, then re-runs this section.
+--     team cleans those up by hand first, then runs ONLY this
+--     section's DO block alone (never the whole file again — see
+--     the run warning below).
 --   §3 — the team can now record a hand withdrawal payout in the
 --     ledger. The M28 ledger trigger already supports withdrawal
 --     legs (per-user advisory lock + per-currency balance check) but
@@ -52,9 +54,12 @@
 --   3) NEVER re-run milestone-14.sql … milestone-32.sql.
 --      milestone-31.sql already ran ONCE on 2026-12-01 (~21:02 UTC,
 --      verified live: LYD = 210, both M31 functions exist) — do NOT
---      run it again. This file itself is idempotent (every section
---      says how), so a re-run is safe, but run it once and check
---      the verification steps.
+--      run it again. NEVER re-run THIS file after milestone-34.sql
+--      or milestone-36.sql have run: a re-run would silently
+--      DOWNGRADE pm_validate_ledger_insert to the M33 version,
+--      losing the 'cancelled' + currency + return-open checks M34
+--      and M36 added. Run it once and check the verification
+--      steps. (Only §2's DO block may ever be run alone — see §2.)
 --
 -- VERIFY AFTER RUNNING (in the SQL Editor):
 --   V1  A refunded order clears its agreed price:
@@ -143,7 +148,7 @@ begin
     group by conversation_id, meetup_spot, date, time
     having count(*) > 1
   ) then
-    raise notice 'Duplicate scheduled pickup tickets exist — clean them up by hand first, then re-run this section. Index NOT created.';
+    raise notice 'Duplicate scheduled pickup tickets exist — clean them up by hand first, then run ONLY this section''s DO block again (never the whole file — a full re-run after M34/M36 would downgrade pm_validate_ledger_insert). Index NOT created.';
   else
     create unique index if not exists pickup_tickets_one_scheduled_idx
       on public.pickup_tickets (conversation_id, meetup_spot, date, time)
