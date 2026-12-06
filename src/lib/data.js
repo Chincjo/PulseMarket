@@ -168,7 +168,7 @@ export const COUNTRIES = [
     name: "Azerbaijan",
     currency: "AZN",
     symbol: "₼",
-    ngnRate: 850
+    ngnRate: 853
   },
   {
     code: "BS",
@@ -182,7 +182,7 @@ export const COUNTRIES = [
     name: "Bahrain",
     currency: "BHD",
     symbol: "ب.د",
-    ngnRate: 3850
+    ngnRate: 3845
   },
   {
     code: "BD",
@@ -203,7 +203,7 @@ export const COUNTRIES = [
     name: "Belarus",
     currency: "BYN",
     symbol: "Br",
-    ngnRate: 420
+    ngnRate: 490
   },
   {
     code: "BE",
@@ -217,7 +217,7 @@ export const COUNTRIES = [
     name: "Belize",
     currency: "BZD",
     symbol: "BZ$",
-    ngnRate: 720
+    ngnRate: 725
   },
   {
     code: "BJ",
@@ -252,7 +252,7 @@ export const COUNTRIES = [
     name: "Botswana",
     currency: "BWP",
     symbol: "P",
-    ngnRate: 105
+    ngnRate: 107
   },
   {
     code: "BR",
@@ -266,7 +266,7 @@ export const COUNTRIES = [
     name: "Brunei",
     currency: "BND",
     symbol: "B$",
-    ngnRate: 1110
+    ngnRate: 1120
   },
   {
     code: "BG",
@@ -294,7 +294,7 @@ export const COUNTRIES = [
     name: "Cabo Verde",
     currency: "CVE",
     symbol: "$",
-    ngnRate: 14
+    ngnRate: 14.5
   },
   {
     code: "KH",
@@ -343,7 +343,7 @@ export const COUNTRIES = [
     name: "Chile",
     currency: "CLP",
     symbol: "$",
-    ngnRate: 1.5
+    ngnRate: 1.55
   },
   {
     code: "CN",
@@ -368,7 +368,7 @@ export const COUNTRIES = [
     name: "Comoros",
     currency: "KMF",
     symbol: "CF",
-    ngnRate: 3.5
+    ngnRate: 3.4
   },
   {
     code: "CG",
@@ -410,7 +410,7 @@ export const COUNTRIES = [
     name: "Czech Republic",
     currency: "CZK",
     symbol: "Kč",
-    ngnRate: 68
+    ngnRate: 69
   },
   {
     code: "CI",
@@ -452,7 +452,7 @@ export const COUNTRIES = [
     name: "Dominican Republic",
     currency: "DOP",
     symbol: "RD$",
-    ngnRate: 23
+    ngnRate: 22
   },
   {
     code: "EC",
@@ -515,7 +515,7 @@ export const COUNTRIES = [
     name: "Fiji",
     currency: "FJD",
     symbol: "FJ$",
-    ngnRate: 650
+    ngnRate: 660
   },
   {
     code: "FI",
@@ -627,14 +627,14 @@ export const COUNTRIES = [
     name: "Hungary",
     currency: "HUF",
     symbol: "Ft",
-    ngnRate: 4.3
+    ngnRate: 4.1
   },
   {
     code: "IS",
     name: "Iceland",
     currency: "ISK",
     symbol: "kr",
-    ngnRate: 12
+    ngnRate: 10.5
   },
   {
     code: "IN",
@@ -676,7 +676,7 @@ export const COUNTRIES = [
     name: "Israel",
     currency: "ILS",
     symbol: "₪",
-    ngnRate: 440
+    ngnRate: 430
   },
   {
     code: "IT",
@@ -697,21 +697,21 @@ export const COUNTRIES = [
     name: "Japan",
     currency: "JPY",
     symbol: "¥",
-    ngnRate: 9.5
+    ngnRate: 9.4
   },
   {
     code: "JO",
     name: "Jordan",
     currency: "JOD",
     symbol: "JD",
-    ngnRate: 2040
+    ngnRate: 2045
   },
   {
     code: "KZ",
     name: "Kazakhstan",
     currency: "KZT",
     symbol: "₸",
-    ngnRate: 2.8
+    ngnRate: 2.9
   },
   {
     code: "KE",
@@ -767,7 +767,7 @@ export const COUNTRIES = [
     name: "Lebanon",
     currency: "LBP",
     symbol: "£",
-    ngnRate: 0.016
+    ngnRate: 0.02
   },
   {
     code: "LS",
@@ -781,7 +781,7 @@ export const COUNTRIES = [
     name: "Liberia",
     currency: "LRD",
     symbol: "L$",
-    ngnRate: 7.5
+    ngnRate: 7.2
   },
   {
     code: "LY",
@@ -802,7 +802,7 @@ export const COUNTRIES = [
     name: "Liechtenstein",
     currency: "CHF",
     symbol: "CHF",
-    ngnRate: 1800
+    ngnRate: 1830
   },
   {
     code: "LT",
@@ -823,7 +823,7 @@ export const COUNTRIES = [
     name: "Macau",
     currency: "MOP",
     symbol: "MOP$",
-    ngnRate: 180
+    ngnRate: 181
   },
   {
     code: "MG",
@@ -837,14 +837,14 @@ export const COUNTRIES = [
     name: "Malawi",
     currency: "MWK",
     symbol: "MK",
-    ngnRate: 0.84
+    ngnRate: 0.85
   },
   {
     code: "MY",
     name: "Malaysia",
     currency: "MYR",
     symbol: "RM",
-    ngnRate: 345
+    ngnRate: 350
   },
   {
     code: "MV",
@@ -879,7 +879,7 @@ export const COUNTRIES = [
     name: "Mauritania",
     currency: "MRU",
     symbol: "UM",
-    ngnRate: 36
+    ngnRate: 34
   },
   {
     code: "MU",
@@ -893,7 +893,7 @@ export const COUNTRIES = [
     name: "Mexico",
     currency: "MXN",
     symbol: "MX$",
-    ngnRate: 79
+    ngnRate: 82
   },
   {
     code: "FM",
@@ -970,7 +970,7 @@ export const COUNTRIES = [
     name: "Nepal",
     currency: "NPR",
     symbol: "₨",
-    ngnRate: 10
+    ngnRate: 10.3
   },
   {
     code: "NL",
@@ -984,7 +984,7 @@ export const COUNTRIES = [
     name: "New Zealand",
     currency: "NZD",
     symbol: "NZ$",
-    ngnRate: 830
+    ngnRate: 850
   },
   {
     code: "NI",
@@ -1026,7 +1026,7 @@ export const COUNTRIES = [
     name: "Oman",
     currency: "OMR",
     symbol: "ر.ع.",
-    ngnRate: 3770
+    ngnRate: 3765
   },
   {
     code: "PK",
@@ -1047,7 +1047,7 @@ export const COUNTRIES = [
     name: "Palestine",
     currency: "ILS",
     symbol: "₪",
-    ngnRate: 440
+    ngnRate: 430
   },
   {
     code: "PA",
@@ -1061,7 +1061,7 @@ export const COUNTRIES = [
     name: "Papua New Guinea",
     currency: "PGK",
     symbol: "K",
-    ngnRate: 350
+    ngnRate: 380
   },
   {
     code: "PY",
@@ -1075,7 +1075,7 @@ export const COUNTRIES = [
     name: "Peru",
     currency: "PEN",
     symbol: "S/",
-    ngnRate: 430
+    ngnRate: 410
   },
   {
     code: "PH",
@@ -1110,7 +1110,7 @@ export const COUNTRIES = [
     name: "Romania",
     currency: "RON",
     symbol: "lei",
-    ngnRate: 340
+    ngnRate: 330
   },
   {
     code: "RU",
@@ -1166,7 +1166,7 @@ export const COUNTRIES = [
     name: "Saudi Arabia",
     currency: "SAR",
     symbol: "﷼",
-    ngnRate: 387
+    ngnRate: 386
   },
   {
     code: "SN",
@@ -1180,7 +1180,7 @@ export const COUNTRIES = [
     name: "Serbia",
     currency: "RSD",
     symbol: "дин",
-    ngnRate: 14
+    ngnRate: 14.5
   },
   {
     code: "SC",
@@ -1194,7 +1194,7 @@ export const COUNTRIES = [
     name: "Sierra Leone",
     currency: "SLE",
     symbol: "Le",
-    ngnRate: 63
+    ngnRate: 64
   },
   {
     code: "SG",
@@ -1229,7 +1229,7 @@ export const COUNTRIES = [
     name: "Somalia",
     currency: "SOS",
     symbol: "Sh",
-    ngnRate: 0.025
+    ngnRate: 0.03
   },
   {
     code: "ZA",
@@ -1278,21 +1278,21 @@ export const COUNTRIES = [
     name: "Suriname",
     currency: "SRD",
     symbol: "Sr$",
-    ngnRate: 39
+    ngnRate: 36
   },
   {
     code: "SE",
     name: "Sweden",
     currency: "SEK",
     symbol: "kr",
-    ngnRate: 150
+    ngnRate: 152
   },
   {
     code: "CH",
     name: "Switzerland",
     currency: "CHF",
     symbol: "CHF",
-    ngnRate: 1800
+    ngnRate: 1830
   },
   {
     code: "SY",
@@ -1306,7 +1306,7 @@ export const COUNTRIES = [
     name: "São Tomé and Príncipe",
     currency: "STN",
     symbol: "Db",
-    ngnRate: 60
+    ngnRate: 58
   },
   {
     code: "TW",
@@ -1327,7 +1327,7 @@ export const COUNTRIES = [
     name: "Tanzania",
     currency: "TZS",
     symbol: "TSh",
-    ngnRate: 0.6
+    ngnRate: 0.58
   },
   {
     code: "TH",
@@ -1362,14 +1362,14 @@ export const COUNTRIES = [
     name: "Trinidad and Tobago",
     currency: "TTD",
     symbol: "TT$",
-    ngnRate: 215
+    ngnRate: 214
   },
   {
     code: "TN",
     name: "Tunisia",
     currency: "TND",
     symbol: "DT",
-    ngnRate: 500
+    ngnRate: 490
   },
   {
     code: "TM",
@@ -1390,7 +1390,7 @@ export const COUNTRIES = [
     name: "Türkiye",
     currency: "TRY",
     symbol: "₺",
-    ngnRate: 35
+    ngnRate: 34
   },
   {
     code: "UG",
@@ -1404,7 +1404,7 @@ export const COUNTRIES = [
     name: "Ukraine",
     currency: "UAH",
     symbol: "₴",
-    ngnRate: 35
+    ngnRate: 34
   },
   {
     code: "AE",
@@ -1460,28 +1460,28 @@ export const COUNTRIES = [
     name: "Venezuela",
     currency: "VES",
     symbol: "Bs",
-    ngnRate: 8.5
+    ngnRate: 6.6
   },
   {
     code: "VN",
     name: "Vietnam",
     currency: "VND",
     symbol: "₫",
-    ngnRate: 0.055
+    ngnRate: 0.06
   },
   {
     code: "YE",
     name: "Yemen",
     currency: "YER",
     symbol: "﷼",
-    ngnRate: 6
+    ngnRate: 5.8
   },
   {
     code: "ZM",
     name: "Zambia",
     currency: "ZMW",
     symbol: "ZK",
-    ngnRate: 60
+    ngnRate: 65
   },
   {
     code: "ZW",
