@@ -170,6 +170,22 @@ export default function Verify({ onVerified, initialVerification }) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Night deep check 2026-12-06: the four "Not …? Sign out" buttons
+  // below used to fire signOut() and ignore the result — signOut()
+  // throws on failure since the Dec 6 morning fix, so a failed
+  // sign-out left the student signed in with no message and the
+  // button looking dead. Await it and say so plainly when it fails.
+  // The shared `error` state only renders in the create-account
+  // branch, so sign-out has its own.
+  const [signOutError, setSignOutError] = useState("");
+  async function handleSignOut() {
+    setSignOutError("");
+    try {
+      await signOut();
+    } catch {
+      setSignOutError("Could not sign you out — check your connection and try again.");
+    }
+  }
   // Morning deep check 2026-12-02: synchronous in-flight guard for
   // the submit / account handlers below — see the comment at the
   // first use. One ref covers all of them: no two may run at once.
@@ -264,7 +280,12 @@ export default function Verify({ onVerified, initialVerification }) {
       setAccountType(null);
     }
     let cancelled = false;
-    fetchVerificationRow(user.id)
+    // Night deep check 2026-12-06: the initial read was untimed —
+    // a hung connection left this page on the old device copy for
+    // ever with no way to know the server row had changed. The
+    // existing .catch below swallows the timeout, so the page keeps
+    // working from the device copy like any other failed read.
+    withTimeout(fetchVerificationRow(user.id))
       .then((row) => {
         if (cancelled || !row) return;
         const rec = {
@@ -499,7 +520,7 @@ export default function Verify({ onVerified, initialVerification }) {
     try {
       let serverRow = null;
       try {
-        const checked = await fetchVerificationRowChecked(user.id);
+        const checked = await withTimeout(fetchVerificationRowChecked(user.id));
         if (checked.failed) {
           setFormError("Could not check your verification — check your connection and try again.");
           return;
@@ -691,7 +712,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // once the check works.
       let serverRow = null;
       try {
-        const checked = await fetchVerificationRowChecked(user.id);
+        const checked = await withTimeout(fetchVerificationRowChecked(user.id));
         if (checked.failed) {
           setFormError("Could not check your verification — check your connection and try again.");
           return;
@@ -1144,22 +1165,11 @@ export default function Verify({ onVerified, initialVerification }) {
   // here (see savedForUser above).
   if (savedForUser) {
     const saved = savedForUser;
-    if (!user) {
-      return (
-        <div className="space-y-4 pt-10 text-center">
-          <h1 className="text-2xl font-bold">Welcome back</h1>
-          <p className="text-neutral-500">
-            {saved.accountType === "ordinary"
-              ? `Your verification for ${saved.fullName || "your account"} (${saved.country || ""}) is saved on this device.`
-              : `Your verification for ${saved.university} is saved on this device.`}{" "}
-            Sign in to continue to the app.
-          </p>
-          <Link to="/signin" className="inline-block">
-            <PrimaryButton>Sign in</PrimaryButton>
-          </Link>
-        </div>
-      );
-    }
+    // Night deep check 2026-12-06: the signed-out branch that used
+    // to sit here ("Welcome back — sign in to continue") is gone:
+    // savedForUser is null whenever nobody is signed in (see above),
+    // so it could never render. A signed-out visitor now falls
+    // through to the create-account form below, as before.
     // Approved: nothing to do again — straight into the app.
     if (saved.status === "approved") {
       return (
@@ -1360,10 +1370,13 @@ export default function Verify({ onVerified, initialVerification }) {
           )}
           <button
             className="w-full text-center text-sm text-neutral-500 underline"
-            onClick={() => signOut()}
+            onClick={handleSignOut}
           >
             Not {user.email}? Sign out
           </button>
+          {signOutError ? (
+            <p className="text-center text-sm text-red-600">{signOutError}</p>
+          ) : null}
         </div>
       );
     }
@@ -1408,10 +1421,13 @@ export default function Verify({ onVerified, initialVerification }) {
           </div>
           <button
             className="w-full text-center text-sm text-neutral-500 underline"
-            onClick={() => signOut()}
+            onClick={handleSignOut}
           >
             Not {user.email}? Sign out
           </button>
+          {signOutError ? (
+            <p className="text-center text-sm text-red-600">{signOutError}</p>
+          ) : null}
         </div>
       );
     }
@@ -1557,10 +1573,13 @@ export default function Verify({ onVerified, initialVerification }) {
           ) : null}
           <button
             className="w-full text-center text-sm text-neutral-500 underline"
-            onClick={() => signOut()}
+            onClick={handleSignOut}
           >
             Not {user.email}? Sign out
           </button>
+          {signOutError ? (
+            <p className="text-center text-sm text-red-600">{signOutError}</p>
+          ) : null}
           <p className="text-center text-xs text-neutral-400">
             By joining you agree to meet in safe places and never pay outside the
             app for shipped items.
@@ -1647,10 +1666,13 @@ export default function Verify({ onVerified, initialVerification }) {
         </PrimaryButton>
         <button
           className="w-full text-center text-sm text-neutral-500 underline"
-          onClick={() => signOut()}
+          onClick={handleSignOut}
         >
           Not {user.email}? Sign out
         </button>
+        {signOutError ? (
+          <p className="text-center text-sm text-red-600">{signOutError}</p>
+        ) : null}
         <p className="text-center text-xs text-neutral-400">
           By joining you agree to meet in safe places and never pay outside the
           app for shipped items.

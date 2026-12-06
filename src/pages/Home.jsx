@@ -406,6 +406,16 @@ export default function Home({ user, verification }) {
               ))}
             </div>
           )}
+          {/* Night deep check 2026-12-06: the feed only ever loads
+              60 rows — older listings past that line were invisible
+              with no sign they existed. Say so, so a student looking
+              for an older item knows to search instead of assuming
+              it is gone. */}
+          {listings.length >= 60 ? (
+            <p className="mt-3 text-sm text-neutral-500">
+              Showing the newest 60 listings — search to see more.
+            </p>
+          ) : null}
         </div>
       </section>
 

@@ -299,6 +299,13 @@ export default function Settings({ applyAppearance }) {
           onClick={async () => {
             if (window.confirm("Clear all PulseMarket data on this device (drafts, settings, verification)?")) {
               Object.keys(localStorage).filter((k) => k.startsWith("pm-")).forEach((k) => localStorage.removeItem(k));
+              // Night deep check 2026-12-06: the grace picker's
+              // "don't show again" flag lives under
+              // `gracePickerClosed:<userId>`, not under `pm-`, so
+              // "Clear my data" left it behind — a cleared device
+              // still never showed the picker again. Remove those
+              // keys too.
+              Object.keys(localStorage).filter((k) => k.startsWith("gracePickerClosed:")).forEach((k) => localStorage.removeItem(k));
               // Morning deep check 2026-12-04: the "Your data was
               // cleared" line used to be set here and never painted —
               // signOut + reload happen immediately after. The reload

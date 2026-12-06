@@ -3,11 +3,12 @@
 // grouped by bucket, so the ledger is the single source of truth and a
 // balance can never drift from the money movements behind it.
 import { supabase } from "./supabase";
-import { OWNER_EMAIL } from "./payments";
+import { isOwnerEmail } from "./payments";
 import { formatMoney } from "./fees";
+import { isKnownCurrency } from "./data";
 
 function isOwner(user) {
-  return user?.email === OWNER_EMAIL;
+  return isOwnerEmail(user?.email);
 }
 
 function dbError(err, where) {
@@ -162,6 +163,13 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
     throw new Error("Enter the payout currency (for example NGN).");
   }
   const cur = currency.trim().toUpperCase();
+  // Night deep check 2026-12-06: a typo'd currency used to write a
+  // withdrawal leg matching no balance — the seller's real balance
+  // never dropped and the same money could be paid twice. Only a
+  // currency PulseMarket knows (the country table) passes.
+  if (!isKnownCurrency(cur)) {
+    throw new Error(`Unknown currency "${cur}" — pick one PulseMarket knows (for example NGN, USD, GHS).`);
+  }
   // Best-effort balance pre-check: refuse plainly when the seller
   // clearly does not have enough available. If the balance read
   // itself fails, proceed anyway — the database trigger is

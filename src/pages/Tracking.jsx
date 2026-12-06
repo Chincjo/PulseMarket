@@ -184,7 +184,7 @@ export default function Tracking() {
 
   const isBuyer = user && order && order.buyer_id === user.id;
   const isSeller = user && order && order.seller_id === user.id;
-  const isOwner = user?.email === OWNER_EMAIL;
+  const isOwner = isOwnerEmail(user?.email);
   // Same-city is a LOCATION comparison, not a transport name: the
   // ship-to state AND country match the listing's state and country.
   // Night deep check 2026-12-03: regions are free text for ordinary
@@ -249,8 +249,17 @@ export default function Tracking() {
           // One query for this order's chat — the old code loaded the
           // whole conversation list (with a last-message + unread
           // query per chat) just to find one chat id.
-          const match = await fetchConversationForListing(result.order.listing_id, user.id);
-          if (match) setChatId(match.id);
+          // Night deep check 2026-12-06: this lookup used to share
+          // the outer try, so a failed chat read painted "Could not
+          // load tracking" over an order that had already loaded —
+          // the tracking page was lost for a rider-chat link. The
+          // lookup fails on its own now: the link just stays hidden.
+          try {
+            const match = await fetchConversationForListing(result.order.listing_id, user.id);
+            if (match) setChatId(match.id);
+          } catch {
+            // Chat link only — the tracking page above already loaded.
+          }
         }
       }
       return false;
@@ -297,7 +306,7 @@ export default function Tracking() {
   // for the money, shown when the lib returns no reason or note
   // of its own.
   const ACTION_NOTICES = {
-    pin: "Delivery confirmed — the money releases to the seller in 48 hours unless a return is opened first.",
+    pin: "Delivery confirmed — the money usually releases to the seller within 48 hours unless a return is opened first.",
     proof: "Shipping proof submitted.",
     advance: "Shipping advance released — 50% of the shipping fee is in your available balance.",
     checkpoint: "Stop added.",

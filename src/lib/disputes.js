@@ -26,7 +26,7 @@
 // Those limits are enforced in the database (RLS, see
 // supabase/milestone-12.sql) as well as here.
 import { supabase } from "./supabase";
-import { OWNER_EMAIL } from "./payments";
+import { isOwnerEmail } from "./payments";
 import { fetchEvidenceForOrder } from "./evidence";
 import { logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
@@ -49,7 +49,7 @@ function dbError(err, where) {
 }
 
 export function isOwnerUser(user) {
-  return Boolean(user?.email) && user.email === OWNER_EMAIL;
+  return isOwnerEmail(user?.email);
 }
 
 async function currentUser() {
@@ -413,10 +413,15 @@ export async function fileDispute(orderId, { category, explanation, email }) {
 
   // Morning deep check 2026-12-05: the seller was never told a
   // dispute had frozen their money — they only found out by
-  // opening the order or the admin panel. Tell them now. kind
-  // 'dispute' always lands (it bypasses the recipient's prefs)
-  // and the gate accepts it because the dispute is open on this
-  // order. notifyUser never throws.
+  // opening the order or the admin panel. Tell them now.
+  // Night deep check 2026-12-06: kind 'dispute' does NOT bypass
+  // the recipient's prefs — insert_notification() (live, M39 §1)
+  // silently drops the notice when the seller turned "Return /
+  // dispute" off in Settings, so an opted-out seller never learns
+  // their money was frozen. The money is safe either way (the
+  // freeze still applies); whether dispute notices should be
+  // exempt from the prefs gate is a decision for Richard, not a
+  // silent change. notifyUser never throws.
   notifyUser(order.seller_id, {
     kind: "dispute",
     title: "A problem was reported",
@@ -679,10 +684,12 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // the buyer who filed the report and the seller whose money was
   // frozen only found out by re-opening the order, and the reporter
   // view never shows the resolution note. Tell both, the same way
-  // fileDispute tells the seller and resolveReturn tells both:
-  // kind 'dispute' always lands (it bypasses the recipient's
-  // prefs) and the team is exempt from the gate's open-dispute
-  // check, so a resolve notice passes even though the dispute is
+  // fileDispute tells the seller and resolveReturn tells both.
+  // Night deep check 2026-12-06: kind 'dispute' follows the
+  // recipient's prefs (live insert_notification, M39 §1) — a party
+  // who turned "Return / dispute" off in Settings will NOT get
+  // this notice. The gate's open-dispute check still exempts the
+  // team, so a resolve notice passes even though the dispute is
   // now closed. The note itself stays out of the message — it is
   // the team's record, not the outcome. notifyUser never throws;
   // a failed order read just skips the notices.
@@ -694,20 +701,52 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       .maybeSingle();
     if (!orderRow) return;
     const body = `Report ${ticketId} for order ${orderRow.code} was resolved — the money is no longer frozen. Release or refund is a separate step the team does by hand.`;
-    notifyUser(orderRow.buyer_id, {
-      kind: "dispute",
-      title: "Your report was resolved",
-      body,
-      link: `/order/${orderId}`,
-      orderId,
-    });
-    notifyUser(orderRow.seller_id, {
-      kind: "dispute",
-      title: "A report was resolved",
-      body,
-      link: `/order/${orderId}`,
-      orderId,
-    });
+    // Night deep check 2026-12-06: await the notices (they never
+    // throw — notifyUser returns null on failure) so the marker
+    // below is only written once the notices were actually
+    // attempted. A failed attempt still counts as sent for the
+    // marker: re-notifying would not help (a prefs drop is
+    // deterministic — see the comment above).
+    await Promise.allSettled([
+      notifyUser(orderRow.buyer_id, {
+        kind: "dispute",
+        title: "Your report was resolved",
+        body,
+        link: `/order/${orderId}`,
+        orderId,
+      }),
+      notifyUser(orderRow.seller_id, {
+        kind: "dispute",
+        title: "A report was resolved",
+        body,
+        link: `/order/${orderId}`,
+        orderId,
+      }),
+    ]);
+  }
+  // Night deep check 2026-12-06: did a resolve already send the
+  // "resolved" notices for this dispute? The security log records
+  // it (the 'dispute_resolved_notified' marker written below) —
+  // the retry branches check this before notifying, so two admins
+  // resolving at once (or a resolve retried after a crash between
+  // unfreeze and notify) cannot double-notify, and a first resolve
+  // that died before notifying is still completed by the retry. A
+  // failed check fails OPEN (notify again): a duplicate notice is
+  // a minor annoyance, a lost one leaves a party in the dark.
+  async function hasResolutionNotice(orderId, ticketId) {
+    if (!supabase) return false;
+    try {
+      const { data } = await supabase
+        .from("security_log")
+        .select("id")
+        .eq("order_id", orderId)
+        .eq("action", "dispute_resolved_notified")
+        .like("detail", `%${ticketId}%`)
+        .limit(1);
+      return (data || []).length > 0;
+    } catch {
+      return false;
+    }
   }
   // Resolving twice used to re-run the unfreeze and write a second
   // 'dispute_resolved' log row for a dispute that was already closed.
@@ -736,7 +775,22 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       // after the unfreeze) — this retry finished the work, so tell
       // both parties now. When the order is NOT frozen the first
       // resolve already ran to completion, so no second notice.
-      await notifyResolved(current.order_id, current.ticket_id);
+      // Night deep check 2026-12-06: only when no resolve has
+      // recorded sending them yet (hasResolutionNotice) — two
+      // admins resolving at once would otherwise double-notify.
+      if (!(await hasResolutionNotice(current.order_id, current.ticket_id))) {
+        await notifyResolved(current.order_id, current.ticket_id);
+        try {
+          await logSecurityEvent(
+            current.order_id,
+            user.id,
+            "dispute_resolved_notified",
+            `Dispute ${current.ticket_id} resolved — resolution notices sent.`
+          );
+        } catch {
+          // Marker lost — a further retry may re-notify. Benign.
+        }
+      }
     } else {
       // Morning deep check 2026-12-03: this branch used to return
       // success on an unfrozen order without asking whether a NEW
@@ -795,8 +849,22 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
           await unfreezeUnlessNewDispute(again.order_id);
           // Same as the already-resolved branch above: the first
           // resolve died before notifying, so this retry tells
-          // both parties.
-          await notifyResolved(again.order_id, again.ticket_id);
+          // both parties — but only when no resolve has recorded
+          // sending them yet (hasResolutionNotice), so two admins
+          // resolving at once do not double-notify.
+          if (!(await hasResolutionNotice(again.order_id, again.ticket_id))) {
+            await notifyResolved(again.order_id, again.ticket_id);
+            try {
+              await logSecurityEvent(
+                again.order_id,
+                user.id,
+                "dispute_resolved_notified",
+                `Dispute ${again.ticket_id} resolved — resolution notices sent.`
+              );
+            } catch {
+              // Marker lost — a further retry may re-notify. Benign.
+            }
+          }
         } else {
           // Morning deep check 2026-12-03: same as the fresh-call
           // branch above — an unfrozen order with a NEW dispute
@@ -827,6 +895,20 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     `Dispute ${data.ticket_id} resolved — ${note}`
   );
   await notifyResolved(data.order_id, data.ticket_id);
+  // Night deep check 2026-12-06: record that the notices went out,
+  // so a retried resolve (or a second admin) does not send them
+  // again — see hasResolutionNotice above. Best effort: the resolve
+  // itself is done, so a failed marker write must not throw.
+  try {
+    await logSecurityEvent(
+      data.order_id,
+      user.id,
+      "dispute_resolved_notified",
+      `Dispute ${data.ticket_id} resolved — resolution notices sent.`
+    );
+  } catch {
+    // Marker lost — a retry may re-notify. Benign.
+  }
   return data;
 }
 

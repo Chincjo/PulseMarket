@@ -20,6 +20,31 @@ export const PAYMENTS_MODE = "manual";
 // can confirm a bank transfer arrived or release held money).
 export const OWNER_EMAIL = "pulsemarketsupport@gmail.com";
 
+// Night deep check 2026-12-06: is this email the owner's? Gmail
+// treats dots in the local part as invisible, so
+// pulsemarket.support@gmail.com is the SAME mailbox as
+// pulsemarketsupport@gmail.com — but Supabase stores the literal
+// spelling the student signed up with, so an exact === comparison
+// locks the owner out of /admin (and every owner-only action) if
+// they signed up with the dotted spelling. Compare the normalised
+// form instead: lowercase, trimmed, dots stripped from the local
+// part for Gmail/Googlemail addresses. Only the owner's own mailbox
+// ever matches — any other address still fails, dots or not. The
+// database side (pm_is_owner) is normalised the same way in
+// supabase/milestone-44.sql.
+export function isOwnerEmail(email) {
+  if (typeof email !== "string") return false;
+  const clean = email.trim().toLowerCase();
+  if (clean === OWNER_EMAIL) return true;
+  const at = clean.lastIndexOf("@");
+  if (at <= 0) return false;
+  let domain = clean.slice(at + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain !== "gmail.com") return false;
+  const local = clean.slice(0, at).replace(/\./g, "");
+  return `${local}@${domain}` === OWNER_EMAIL;
+}
+
 // PulseMarket's bank account for held payments. All fields are blank on
 // purpose: NEVER invent a bank account number. The owner fills these in
 // once the real account is ready. Until then the checkout and order pages

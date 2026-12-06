@@ -32,20 +32,29 @@
 --
 -- HOW TO RUN (Richard approves first, in chat):
 --   1) Push the app code first (code first is the rule).
---   2) Run supabase/milestone-32.sql FIRST (still unrun), then
---      supabase/milestone-33.sql, then supabase/milestone-34.sql,
---      then supabase/milestone-35.sql, then supabase/milestone-36.sql,
---      then supabase/milestone-37.sql, then supabase/milestone-38.sql,
---      then this file ONCE in the Supabase SQL Editor, top to bottom.
+--   2) Run ONLY this file, ONCE, in the Supabase SQL Editor, top
+--      to bottom. (Correction, night deep check 2026-12-06: the
+--      step 2 below used to say "run milestone-32.sql FIRST, then
+--      … milestone-38.sql, then this file" — that chain is DEAD.
+--      M31–M38 are all live now (M39 ran 2026-12-06 07:29 WAT);
+--      following it today would re-run M38 after M40/M42 and
+--      downgrade pm_validate_order_insert to the pre-grace version,
+--      refusing every grace order — and re-running M33 after
+--      M34/M36 would downgrade pm_validate_ledger_insert. Run
+--      nothing before this file.)
 --   3) NEVER re-run milestone-31.sql (already ran ONCE on
 --      2026-12-01), and NEVER re-run milestone-7.sql or
 --      milestone-10.sql … milestone-17.sql after later milestones
 --      are live. NEVER re-run milestone-33.sql after milestone-34.sql
 --      or milestone-36.sql have run (it would downgrade
---      pm_validate_ledger_insert). This file itself is idempotent
---      (create or replace — a re-run installs the same bodies
---      again), so a re-run is safe, but run it once and check the
---      verification steps.
+--      pm_validate_ledger_insert). NEVER re-run milestone-38.sql
+--      after milestone-40.sql or milestone-42.sql have run (it
+--      would downgrade pm_validate_order_insert to the pre-grace
+--      version). Re-running THIS file alone installs the same
+--      three bodies again — none of them was redefined by M40–M43
+--      — but NEVER re-run it after a later milestone redefines one
+--      of its functions; check the latest milestone first. Run it
+--      once and check the verification steps.
 --
 -- VERIFY AFTER RUNNING (in the SQL Editor):
 --   The triggers below run as the SIGNED-IN user when called from
@@ -501,9 +510,14 @@ begin
   -- identical to the latest one (same status, location and note)
   -- — the 60s rule below only catches fast repeats, so a
   -- direct-API caller could re-send the same update after a
-  -- minute and fire the buyer a duplicate notification. Same
-  -- comparison as the app (addCheckpoint): null and blank count
-  -- as the same empty value on both sides.
+  -- minute and fire the buyer a duplicate notification. (E2,
+  -- night deep check 2026-12-06: the comparison is NOT identical
+  -- to the app's after all — SQL coalesces null, blank and
+  -- whitespace-only to '' on both sides, while the app compares a
+  -- whitespace-only new value ('') against a stored blank (null)
+  -- as different. The SQL check is slightly stricter: it can refuse
+  -- a repeat the app would have allowed, which is fail-closed and
+  -- cannot break a legit distinct update.)
   if v_last_status = NEW.status
     and coalesce(btrim(v_last_location), '') = coalesce(btrim(NEW.location), '')
     and coalesce(btrim(v_last_note), '') = coalesce(btrim(NEW.note), '') then

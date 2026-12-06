@@ -21,6 +21,7 @@ import {
   OWNER_EMAIL,
   PULSEMARKET_BANK,
   bankDetailsFor,
+  isOwnerEmail,
 } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
@@ -90,7 +91,7 @@ export default function OrderDetail() {
 
   const isBuyer = user && order && order.buyer_id === user.id;
   const isSeller = user && order && order.seller_id === user.id;
-  const isOwner = user?.email === OWNER_EMAIL;
+  const isOwner = isOwnerEmail(user?.email);
   // A shipping order cannot be confirmed delivered without the
   // buyer's verified unboxing video (lib rule in orders.js) —
   // meet-in-person orders are gated by the handoff instead.
@@ -198,7 +199,7 @@ export default function OrderDetail() {
         delivered:
           next?.payment_method === "cash"
             ? "Meetup confirmed — the deal is done. You can rate the seller below."
-            : "Delivery confirmed — the money releases to the seller in 48 hours unless a return is opened first.",
+            : "Delivery confirmed — the money usually releases to the seller within 48 hours unless a return is opened first.",
         held: "Transfer confirmed — the money is now held until the buyer confirms delivery.",
         released: `Released ${amount} to the seller — the deal is done.`,
         cancelled: "Order cancelled.",

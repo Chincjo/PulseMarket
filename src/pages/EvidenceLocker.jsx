@@ -493,7 +493,13 @@ export default function EvidenceLocker() {
         fetchMyEvidenceChecked(user.id),
       ]);
       if (myOrders.failed || myEvidence.failed) {
-        setError("Could not load your evidence — check your connection and try again.");
+        // Night deep check 2026-12-06: a silent post-upload refresh
+        // failure used to flip the whole page to the error screen —
+        // wiping the "Saved — verified ✓" notice for a refresh the
+        // student never asked for. A silent failure keeps the page
+        // as it is (the upload already confirmed itself); only a
+        // loud load may show the error.
+        if (!silent) setError("Could not load your evidence — check your connection and try again.");
         return;
       }
       setOrders(myOrders.rows || []);
@@ -509,7 +515,10 @@ export default function EvidenceLocker() {
       // error while these reads were still in flight.
       setError("");
     } catch (err) {
-      setError(err?.message || "Could not load your evidence.");
+      // Night deep check 2026-12-06: same as the failed-read branch
+      // above — a silent refresh must never paint an error screen
+      // over a page that just confirmed an upload.
+      if (!silent) setError(err?.message || "Could not load your evidence.");
     } finally {
       if (loadTimerRef.current) {
         clearTimeout(loadTimerRef.current);

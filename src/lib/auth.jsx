@@ -7,6 +7,28 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { saveVerification } from "./store";
 
+// Night deep check 2026-12-06: auth calls with no timeout left the
+// student on "Signing in…" / "Creating account…" for ever on a hung
+// connection (the same hang the 15s session race below already guards
+// for getSession). Race each call against 15s; on timeout throw a
+// plain error the pages show as a connection message. The timer is
+// cleared once the call settles, so a late real reply is harmless.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 const AuthContext = createContext(null);
 
 export function useAuth() {
@@ -79,25 +101,29 @@ export function AuthProvider({ children }) {
   }, [configured]);
 
   async function signUpEmail(email, password) {
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const { data, error } = await withTimeout(supabase.auth.signUp({ email, password }));
     if (error) throw error;
     return data;
   }
 
   async function signInEmail(email, password) {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const { data, error } = await withTimeout(
+      supabase.auth.signInWithPassword({
+        email,
+        password,
+      })
+    );
     if (error) throw error;
     return data;
   }
 
   async function signInGoogle() {
-    const { data, error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/` },
-    });
+    const { data, error } = await withTimeout(
+      supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/` },
+      })
+    );
     if (error) throw error;
     return data;
   }

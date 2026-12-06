@@ -1519,6 +1519,19 @@ export function ngnRateFor(currency) {
   return row?.ngnRate || 1450;
 }
 
+// Night deep check 2026-12-06: is this a real currency PulseMarket
+// knows? The payout / withdrawal forms used to accept any free-text
+// currency, so a typo (NGM for NGN) recorded money under a bogus
+// currency that matches no balance — the real balance never dropped
+// and the same money could be paid twice. Only a currency in the
+// country table (the same list listings are priced in) passes.
+export function isKnownCurrency(currency) {
+  if (typeof currency !== "string") return false;
+  const code = currency.trim().toUpperCase();
+  if (!code) return false;
+  return COUNTRIES.some((c) => c.currency === code);
+}
+
 // Approximate conversion between two currencies, through the static
 // NGN reference rates. Always an estimate — callers label it as one.
 export function convertApprox(amount, fromCurrency, toCurrency) {

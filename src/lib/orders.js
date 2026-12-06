@@ -33,6 +33,7 @@ import { notifyUser } from "./notifications";
 import {
   OWNER_EMAIL,
   PAYMENTS_MODE,
+  isOwnerEmail,
   shippingZone,
 } from "./payments";
 
@@ -61,7 +62,7 @@ export function generateOrderCode() {
 }
 
 function isOwner(user) {
-  return user?.email === OWNER_EMAIL;
+  return isOwnerEmail(user?.email);
 }
 
 // Single internal helper for every ledger write. `moves` is an array of
@@ -218,6 +219,23 @@ async function updateOrder(id, patch) {
     .single();
   if (error) throw error;
   return data;
+}
+
+// Night deep check 2026-12-06: two devices tapping at once both read
+// the old status and both write; the second write hits the trigger's
+// timestamp guard with a raw database error even though the move
+// already happened. Re-read: if the order already sits at the target
+// status, return it as a quiet success instead of showing a cryptic
+// error for a move that is done. Any other failure (or a re-read
+// that fails) still throws the original error.
+async function updateOrderQuietIfAlready(orderId, patch, targetStatus) {
+  try {
+    return await updateOrder(orderId, patch);
+  } catch (err) {
+    const { order } = await readOrderChecked(orderId);
+    if (order && order.status === targetStatus) return order;
+    throw err;
+  }
 }
 
 async function currentUserId() {
@@ -755,7 +773,23 @@ export async function markPaid(orderId, userId) {
   if (order.status !== "reserved") {
     throw new Error(`This order is ${order.status} — it cannot be marked as paid.`);
   }
-  return updateOrder(orderId, { status: "paid", paid_at: new Date().toISOString() });
+  const marked = await updateOrderQuietIfAlready(
+    orderId,
+    { status: "paid", paid_at: new Date().toISOString() },
+    "paid"
+  );
+  // Morning deep check 2026-12-06: the seller was never told the
+  // buyer had transferred — the first notice was the team's
+  // confirm. Tell the seller now, so they know the money is on
+  // its way to being held. notifyUser never throws.
+  notifyUser(order.seller_id, {
+    kind: "order",
+    title: "Buyer marked this order as paid",
+    body: `The buyer says they transferred ${formatMoney(order.total, order.currency || "NGN")} for order ${order.code} — the PulseMarket team confirms the transfer arrived before the money is held.`,
+    link: `/order/${order.id}`,
+    orderId: order.id,
+  });
+  return marked;
 }
 
 // Owner only: the bank transfer arrived, so the money is now HELD for
@@ -995,7 +1029,11 @@ export async function confirmDelivery(orderId, userId) {
       throw new Error("Handoff not complete — the buyer must scan the seller code and both sides must confirm with photos.");
     }
     await requireUnboxingEvidence(order);
-    const updated = await updateOrder(orderId, { status: "delivered", delivered_at: now });
+    const updated = await updateOrderQuietIfAlready(
+      orderId,
+      { status: "delivered", delivered_at: now },
+      "delivered"
+    );
     try {
       await updateListing(order.listing_id, { status: "sold" });
     } catch (err) {
@@ -1034,7 +1072,11 @@ export async function confirmDelivery(orderId, userId) {
   // buyer confirmed delivery — so they never knew the 48-hour
   // release clock had started. Tell them now. notifyUser never
   // throws, so a failed notice cannot undo the confirmation.
-  const delivered = await updateOrder(orderId, { status: "delivered", delivered_at: now });
+  const delivered = await updateOrderQuietIfAlready(
+    orderId,
+    { status: "delivered", delivered_at: now },
+    "delivered"
+  );
   notifyUser(order.seller_id, {
     kind: "order",
     title: "Delivery confirmed",
@@ -1585,13 +1627,19 @@ export async function refundHeldOrder(orderId, user) {
   // full-total refund applies to seller-fault returns only).
   const refundToBuyer = Number(order.item_price || 0) + Number(order.shipping_fee || 0);
   if (supabase) {
-    const { data: existingRefund } = await supabase
+    // Night deep check 2026-12-06: the read error used to be
+    // ignored — a failed read fell through as "no refund yet" and
+    // the code went on to write refund legs. Fail closed instead,
+    // like resolveReturn does (shipping.js): a guard that cannot
+    // read must refuse, never report "no refund".
+    const { data: existingRefund, error: existingRefundError } = await supabase
       .from("wallet_ledger")
       .select("id")
       .eq("order_id", order.id)
       .eq("kind", "refund")
       .eq("bucket", "held")
       .limit(1);
+    if (existingRefundError) throw existingRefundError;
     if (existingRefund && existingRefund.length > 0) {
       // Morning deep check 2026-11-28: a held leg alone only proves
       // the FIRST leg exists. A half-written pair (held leg only,
@@ -2204,7 +2252,7 @@ export async function cancelOrder(orderId, user, opts = {}) {
   const userEmail = typeof user === "object" && user ? user.email : null;
   const isBuyer = Boolean(userId) && order.buyer_id === userId;
   const isSeller = Boolean(userId) && order.seller_id === userId;
-  const isTeam = userEmail === OWNER_EMAIL;
+  const isTeam = isOwnerEmail(userEmail);
   if (!isBuyer && !isSeller && !isTeam) {
     throw new Error("Only the buyer, the seller or the PulseMarket team can cancel this order.");
   }

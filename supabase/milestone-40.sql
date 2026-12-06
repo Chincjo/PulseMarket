@@ -83,8 +83,12 @@
 --      milestone-36.sql have run (it would downgrade
 --      pm_validate_ledger_insert). This file itself is idempotent
 --      (add column if not exists; create or replace — a re-run
---      installs the same bodies again), so a re-run is safe, but
---      run it once and check the verification steps.
+--      installs the same bodies again), BUT NEVER re-run this file
+--      after milestone-42.sql ran: M42 §6 replaced
+--      pm_validate_order_insert with the grace-aware version, and
+--      re-running M40 would install the pre-grace version and
+--      refuse every grace order. Run it once and check the
+--      verification steps.
 --
 -- VERIFY AFTER RUNNING (in the SQL Editor):
 --   The triggers below run as the SIGNED-IN user when called from

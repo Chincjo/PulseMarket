@@ -96,8 +96,11 @@
 --      pm_validate_ledger_insert). This file itself is idempotent
 --      (table if not exists; drop policy/trigger if exists;
 --      create or replace — a re-run installs the same bodies
---      again), so a re-run is safe, but run it once and check the
---      verification steps.
+--      again), BUT NEVER re-run this file after milestone-43.sql
+--      ran: M43 §1 raised the foreign flat fee in pm_fee_breakdown
+--      from $1 to $2, and re-running M42 would install the $1
+--      version and refuse every foreign checkout. Run it once and
+--      check the verification steps.
 --
 -- VERIFY AFTER RUNNING (in the SQL Editor):
 --   V1 and V2 are plain SELECTs — no signed-in user needed, run

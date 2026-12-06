@@ -1,9 +1,9 @@
 -- Milestone 41 — correct two wildly wrong currency rates (SOS, LBP).
--- (M41) 2026-12-06. Runs BEFORE M40: Richard approved M41 first
--- (2026-12-06); M40 (agreed-terms snapshot) is built but not yet
--- pushed or run. M41 touches a different table (currency_rates)
--- and does not depend on M40, so the order is safe. Run history:
--- M41, then M40 when it lands.
+-- (M41) 2026-12-06. Ran live 2026-12-06 08:01 WAT, before M40
+-- (2026-12-06 ~08:50 WAT) — the run order in the old header below
+-- ("M40 not yet pushed or run") is stale; both are live now.
+-- M41 touches a different table (currency_rates) and does not
+-- depend on M40, so the order was safe. Run history: M41, then M40.
 -- Run ONCE. Idempotent: plain UPDATEs — a second run changes nothing.
 --
 -- WHAT WAS WRONG

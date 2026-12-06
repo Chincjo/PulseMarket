@@ -3,7 +3,7 @@
 // when the tables do not exist yet (owner has not run the SQL), so the app
 // shows an honest "not switched on yet" message instead of crashing.
 import { supabase } from "./supabase";
-import { OWNER_EMAIL } from "./payments";
+import { isOwnerEmail } from "./payments";
 import { assertRealPhoto, assertSellerClearOfDebt } from "./shipping";
 import {
   CATEGORIES,
@@ -17,6 +17,7 @@ import {
   universityState,
 } from "./data";
 import { formatMoney } from "./fees";
+import { notifyUser } from "./notifications";
 
 export const LISTING_PHOTOS_BUCKET = "listing-photos";
 
@@ -607,7 +608,7 @@ export async function saveVerificationRow(userId, rec) {
 async function requireOwner() {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase.auth.getUser();
-  if (error || !data?.user || data.user.email !== OWNER_EMAIL) {
+  if (error || !data?.user || !isOwnerEmail(data.user.email)) {
     throw new Error("This page is not available.");
   }
   return data.user;
@@ -983,6 +984,26 @@ export async function reviewVerification(userId, status, reason = null, note = n
     p_note: status === "rejected" ? cleanNote || null : null,
   });
   if (error) throw error;
+  // Night deep check 2026-12-06: the student was never told their
+  // verification had been approved or rejected — they only found
+  // out by opening the app and trying to post. Tell them now.
+  // notifyUser never throws, so a failed notice cannot undo the
+  // decision. (A student who turned "Return / dispute" off still
+  // gets this — kind 'system' is a different toggle.)
+  notifyUser(userId, {
+    kind: "system",
+    title:
+      status === "approved"
+        ? "Your verification was approved"
+        : "Your verification was not approved",
+    body:
+      status === "approved"
+        ? "You are verified — you can now post items and chat with buyers and sellers."
+        : `Your verification was not approved (${cleanReason || "no reason given"}).${
+            cleanNote ? ` The team wrote: ${cleanNote}` : ""
+          } You can submit again with different photos.`,
+    link: "/verify",
+  });
   return true;
 }
 
@@ -1487,7 +1508,7 @@ export async function updateListing(id, patch, opts = {}) {
   if (isStatusOnly) {
     const { data: authData } = await supabase.auth.getUser();
     const caller = authData?.user || null;
-    const isOwner = caller?.email === OWNER_EMAIL;
+    const isOwner = isOwnerEmail(caller?.email);
     if (caller && (isOwner || caller.id === listing.seller_id)) {
       // Seller / team: any status move the trigger allows.
     } else {
@@ -1501,7 +1522,7 @@ export async function updateListing(id, patch, opts = {}) {
   if (!isStatusOnly) {
     const { data: authData } = await supabase.auth.getUser();
     const caller = authData?.user || null;
-    const isOwner = caller?.email === OWNER_EMAIL;
+    const isOwner = isOwnerEmail(caller?.email);
     if (!caller || (!isOwner && caller.id !== listing.seller_id)) {
       throw new Error("Only the seller can edit this listing.");
     }
@@ -1582,7 +1603,7 @@ export async function deleteListing(id) {
   if (!listing) throw new Error("Listing not found.");
   const { data: authData } = await supabase.auth.getUser();
   const caller = authData?.user || null;
-  const isOwner = caller?.email === OWNER_EMAIL;
+  const isOwner = isOwnerEmail(caller?.email);
   if (!caller || (!isOwner && caller.id !== listing.seller_id)) {
     throw new Error("Only the seller can delete this listing.");
   }
@@ -1774,6 +1795,20 @@ export async function confirmBoostPurchase(row) {
     throw new Error("Could not check whether this boost applied — try confirming again.");
   }
   const listing = listingRes.row;
+  // Night deep check 2026-12-06: the seller was never told their
+  // confirmed boost was live — they only found out by seeing the
+  // listing move. Tell them, but ONLY when this confirm applied
+  // the boost (the two paths below): a re-confirm of a boost that
+  // is already live must not notify again. notifyUser never throws.
+  const notifyBoostLive = () => {
+    if (!listing?.seller_id) return;
+    notifyUser(listing.seller_id, {
+      kind: "boost",
+      title: "Your boost is live",
+      body: `Your ${tier.hours}-hour boost is now live on "${listing.title || "your listing"}" — it stays boosted until it ends.`,
+      link: `/listing/${row.listing_id}`,
+    });
+  };
   if (!listing) {
     // The listing is gone (deleted) — the boost can never apply, so
     // say so plainly instead of the generic "marked paid but did not
@@ -1817,6 +1852,7 @@ export async function confirmBoostPurchase(row) {
         );
       }
     } else if (purchaseRow?.boost_applied_at) {
+      notifyBoostLive();
       return true;
     }
   }
@@ -1918,6 +1954,7 @@ export async function confirmBoostPurchase(row) {
       `Boost marked paid, but the boost itself did not apply (${err?.message || "try confirming again"}).`
     );
   }
+  notifyBoostLive();
   return true;
 }
 

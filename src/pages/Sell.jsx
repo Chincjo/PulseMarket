@@ -26,6 +26,32 @@ import { useAuth } from "../lib/auth";
 
 const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "Meet-up & safety"];
 
+// Night deep check 2026-12-06: publish() had no timeout anywhere —
+// a hung debt check or photo upload left the seller on
+// "Publishing…" for ever, with the button disabled until a reload.
+// Race the two calls that can safely be retried against a clock.
+// The listing-row insert itself stays untimed on purpose: a timeout
+// there could fire after the row landed, and the retry would create
+// a second identical listing. (A photo-upload timeout can still
+// leave the in-flight upload landing afterwards — orphan photos in
+// the bucket, harmless storage the team can remove; the retry
+// uploads fresh copies.)
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 function downscale(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -304,9 +330,9 @@ export default function Sell({ verification }) {
       // listing again. This throws a plain message naming the amount
       // owed, which publish's catch shows as the error. It runs
       // before any photo upload, so a blocked seller uploads nothing.
-      await assertSellerClearOfDebt(user.id);
+      await withTimeout(assertSellerClearOfDebt(user.id));
       photoUrls = photos.length
-        ? await uploadListingPhotos(user.id, photos)
+        ? await withTimeout(uploadListingPhotos(user.id, photos), 60000)
         : [];
       const sellerLabel = (user.email || "Student").split("@")[0];
       const row = await createListingRow({

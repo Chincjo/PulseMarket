@@ -349,8 +349,11 @@ export async function startConversation(listing) {
   // A flagged account (5 wrong handoff codes) is under team review:
   // no new chats until the team clears it. The flag is set by the
   // server-side handoff check and the student cannot clear it
-  // themselves; existing chats are left alone so an open deal can
-  // still be finished.
+  // themselves. This check runs BEFORE the existing-chat lookup
+  // below — only the listing-status check was moved after it (Dec 6
+  // morning fix) — so a flagged student cannot reopen an existing
+  // chat through here either. The flag itself never cancels an
+  // existing order: a deal already placed still runs to completion.
   if (buyerVerification.flagged) {
     return {
       conversation: null,
@@ -855,8 +858,14 @@ async function blockedWithOther(conversationId, userId, opts) {
   return isBlockedBetween(userId, otherId, opts);
 }
 
-export async function sendOffer(conversationId, amount) {
+export async function sendOffer(conversationId, amount, { bargain = false } = {}) {
   if (!supabase || !conversationId) return null;
+  // Bargain price: the same offer, proposed as "Bargain completed
+  // at <amount>" — the other side still has to accept it before
+  // the price locks (respondOffer), so one person alone can never
+  // lock a price the other side never agreed to. The body text is
+  // the only difference: ChatThread reads it to render the bargain
+  // card, so no new column or SQL is needed for the bargain flow.
   // Morning deep check 2026-12-06: a fractional offer used to be
   // silently rounded here (8500.6 → 8501) — the lib is the real
   // gate, since sendOffer is callable from anywhere. Refuse it
@@ -945,8 +954,11 @@ export async function sendOffer(conversationId, amount) {
     lastGateError = "You cannot message this student.";
     return dbError("You cannot message this student.", "send offer");
   }
+  const offerLabel = bargain
+    ? `Bargain completed at ${formatMoney(n, listingCurrency)}`
+    : `Offer: ${formatMoney(n, listingCurrency)}`;
   const sent = await insertMessage(conversationId, {
-    body: `Offer: ${formatMoney(n, listingCurrency)}`,
+    body: offerLabel,
     kind: "offer",
     offer_amount: n,
     offer_status: "pending",
@@ -957,8 +969,8 @@ export async function sendOffer(conversationId, amount) {
       const otherId = conv.buyer_id === senderId ? conv.seller_id : conv.buyer_id;
       notifyUser(otherId, {
         kind: "message",
-        title: "New offer",
-        body: `Offer: ${formatMoney(n, listingCurrency)}`,
+        title: bargain ? "Bargain price" : "New offer",
+        body: offerLabel,
         link: `/chat/${conversationId}`,
         conversationId,
       });
@@ -983,7 +995,7 @@ export async function respondOffer(messageId, decision) {
   if (decision !== "accepted" && decision !== "declined") return false;
   const { data: msg, error: fetchError } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, offer_amount, offer_status, created_at")
+    .select("id, conversation_id, sender_id, offer_amount, offer_status, created_at, body")
     .eq("id", messageId)
     .maybeSingle();
   if (fetchError || !msg || msg.offer_status !== "pending") {
@@ -1153,12 +1165,26 @@ export async function respondOffer(messageId, decision) {
     const legacyOk = await respondOfferLegacy(msg, decision);
     if (!legacyOk) return false;
   }
-  // Milestone 10: tell the student who made the offer.
+  // Milestone 10: tell the student who made the offer. A bargain
+  // price is worded as a bargain, not an offer — the body text is
+  // what marks it (see sendOffer).
+  const isBargain =
+    typeof msg.body === "string" && msg.body.startsWith("Bargain completed at");
   if (msg.sender_id) {
     notifyUser(msg.sender_id, {
       kind: "message",
-      title: decision === "accepted" ? "Offer accepted" : "Offer declined",
-      body: `Your offer of ${formatMoney(msg.offer_amount, offerCurrency)} was ${decision}.`,
+      title: isBargain
+        ? decision === "accepted"
+          ? "Bargain confirmed"
+          : "Bargain declined"
+        : decision === "accepted"
+          ? "Offer accepted"
+          : "Offer declined",
+      body: isBargain
+        ? `Your bargain price of ${formatMoney(msg.offer_amount, offerCurrency)} was ${
+            decision === "accepted" ? "confirmed" : "declined"
+          }.`
+        : `Your offer of ${formatMoney(msg.offer_amount, offerCurrency)} was ${decision}.`,
       link: `/chat/${msg.conversation_id}`,
       conversationId: msg.conversation_id,
     });

@@ -5,7 +5,7 @@
 // price on the conversation. Pickup tickets only plan the meetup — the
 // seller-code handoff that proves the handover arrives in Milestone 7.
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
@@ -47,6 +47,7 @@ function timeAgo(iso) {
 
 export default function ChatThread({ verification }) {
   const { id } = useParams();
+  const location = useLocation();
   const { user } = useAuth();
   const [conversation, setConversation] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -58,6 +59,17 @@ export default function ChatThread({ verification }) {
   // the seller's own view of a buyer — and never while the seller
   // is still approved.
   const [sellerNoLongerVerified, setSellerNoLongerVerified] = useState(false);
+  // Night deep check 2026-12-06: the mirror — true when the viewer
+  // is the SELLER and the buyer is no longer verified (rejected
+  // later, or flagged). The buyer view never checked this at all,
+  // so a lapsed buyer could still send offers and book meetups.
+  // The note below shows only for the seller, never for the buyer.
+  const [buyerNoLongerVerified, setBuyerNoLongerVerified] = useState(false);
+  // Either side lapsed, for the send / offer / meetup gates below:
+  // only one of the two flags is ever set at a time (the buyer view
+  // sets the seller flag, the seller view sets the buyer flag), so
+  // the gates read one value instead of two.
+  const otherNoLongerVerified = sellerNoLongerVerified || buyerNoLongerVerified;
   // Milestone 20 (D-1): true when an open order exists between the
   // two participants for this conversation's listing. Plain messages
   // stay open for that order (the note below says so, and the
@@ -90,7 +102,20 @@ export default function ChatThread({ verification }) {
   const [retryTick, setRetryTick] = useState(0);
   const [draft, setDraft] = useState("");
   const [offerAmount, setOfferAmount] = useState("");
-  const [showOffer, setShowOffer] = useState(false);
+  // Bargain price: the listing page navigates here with
+  // { bargain: true } — the offer form starts open in bargain
+  // mode, so the buyer lands straight on "Bargain completed at
+  // what price?" instead of a blank chat. Initialised from the
+  // navigation state (not an effect) so the linter stays quiet;
+  // closing the form clears it, and a refresh loses nothing —
+  // the chat itself is unchanged.
+  const [showOffer, setShowOffer] = useState(() => location.state?.bargain === true);
+  // Bargain price: when true, the offer form below asks "Bargain
+  // completed at what price?" and sends the amount as a bargain
+  // offer (sendOffer, { bargain: true }) — the other side still
+  // has to confirm it before the price locks, exactly like a
+  // plain offer.
+  const [bargainMode, setBargainMode] = useState(() => location.state?.bargain === true);
   const [spot, setSpot] = useState(SAFE_MEETUP_SPOTS[0]);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -299,10 +324,29 @@ export default function ChatThread({ verification }) {
             setSellerNoLongerVerified(
               conv.seller_id in verified && verified[conv.seller_id] !== true
             );
+            setBuyerNoLongerVerified(false);
+            setHasOpenOrder(openOrder);
+          }
+        } else if (conv.seller_id === user.id && conv.buyer_id) {
+          // Night deep check 2026-12-06: the seller's view never
+          // checked the BUYER's verification — a buyer whose
+          // verification lapsed (rejected later, or flagged) could
+          // still send offers and book meetups here. Same rule as
+          // the buyer view above, mirrored: the note is seller-only.
+          const [buyerVerified, openOrder] = await Promise.all([
+            fetchParticipantsVerified([conv.buyer_id]),
+            hasOpenOrderForConversation(id, user.id),
+          ]);
+          if (!cancelled) {
+            setBuyerNoLongerVerified(
+              conv.buyer_id in buyerVerified && buyerVerified[conv.buyer_id] !== true
+            );
+            setSellerNoLongerVerified(false);
             setHasOpenOrder(openOrder);
           }
         } else if (!cancelled) {
           setSellerNoLongerVerified(false);
+          setBuyerNoLongerVerified(false);
           setHasOpenOrder(await hasOpenOrderForConversation(id, user.id));
         }
       } finally {
@@ -411,13 +455,18 @@ export default function ChatThread({ verification }) {
     // handleSend above — a thrown offer used to disable Send until
     // reload.
     try {
-      const sent = await sendOffer(id, amount);
+      // Bargain price: same send as a plain offer, marked as a
+      // bargain — the other side still has to confirm it before
+      // the price locks (respondOffer), so one person alone can
+      // never lock a price the other side never agreed to.
+      const sent = await sendOffer(id, amount, { bargain: bargainMode });
       if (!sent) {
         setError(getLastChatError() || "Could not send the offer. Try again.");
         return;
       }
       setOfferAmount("");
       setShowOffer(false);
+      setBargainMode(false);
       refreshMessages();
     } finally {
       sendRef.current = false;
@@ -538,6 +587,11 @@ export default function ChatThread({ verification }) {
       try {
         if (await unblockUser(user.id, otherId)) {
           setBlockedIds((b) => b.filter((x) => x !== otherId));
+        } else {
+          // Night deep check 2026-12-06: unblockUser returns false
+          // on failure and used to be swallowed silently — the
+          // button looked done while the student stayed blocked.
+          setError("Could not unblock this student — check your connection and try again.");
         }
       } finally {
         blockRef.current = false;
@@ -551,6 +605,11 @@ export default function ChatThread({ verification }) {
     try {
       if (await blockUser(user.id, otherId)) {
         setBlockedIds((b) => [...b, otherId]);
+      } else {
+        // Night deep check 2026-12-06: same as the unblock path
+        // above — a failed block used to look done while the
+        // student could still message.
+        setError("Could not block this student — check your connection and try again.");
       }
     } finally {
       blockRef.current = false;
@@ -744,6 +803,21 @@ export default function ChatThread({ verification }) {
         </div>
       ) : null}
 
+      {/* Night deep check 2026-12-06: the mirror of the buyer-only
+          banner above — shown only for the seller, when the buyer is
+          no longer verified. Same open-order rule: plain messages
+          still work for an open order, offers and meetups pause. */}
+      {buyerNoLongerVerified ? (
+        <div className="rounded-2xl border border-neutral-300 bg-neutral-100 p-4 text-sm dark:border-neutral-700 dark:bg-neutral-900">
+          <p className="font-bold">This buyer is no longer verified</p>
+          <p className="mt-1 text-neutral-500">
+            {hasOpenOrder
+              ? "Messages still work for your open order, so you can arrange delivery with the buyer. New offers and meetups are paused for this chat."
+              : "New messages, offers and meetups are paused for this chat. Any order already placed will still run to completion."}
+          </p>
+        </div>
+      ) : null}
+
       {error ? <p className="text-sm font-semibold text-red-700">{error}</p> : null}
       {loadFailed ? (
         <p className="text-sm text-neutral-500">
@@ -774,6 +848,15 @@ export default function ChatThread({ verification }) {
           messages.map((m) => {
             const mine = m.sender_id === user.id;
             if (m.kind === "offer") {
+              // Bargain price: a bargain offer is a plain offer
+              // whose body reads "Bargain completed at …" (see
+              // sendOffer) — the card says so, and the accept
+              // button says Confirm, because the price only locks
+              // once the other side confirms it. Everything else
+              // (expiry, verification, blocked) is the same as a
+              // plain offer.
+              const isBargain =
+                typeof m.body === "string" && m.body.startsWith("Bargain completed at");
               // Milestone 19: a pending offer cannot be answered
               // once either side is no longer verified — the
               // buttons hide instead of failing on tap.
@@ -788,7 +871,7 @@ export default function ChatThread({ verification }) {
               // letting the tap fail, and say so below.
               const offerAgeMs = m.created_at ? nowMs - new Date(m.created_at).getTime() : 0;
               const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-              const canRespond = !mine && m.offer_status === "pending" && !sellerNoLongerVerified && !isBlocked && !offerExpired;
+              const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired;
               return (
                 <div
                   key={m.id}
@@ -799,14 +882,22 @@ export default function ChatThread({ verification }) {
                   }`}
                 >
                   <p className="text-xs font-semibold text-neutral-500">
-                    {mine ? "Your offer" : "Offer from the other person"}
+                    {mine
+                      ? isBargain
+                        ? "Your bargain price"
+                        : "Your offer"
+                      : isBargain
+                        ? "Bargain price from the other person"
+                        : "Offer from the other person"}
                   </p>
                   <p className="mt-1 text-lg font-bold">{formatMoney(m.offer_amount, conversation.listing_currency || "NGN")}</p>
                   <p className="text-sm text-neutral-500">
                     {m.offer_status === "pending"
                       ? "Waiting for a reply"
                       : m.offer_status === "accepted"
-                        ? "Accepted — this is now the agreed price"
+                        ? isBargain
+                          ? "Confirmed — this is now the agreed price"
+                          : "Accepted — this is now the agreed price"
                         : "Declined"}
                     {" · "}
                     {timeAgo(m.created_at)}
@@ -814,7 +905,7 @@ export default function ChatThread({ verification }) {
                   {canRespond ? (
                     <div className="mt-3 flex gap-2">
                       <PrimaryButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "accepted")}>
-                        {respondingId === m.id ? "Saving…" : "Accept offer"}
+                        {respondingId === m.id ? "Saving…" : isBargain ? "Confirm bargain" : "Accept offer"}
                       </PrimaryButton>
                       <GhostButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "declined")}>
                         Decline
@@ -878,14 +969,17 @@ export default function ChatThread({ verification }) {
           // for an unverified viewer even though the banner above
           // says only verified people can chat — typing then failed
           // on send. Disable it until verification is approved.
-          disabled={!verification || isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}
+          disabled={!verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}
         />
-        <PrimaryButton type="submit" disabled={sending || !draft.trim() || !verification || isBlocked || (sellerNoLongerVerified && !hasOpenOrder)}>
+        <PrimaryButton type="submit" disabled={sending || !draft.trim() || !verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}>
           Send
         </PrimaryButton>
       </form>
 
-      {/* Offer */}
+      {/* Offer — and bargain price: the same offer flow, opened
+          in bargain mode by the "Bargain completed" button (or the
+          listing page's Bargain button). The price only locks once
+          the other side confirms it — see sendOffer. */}
       <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
         {isBlocked ? (
           <p className="text-sm text-neutral-500">You blocked this student — unblock them below to make an offer.</p>
@@ -893,7 +987,9 @@ export default function ChatThread({ verification }) {
         {showOffer ? (
           <form onSubmit={handleOffer} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 text-sm font-semibold">
-              Your offer ({currencySymbol(conversation?.listing_currency || "NGN").trim() || "₦"})
+              {bargainMode
+                ? `Bargain completed at what price? (${currencySymbol(conversation?.listing_currency || "NGN").trim() || "₦"})`
+                : `Your offer (${currencySymbol(conversation?.listing_currency || "NGN").trim() || "₦"})`}
               <input
                 className={inputCls}
                 type="number"
@@ -903,15 +999,46 @@ export default function ChatThread({ verification }) {
                 placeholder="e.g. 45000"
               />
             </label>
-            <PrimaryButton type="submit" disabled={sending || !verification || isBlocked || sellerNoLongerVerified}>
-              Send offer
+            <PrimaryButton type="submit" disabled={sending || !verification || isBlocked || otherNoLongerVerified}>
+              {bargainMode ? "Send bargain price" : "Send offer"}
             </PrimaryButton>
-            <GhostButton type="button" onClick={() => setShowOffer(false)}>
+            <GhostButton
+              type="button"
+              onClick={() => {
+                setShowOffer(false);
+                setBargainMode(false);
+              }}
+            >
               Cancel
             </GhostButton>
+            {bargainMode ? (
+              <p className="w-full text-sm text-neutral-500">
+                The other person confirms it first — the price only locks after they confirm. Checkout
+                then adds the service fee and the secure fee on top of it.
+              </p>
+            ) : null}
           </form>
         ) : (
-          <GhostButton onClick={() => setShowOffer(true)} disabled={!verification || isBlocked || sellerNoLongerVerified}>Make an offer</GhostButton>
+          <div className="flex flex-wrap gap-2">
+            <GhostButton
+              onClick={() => {
+                setBargainMode(false);
+                setShowOffer(true);
+              }}
+              disabled={!verification || isBlocked || otherNoLongerVerified}
+            >
+              Make an offer
+            </GhostButton>
+            <GhostButton
+              onClick={() => {
+                setBargainMode(true);
+                setShowOffer(true);
+              }}
+              disabled={!verification || isBlocked || otherNoLongerVerified}
+            >
+              Bargain completed
+            </GhostButton>
+          </div>
         )}
       </div>
 
@@ -919,7 +1046,7 @@ export default function ChatThread({ verification }) {
       <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-bold">Schedule pickup</h2>
-          <GhostButton onClick={() => setShowPickup((s) => !s)} disabled={!verification || isBlocked || sellerNoLongerVerified}>
+          <GhostButton onClick={() => setShowPickup((s) => !s)} disabled={!verification || isBlocked || otherNoLongerVerified}>
             {showPickup ? "Close" : "Plan a meetup"}
           </GhostButton>
         </div>
@@ -949,7 +1076,7 @@ export default function ChatThread({ verification }) {
                 <input className={inputCls} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
               </label>
             </div>
-            <PrimaryButton type="submit" disabled={savingPickup || !verification || isBlocked || sellerNoLongerVerified}>
+            <PrimaryButton type="submit" disabled={savingPickup || !verification || isBlocked || otherNoLongerVerified}>
               {savingPickup ? "Saving…" : "Save pickup"}
             </PrimaryButton>
           </form>

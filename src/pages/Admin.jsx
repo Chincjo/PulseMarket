@@ -49,8 +49,31 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
+import { isKnownCurrency } from "../lib/data";
 import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
+
+// Night deep check 2026-12-06: the five secondary lists below had
+// no timeout — a hung read left the section on "No X waiting" for
+// ever, which reads as "nothing to do" instead of "could not load".
+// Same 15s ceiling as the other pages; the timer is cleared once
+// the call settles, and each section's own catch turns the timeout
+// into its section error.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -108,6 +131,13 @@ export default function Admin() {
   const [pendingError, setPendingError] = useState("");
   const [photoUrls, setPhotoUrls] = useState({});
   const [viewingPhotos, setViewingPhotos] = useState(null);
+  // Night deep check 2026-12-06: the "Photos are still opening"
+  // message used to live in the shared `error` state, so any other
+  // handler's success (its setError("")) cleared it — even when the
+  // tap it explained never opened any photos. It has its own state
+  // now, keyed to the student it was about: it clears only when
+  // THAT student's photos actually open (or the tap is retried).
+  const [photoGuard, setPhotoGuard] = useState(null);
   // Milestone 19 — Decision 5 (stuck shipped) + stuck money lists.
   const [staleShipped, setStaleShipped] = useState([]);
   const [staleError, setStaleError] = useState("");
@@ -265,7 +295,7 @@ export default function Admin() {
     // lists start empty, so a first-load failure looks the same;
     // a re-read failure now keeps the list and shows the note.
     try {
-      const pending = await fetchPendingVerifications();
+      const pending = await withTimeout(fetchPendingVerifications());
       setPendingVerifications(pending || []);
       setPendingError("");
     } catch (err) {
@@ -275,7 +305,7 @@ export default function Admin() {
     // separately too, for the same reason — a problem here must
     // not blank the rest of the panel.
     try {
-      const stale = await fetchStaleShippedOrders(user);
+      const stale = await withTimeout(fetchStaleShippedOrders(user));
       setStaleShipped(stale || []);
       setStaleError("");
     } catch (err) {
@@ -283,7 +313,7 @@ export default function Admin() {
     }
     // Milestone 19 follow-up: stuck money orders, same pattern.
     try {
-      const stuck = await fetchStuckMoneyOrders(user);
+      const stuck = await withTimeout(fetchStuckMoneyOrders(user));
       setStuckMoney(stuck || []);
       setStuckError("");
     } catch (err) {
@@ -292,7 +322,7 @@ export default function Admin() {
     // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
     // pattern — a problem here must not blank the rest of the panel.
     try {
-      const paid = await fetchPaidOrders(user);
+      const paid = await withTimeout(fetchPaidOrders(user));
       setPaidOrders(paid || []);
       setPaidError("");
     } catch (err) {
@@ -302,7 +332,7 @@ export default function Admin() {
     // pattern. The table arrives with the Milestone 20 SQL; until
     // then this shows a plain note instead of a queue.
     try {
-      const boosts = await fetchBoostRequests();
+      const boosts = await withTimeout(fetchBoostRequests());
       setBoostRequests(boosts || []);
       setBoostError("");
     } catch (err) {
@@ -357,7 +387,10 @@ export default function Admin() {
     // Morning deep check 2026-12-01 (M2): the state-only guard is
     // now backed by the shared synchronous actionRef, like the
     // refund/cancel/boost handlers below.
-    if (resolving || actionRef.current) return;
+    if (resolving || actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = `resolve-${selectedId}`;
     // Milestone 20 (APP-16): a resolution note is required — the
     // team must say how a dispute was decided. The lib refuses a
@@ -392,6 +425,14 @@ export default function Admin() {
   // money by hand — cancelOrder() writes the manual return to the
   // security log. Confirm first: this cannot be undone.
   async function handleCancelPaid(order) {
+    // Night deep check 2026-12-06: the guard used to sit AFTER the
+    // confirm — the team answered "OK" and then nothing happened,
+    // silently, because another action was running. Check first,
+    // and say so instead of returning silently.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         `Cancel paid order ${order.code}? The buyer already transferred ${formatMoney(
@@ -404,7 +445,6 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
-    if (actionRef.current) return;
     actionRef.current = `cancel-paid-${order.id}`;
     setBusyAction(`cancel-paid-${order.id}`);
     try {
@@ -424,6 +464,13 @@ export default function Admin() {
   // to the listing. No bank details anywhere: the team confirms
   // the payment outside the app.
   async function handleConfirmBoost(row) {
+    // Night deep check 2026-12-06: guard before the confirm (see
+    // handleCancelPaid) — answering "OK" to a confirm that then
+    // silently does nothing looks like a dead button.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         `Confirm boost for this listing? The payment has arrived by hand — this marks the request paid and applies the boost.`
@@ -433,7 +480,6 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
-    if (actionRef.current) return;
     actionRef.current = `boost-${row.id}`;
     setBusyAction(`boost-${row.id}`);
     try {
@@ -455,6 +501,13 @@ export default function Admin() {
   // database rule — until it runs this reports the database error
   // and refunds nothing.
   async function handleRefundHeld(order, alreadyShipped = false) {
+    // Night deep check 2026-12-06: guard before the confirm (see
+    // handleCancelPaid) — answering "OK" to a confirm that then
+    // silently does nothing looks like a dead button.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         alreadyShipped
@@ -472,7 +525,6 @@ export default function Admin() {
     }
     setError("");
     setNotice("");
-    if (actionRef.current) return;
     actionRef.current = `refund-${order.id}`;
     setBusyAction(`refund-${order.id}`);
     try {
@@ -492,6 +544,13 @@ export default function Admin() {
   // the attempt count; it does not unflag the buyer. Confirm first:
   // one stray tap used to reset the lock with no warning.
   async function handleUnlockHandoff(order) {
+    // Night deep check 2026-12-06: guard before the confirm (see
+    // handleCancelPaid) — answering "OK" to a confirm that then
+    // silently does nothing looks like a dead button.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         `Unlock the handoff for order ${order.code}? The buyer gets 5 fresh tries at the seller code.`
@@ -499,7 +558,6 @@ export default function Admin() {
     ) {
       return;
     }
-    if (actionRef.current) return;
     actionRef.current = `unlock-${order.id}`;
     setError("");
     setNotice("");
@@ -535,7 +593,10 @@ export default function Admin() {
     // silently, so a tap while another mint was in flight did
     // nothing at all and looked like a dead button. Say so.
     if (actionRef.current) {
-      setError("Photos are still opening — wait a moment, then try again.");
+      setPhotoGuard({
+        userId: row.user_id,
+        message: "Photos are still opening — wait a moment, then try again.",
+      });
       return;
     }
     setViewingPhotos(row.user_id);
@@ -544,7 +605,13 @@ export default function Admin() {
     // an expired link used to show a broken image with no way to
     // refresh it except reloading the whole list.
     const cached = photoUrls[row.user_id];
-    if (cached && Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000) return;
+    if (cached && Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000) {
+      // The photos this tap wanted are already open — the guard
+      // message, if it was about this student, has served its
+      // purpose now.
+      if (photoGuard?.userId === row.user_id) setPhotoGuard(null);
+      return;
+    }
     // The cached links are stale: drop them BEFORE minting new
     // ones, or the screen keeps showing the expired images (broken
     // pictures) while the fresh links are still being made.
@@ -556,6 +623,9 @@ export default function Admin() {
       });
     }
     actionRef.current = `photos-${row.user_id}`;
+    // This tap's mint is now in flight — if the guard message was
+    // about this student, the retry it asked for has started.
+    if (photoGuard?.userId === row.user_id) setPhotoGuard(null);
     setError("");
     setBusyAction(`photos-${row.user_id}`);
     try {
@@ -592,6 +662,13 @@ export default function Admin() {
       row.account_type === "ordinary"
         ? `${row.full_name || "this user"} (${row.country || "no country"}${row.currency ? ` · ${row.currency}` : ""})`
         : `${row.student_id} (${row.university})`;
+    // Night deep check 2026-12-06: guard before the confirm (see
+    // handleCancelPaid) — answering "OK" to a confirm that then
+    // silently does nothing looks like a dead button.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         `Approve verification for ${who}? They will be able to post and chat at once.`
@@ -602,7 +679,6 @@ export default function Admin() {
     // Morning deep check 2026-12-01 (M2): synchronous actionRef
     // guard — this handler had no entry guard at all, so a fast
     // double-tap approved twice.
-    if (actionRef.current) return;
     actionRef.current = `approved-${row.user_id}`;
     setError("");
     setNotice("");
@@ -636,7 +712,10 @@ export default function Admin() {
     // a double-tap rejected the same student twice.
     // Morning deep check 2026-12-01 (M2): the state-only busyAction
     // check is now backed by the shared synchronous actionRef.
-    if (actionRef.current) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = `rejected-${rejectFor.user_id}`;
     setError("");
     setNotice("");
@@ -691,7 +770,10 @@ export default function Admin() {
     // a double-tap sent the same nudge notification twice.
     // Morning deep check 2026-12-01 (M2): the state-only busyAction
     // check is now backed by the shared synchronous actionRef.
-    if (actionRef.current) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = `nudge-${order.id}`;
     setError("");
     setNotice("");
@@ -735,7 +817,10 @@ export default function Admin() {
   // money move. reconcileOrder() re-runs the matching idempotent
   // action — the money is never moved twice.
   async function handleReconcile(order) {
-    if (actionRef.current) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = `reconcile-${order.id}`;
     setError("");
     setNotice("");
@@ -767,7 +852,10 @@ export default function Admin() {
     // Night deep check 2026-12-01: synchronous actionRef guard —
     // setBusyAction only disables after a re-render, so a double
     // Enter fired the check twice.
-    if (actionRef.current) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = "debt-check";
     setError("");
     setNotice("");
@@ -824,7 +912,29 @@ export default function Admin() {
       setError("Enter the payout currency (for example NGN).");
       return;
     }
-    if (actionRef.current) return;
+    // Night deep check 2026-12-06: a typo'd currency used to write
+    // a withdrawal leg matching no balance — the seller's real
+    // balance never dropped and the same money could be paid twice.
+    // recordWithdrawalPayout refuses it too now (wallet.js), but
+    // the form should refuse it first, before the confirm.
+    if (!isKnownCurrency(currency)) {
+      setError(`Unknown currency "${currency}" — pick one PulseMarket knows (for example NGN, USD, GHS).`);
+      return;
+    }
+    // Night deep check 2026-12-06: no confirm step — one stray
+    // submit recorded a payout and cut the seller's balance. Confirm
+    // first, like the refund and cancel handlers.
+    if (
+      !window.confirm(
+        `Record ${formatMoney(amount, currency)} payout for this seller? Their available balance drops by that amount.`
+      )
+    ) {
+      return;
+    }
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     actionRef.current = "record-payout";
     setError("");
     setNotice("");
@@ -860,6 +970,17 @@ export default function Admin() {
           "Manual withdrawal payout — paid by hand by the PulseMarket team.",
         user
       );
+      // Night deep check 2026-12-06: the seller was never told a
+      // payout had been recorded — their Wallet balance dropped
+      // with no explanation. Tell them now. Fire-and-forget: the
+      // payout is already recorded, and a failed notice must not
+      // report the payout as failed. notifyUser never throws.
+      notifyUser(sellerId, {
+        kind: "order",
+        title: "Withdrawal payout recorded",
+        body: `The PulseMarket team recorded a ${formatMoney(amount, currency)} payout to you — your available balance is now reduced by that amount.`,
+        link: "/wallet",
+      });
       setNotice(
         `Recorded ${formatMoney(amount, currency)} payout for this seller — their available balance is now reduced. The debt check passed before this payout was recorded.`
       );
@@ -904,6 +1025,7 @@ export default function Admin() {
       ) : (
         <>
           {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
+          {photoGuard ? <p className="mt-4 text-sm text-red-600">{photoGuard.message}</p> : null}
           {notice ? <p className="mt-4 text-sm font-semibold text-brown-dark">{notice}</p> : null}
 
           {/* Milestone 17 — Pending verifications */}
@@ -1580,6 +1702,7 @@ export default function Admin() {
                   className={`${inputCls} mt-1`}
                   placeholder="Manual withdrawal payout — paid by hand by the PulseMarket team."
                   value={payoutNote}
+                  maxLength={500}
                   onChange={(e) => setPayoutNote(e.target.value)}
                 />
                 <span className="mt-1 block text-xs font-normal text-neutral-500">

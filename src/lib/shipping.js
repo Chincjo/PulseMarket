@@ -30,7 +30,7 @@
 //     never stored.
 import { supabase } from "./supabase";
 import { confirmDelivery } from "./orders";
-import { OWNER_EMAIL } from "./payments";
+import { isOwnerEmail } from "./payments";
 import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
 
@@ -695,6 +695,15 @@ export async function retryShippingAdvance(orderId) {
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
   }
+  // Night deep check 2026-12-06: an open return also stops the
+  // advance — paying the seller half the shipping while the team
+  // is deciding a return would hand them money the return may
+  // claw back. resolveReturn re-reads the advance at resolve time,
+  // so the money still balanced, but the advance must wait for the
+  // return to close.
+  if (order.return_status === "opened") {
+    throw new Error("A return is open for this order — the PulseMarket team resolves it first.");
+  }
   if (!["shipped", "delivered"].includes(order.status)) {
     throw new Error(
       `This order is ${order.status} — the shipping advance is released once the order has shipped.`
@@ -1171,7 +1180,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  if (user.email !== OWNER_EMAIL) {
+  if (!isOwnerEmail(user.email)) {
     throw new Error("Only the PulseMarket team can resolve a return.");
   }
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
@@ -1418,6 +1427,18 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       await recordLedgerMove(order, moves);
     } catch (err) {
       if (err?.code === "23505") {
+        // Night deep check 2026-12-06: a 23505 only proves ONE leg
+        // collided — the other call may still be writing the second
+        // leg. Verify the buyer's available leg for the right amount
+        // before calling it resolved; otherwise the refund is only
+        // half recorded and the team must try again. A failed check
+        // throws its own (connection) error instead of guessing.
+        const paid = await ledgerMoveAmount(order.id, "refund", "available");
+        if (paid === null || paid !== total) {
+          throw new Error(
+            "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
+          );
+        }
         throw new Error("This return was already resolved — the refund moved once.");
       }
       throw err;
@@ -1470,6 +1491,16 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       await recordLedgerMove(order, moves);
     } catch (err) {
       if (err?.code === "23505") {
+        // Night deep check 2026-12-06: same as the seller-fault
+        // branch above — verify the buyer's available leg (item
+        // price only for a buyer-fault return) before calling it
+        // resolved; a half-written pair says so plainly instead.
+        const paid = await ledgerMoveAmount(order.id, "refund", "available");
+        if (paid === null || paid !== itemPrice) {
+          throw new Error(
+            "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
+          );
+        }
         throw new Error("This return was already resolved — the refund moved once.");
       }
       throw err;
@@ -1542,7 +1573,7 @@ export async function rejectReturn(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
   if (!user) throw new Error("Sign in first.");
-  if (user.email !== OWNER_EMAIL) {
+  if (!isOwnerEmail(user.email)) {
     throw new Error("Only the PulseMarket team can reject a return.");
   }
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
@@ -1603,7 +1634,7 @@ export async function recordSellerDebt(orderId, amount, note) {
   // write an arbitrary debt against the seller — the database only
   // checks that the debt belongs to the seller and is negative.
   const user = await currentUser();
-  if (!user || user.email !== OWNER_EMAIL) {
+  if (!user || !isOwnerEmail(user.email)) {
     throw new Error("Only the PulseMarket team can record a seller debt.");
   }
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);

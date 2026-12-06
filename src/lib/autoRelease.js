@@ -37,7 +37,6 @@
 import { supabase } from "./supabase";
 import { cancelOrder, fetchMyOrders, releaseOrder } from "./orders";
 import { logSecurityEvent } from "./handoff";
-import { notifyUser } from "./notifications";
 import { OWNER_EMAIL } from "./payments";
 
 export const AUTO_RELEASE_HOURS = 48;
@@ -315,15 +314,10 @@ export async function runReservationExpirySweep(user) {
           ? `Reserved order ${order.code} expired after 7 days without the meetup happening and was cancelled.`
           : `Reserved order ${order.code} expired after 48 hours without payment and was cancelled. Check whether the buyer transferred off-app before treating it as unpaid.`
       );
-      await notifyUser(currentUser.id, {
-        kind: "order",
-        title: "Reserved order expired",
-        body: isCash
-          ? `Order ${order.code} was reserved for more than 7 days without the meetup happening, so it was cancelled and the item is listed again.`
-          : `Order ${order.code} was reserved for more than 48 hours without payment, so it was cancelled and the item is listed again.`,
-        link: `/order/${order.id}`,
-        orderId: order.id,
-      });
+      // Night deep check 2026-12-06: no runner notice here —
+      // cancelOrder above already tells BOTH parties (buyer and
+      // seller) the order was cancelled, so notifying the runner
+      // (whoever's tab ran the sweep) told them a second time.
       result.cancelled.push(order.code);
     } catch (err) {
       result.skipped.push({

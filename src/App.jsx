@@ -42,7 +42,7 @@ import {
   setGracePickerClosed,
 } from "./lib/grace";
 import { AuthProvider, useAuth } from "./lib/auth";
-import { OWNER_EMAIL } from "./lib/payments";
+import { isOwnerEmail } from "./lib/payments";
 
 const TABS = [
   { to: "/", label: "Home", icon: "⌂" },
@@ -551,7 +551,7 @@ function Shell() {
   // This only opens the app shell: Admin.jsx still refuses non-owners,
   // and every privileged action (listing, order, release) is still
   // refused server-side unless the verification row is approved.
-  const isOwner = user?.email === OWNER_EMAIL;
+  const isOwner = isOwnerEmail(user?.email);
   if (!isOwner && (!verification || verification.status === "rejected")) {
     return (
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">

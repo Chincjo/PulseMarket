@@ -32,6 +32,26 @@ function friendlyError(err) {
   return "Something went wrong. Please try again.";
 }
 
+// Night deep check 2026-12-06: the reset calls below had no timeout
+// — a hung connection left "Sending…" / "Saving…" on for ever with
+// no retry except a reload. Same 15s ceiling as the sign-in calls
+// in auth.jsx; the timer is cleared once the call settles.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 export default function SignIn() {
   const { configured, signInEmail, signInGoogle } = useAuth();
   const navigate = useNavigate();
@@ -111,7 +131,7 @@ export default function SignIn() {
     inFlightRef.current = true;
     setBusy(true);
     try {
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      const { error: updateError } = await withTimeout(supabase.auth.updateUser({ password: newPassword }));
       if (updateError) throw updateError;
       navigate("/");
     } catch (err) {
@@ -148,9 +168,11 @@ export default function SignIn() {
     inFlightRef.current = true;
     setResetBusy(true);
     try {
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/signin`,
-      });
+      const { error: resetError } = await withTimeout(
+        supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: `${window.location.origin}/signin`,
+        })
+      );
       if (resetError) throw resetError;
       setResetSent(true);
     } catch (err) {

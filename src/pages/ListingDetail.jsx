@@ -161,6 +161,41 @@ export default function ListingDetail() {
     }
   }
 
+  // Bargain price: the same chat as chatSeller, but the chat
+  // opens with the bargain form showing, so the buyer lands
+  // straight on "Bargain completed at what price?". Buyer only
+  // — this handler only runs from the buyer-actions block below,
+  // which never renders for the seller's own listing.
+  async function bargainSeller() {
+    // Morning deep check 2026-12-01 (m14): a signed-out tap used
+    // to return silently — say so and point at sign-in instead.
+    if (!user) {
+      setSigninNote("Sign in to bargain on this item.");
+      return;
+    }
+    if (!listing) return;
+    // Night deep check 2026-11-30: synchronous ref guard — the
+    // state-only guard let two taps in the same tick double-fire
+    // startConversation (same pattern as Sell's publishingRef).
+    // Shared with chatSeller: the two buttons open the same chat,
+    // so one guard covers both.
+    if (chatRef.current) return;
+    chatRef.current = true;
+    setError("");
+    setChatting(true);
+    try {
+      const { conversation, error: chatError } = await startConversation(listing);
+      if (chatError || !conversation) {
+        setError(chatError || "Could not start the chat. Please try again.");
+        return;
+      }
+      navigate(`/chat/${conversation.id}`, { state: { bargain: true } });
+    } finally {
+      chatRef.current = false;
+      setChatting(false);
+    }
+  }
+
   const isOwner = user && listing && listing.seller_id === user.id;
 
   useEffect(() => {
@@ -579,9 +614,14 @@ export default function ListingDetail() {
         </p>
       </div>
 
-      {/* What the buyer pays — calculated automatically from the price */}
-      <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
-        <p className="font-bold">What the buyer pays</p>
+      {/* What the buyer pays — calculated automatically from the price.
+          Night deep check 2026-12-06: this box used to render on sold
+          and reserved listings too, quoting a price for an item that
+          can no longer be bought — the buyer actions below are already
+          gated on active, so the fee box is too. */}
+      {listing.status === "active" ? (
+        <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
+          <p className="font-bold">What the buyer pays</p>
         {meets ? (
           <p className="mt-2 flex justify-between">
             <span>Cash face-to-face (no fees)</span>
@@ -611,7 +651,8 @@ export default function ListingDetail() {
           The seller keeps the full {formatMoney(listing.price, listingCurrency)}. Held money
           releases only after the buyer confirms the item.
         </p>
-      </div>
+        </div>
+      ) : null}
 
       {/* Buyer actions */}
       {!isOwner && listing.status === "active" ? (
@@ -648,6 +689,9 @@ export default function ListingDetail() {
           <GhostButton onClick={chatSeller} disabled={chatting || hiddenByState} className="w-full py-2.5">
             {chatting ? "Opening chat…" : "Chat Seller"}
           </GhostButton>
+          <GhostButton onClick={bargainSeller} disabled={chatting || hiddenByState} className="w-full py-2.5">
+            {chatting ? "Opening chat…" : "Bargain price"}
+          </GhostButton>
           {hiddenByState ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-center text-sm text-neutral-600 dark:bg-neutral-900">
               This item is only for buyers in {listing.state}.
@@ -658,8 +702,9 @@ export default function ListingDetail() {
                   said "make an offer" here, but there is no offer
                   form on this page — offers are made inside the
                   chat, once it opens. */}
-              Chat to ask questions — you can make an offer once the chat opens. Buying puts the money on
-              hold until you confirm the item.
+              Chat to ask questions — you can make an offer once the chat opens. Tap Bargain price to
+              agree a final price in the chat: the seller confirms it before it locks, then checkout
+              adds the fees on top. Buying puts the money on hold until you confirm the item.
             </p>
           )}
         </div>

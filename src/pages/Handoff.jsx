@@ -24,6 +24,29 @@ import { OWNER_EMAIL } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
+// Night deep check 2026-12-06: the handoff-status reads had no
+// timeout — a hung read left the seller on "Creating your code…"
+// for ever (the 15s load timer only covers the order read, and the
+// loadFailed screen only renders when there is no order at all).
+// Same 15s ceiling as the other pages; the timer is cleared once
+// the call settles, and the existing statusFailed / codeFailed
+// paths turn the timeout into a retry button.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 function Check({ done, label }) {
   return (
     <li className="flex items-center gap-2 text-sm">
@@ -106,7 +129,7 @@ export default function Handoff() {
     try {
       const current = await ensureSellerCode(orderRow.id);
       setOrder(current);
-      const st = await getHandoffStatus(current.id);
+      const st = await withTimeout(getHandoffStatus(current.id));
       setStatus(st);
       if (st?.code) {
         try {
@@ -154,7 +177,7 @@ export default function Handoff() {
         // error — the order itself loaded fine.
         let st = null;
         try {
-          st = await getHandoffStatus(row.id);
+          st = await withTimeout(getHandoffStatus(row.id));
         } catch {
           setStatusFailed(true);
         }

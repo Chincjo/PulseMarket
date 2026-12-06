@@ -326,10 +326,14 @@ export default function Checkout() {
       // Morning deep check 2026-12-01 (m2): a whitespace-only
       // ship-to state is no destination — trim it here so the
       // shipping zone is priced from a real state or none at all.
-      deliveryMethod === "shipping" && listing && (shipToState.trim() || buyerState)
-        ? shippingZone(shipToState.trim() || buyerState, listing.state, buyerCountry, listingCountry, listingCurrency)
+      // Night deep check 2026-12-06: the buyer's own state is no
+      // longer a fallback — the fee must come from the state the
+      // parcel actually goes to, which the buyer picks below. Until
+      // they pick, there is no zone and no shipping fee.
+      deliveryMethod === "shipping" && listing && shipToState.trim()
+        ? shippingZone(shipToState.trim(), listing.state, buyerCountry, listingCountry, listingCurrency)
         : null,
-    [deliveryMethod, shipToState, buyerState, buyerCountry, listing, listingCountry, listingCurrency]
+    [deliveryMethod, shipToState, buyerCountry, listing, listingCountry, listingCurrency]
   );
   const shippingFee = zone ? zone.fee : 0;
   const total = fees ? fees.total + shippingFee : 0;
@@ -476,10 +480,15 @@ export default function Checkout() {
       return;
     }
     // Shipping with no destination state used to sail through and
-    // silently fall back to the buyer's state (or none at all) —
-    // the order then had nowhere to ship to. Morning deep check
+    // silently fall back to the buyer's state (or none at all) — the
+    // order then had nowhere to ship to. Morning deep check
     // 2026-12-01 (m2): a whitespace-only state is no state at all.
-    if (deliveryMethod === "shipping" && !shipToState.trim() && !buyerState) {
+    // Night deep check 2026-12-06: the buyer's own state is no
+    // longer a fallback at all — the ship-to select must hold a
+    // state of its own. (It is pre-filled from the buyer's state,
+    // so the untouched flow is unaffected; only a select the buyer
+    // actively cleared is refused.)
+    if (deliveryMethod === "shipping" && !shipToState.trim()) {
       setError("Choose the state to ship to.");
       return;
     }
@@ -509,13 +518,29 @@ export default function Checkout() {
     reservingRef.current = true;
     setReserving(true);
     try {
+      // Night deep check 2026-12-06: the price on screen was read
+      // when this page loaded — the seller could have raised it
+      // since. Re-read it now; if it moved, refuse and show the new
+      // price instead of charging the stale one. (Agreed deals are
+      // safe: the M40 snapshot locks the agreed price, and
+      // effectivePrice is min(agreed, listing).)
+      const freshRes = await fetchListingChecked(listingId);
+      if (freshRes.failed) {
+        throw new Error("Could not check the price — check your connection and try again.");
+      }
+      if (freshRes.row && freshRes.row.price !== listing.price) {
+        setListing(freshRes.row);
+        throw new Error(
+          `The price changed to ${formatMoney(freshRes.row.price, listingCurrency)} — check the new total and try again.`
+        );
+      }
       const order = await createOrder({
         listing,
         buyerId: user.id,
         paymentMethod,
         deliveryMethod,
         meetupSpot: deliveryMethod === "meetup" ? meetupSpot : null,
-        shipToState: deliveryMethod === "shipping" ? shipToState.trim() || buyerState : null,
+        shipToState: deliveryMethod === "shipping" ? shipToState.trim() : null,
         // The transport is the agreed transport from the snapshot
         // when a deal was agreed, else the seller's stated
         // transport from the listing; the buyer cannot change it
@@ -817,13 +842,12 @@ export default function Checkout() {
           </div>
           {zone?.teamConfirmed ? (
             <p className="text-xs text-neutral-500">
-              Shipping is confirmed by the PulseMarket team — no fee is shown here yet.
+              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will tell you the shipping fee to add after.
             </p>
           ) : null}
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
             <dt>
-              Total to pay
-              {zone?.teamConfirmed ? " (+ shipping, confirmed by the team)" : ""}
+              Total to pay{zone?.teamConfirmed ? " now" : ""}
               {deliveryMethod === "shipping" && !zone ? " (+ shipping)" : ""}
             </dt>
             {/* Morning deep check 2026-11-30 (M9): with no shipping

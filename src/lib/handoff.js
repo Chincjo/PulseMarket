@@ -21,8 +21,9 @@
 //      unblocked — releaseOrder / confirmDelivery in orders.js enforce
 //      that with handoffComplete().
 import { supabase } from "./supabase";
-import { OWNER_EMAIL } from "./payments";
+import { isOwnerEmail } from "./payments";
 import { assertRealPhoto } from "./shipping";
+import { notifyUser } from "./notifications";
 
 export const EVIDENCE_MEDIA_BUCKET = "evidence-media";
 
@@ -74,6 +75,21 @@ async function currentUserId() {
     return null;
   }
   return data?.user?.id || null;
+}
+
+// Night deep check 2026-12-06: currentUserId returns null for a
+// failed read AND for no user, so ensureSellerCode misread a
+// transient auth failure as "not the seller". The checked variant
+// tells them apart: a failed read is a connection problem, not a
+// permission problem.
+async function currentUserIdChecked() {
+  if (!supabase) return { id: null, failed: true };
+  const { data, error } = await supabase.auth.getUser();
+  if (error) {
+    dbError(error, "get current user");
+    return { id: null, failed: true };
+  }
+  return { id: data?.user?.id || null, failed: false };
 }
 
 async function readOrder(id) {
@@ -172,7 +188,13 @@ export async function ensureSellerCode(orderId) {
   // calling this used to get a raw database error back instead of a
   // plain refusal, and the intent — the code is the seller's to show
   // — belongs in the app as well as the policy.
-  const userId = await currentUserId();
+  // Night deep check 2026-12-06: a failed auth read is a connection
+  // problem, not "not the seller" — tell them apart (currentUserId
+  // returns null for both).
+  const { id: userId, failed: userReadFailed } = await currentUserIdChecked();
+  if (userReadFailed) {
+    throw new Error("Could not check who is signed in — check your connection and try again.");
+  }
   if (!userId || userId !== order.seller_id) {
     throw new Error("Only the seller can open the seller code for this order.");
   }
@@ -204,7 +226,28 @@ export async function ensureSellerCode(orderId) {
     const { error } = await supabase
       .from("handoff_codes")
       .insert({ order_id: orderId, code });
-    if (!error) return { ...stripDeliveryPin(order), seller_code: code };
+    if (!error) {
+      // Night deep check 2026-12-06: nobody was told the seller
+      // code was created — the seller only knew by opening the
+      // page, and the buyer never knew to ask for it. Tell both
+      // (the code itself stays off the notice — it lives on the
+      // seller's phone). notifyUser never throws.
+      notifyUser(order.seller_id, {
+        kind: "order",
+        title: "Your handoff code is ready",
+        body: `Show the code on your phone to the buyer at the meetup for order ${order.code} — they scan it to confirm the handoff.`,
+        link: `/handoff/${orderId}`,
+        orderId,
+      });
+      notifyUser(order.buyer_id, {
+        kind: "order",
+        title: "The seller's handoff code is ready",
+        body: `The seller has a code for order ${order.code} — scan it from their phone at the meetup to confirm the handoff.`,
+        link: `/handoff/${orderId}`,
+        orderId,
+      });
+      return { ...stripDeliveryPin(order), seller_code: code };
+    }
     lastError = error;
     if (error?.code !== "23505") break;
     const { data: raced } = await supabase
@@ -451,7 +494,7 @@ export async function confirmHandoff(orderId, role) {
 export async function unlockHandoff(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data: user } = await supabase.auth.getUser();
-  if (!user?.user || user.user.email !== OWNER_EMAIL) {
+  if (!user?.user || !isOwnerEmail(user.user.email)) {
     throw new Error("Only the PulseMarket team can unlock a handoff.");
   }
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
@@ -479,7 +522,7 @@ export async function unlockHandoff(orderId) {
 export async function fetchLockedHandoffs() {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data: user } = await supabase.auth.getUser();
-  if (!user?.user || user.user.email !== OWNER_EMAIL) {
+  if (!user?.user || !isOwnerEmail(user.user.email)) {
     throw new Error("This page is not available.");
   }
   const all = [];
