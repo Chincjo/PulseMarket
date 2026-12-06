@@ -767,7 +767,7 @@ export const COUNTRIES = [
     name: "Lebanon",
     currency: "LBP",
     symbol: "£",
-    ngnRate: 0.02
+    ngnRate: 0.016
   },
   {
     code: "LS",
@@ -1229,7 +1229,7 @@ export const COUNTRIES = [
     name: "Somalia",
     currency: "SOS",
     symbol: "Sh",
-    ngnRate: 0.03
+    ngnRate: 2.54
   },
   {
     code: "ZA",
