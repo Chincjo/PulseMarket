@@ -675,6 +675,40 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       throw err;
     }
   }
+  // Morning deep check 2026-12-06: resolving used to tell nobody —
+  // the buyer who filed the report and the seller whose money was
+  // frozen only found out by re-opening the order, and the reporter
+  // view never shows the resolution note. Tell both, the same way
+  // fileDispute tells the seller and resolveReturn tells both:
+  // kind 'dispute' always lands (it bypasses the recipient's
+  // prefs) and the team is exempt from the gate's open-dispute
+  // check, so a resolve notice passes even though the dispute is
+  // now closed. The note itself stays out of the message — it is
+  // the team's record, not the outcome. notifyUser never throws;
+  // a failed order read just skips the notices.
+  async function notifyResolved(orderId, ticketId) {
+    const { data: orderRow } = await supabase
+      .from("orders")
+      .select("id, code, buyer_id, seller_id")
+      .eq("id", orderId)
+      .maybeSingle();
+    if (!orderRow) return;
+    const body = `Report ${ticketId} for order ${orderRow.code} was resolved — the money is no longer frozen. Release or refund is a separate step the team does by hand.`;
+    notifyUser(orderRow.buyer_id, {
+      kind: "dispute",
+      title: "Your report was resolved",
+      body,
+      link: `/order/${orderId}`,
+      orderId,
+    });
+    notifyUser(orderRow.seller_id, {
+      kind: "dispute",
+      title: "A report was resolved",
+      body,
+      link: `/order/${orderId}`,
+      orderId,
+    });
+  }
   // Resolving twice used to re-run the unfreeze and write a second
   // 'dispute_resolved' log row for a dispute that was already closed.
   const current = await fetchDisputeDetail(disputeId);
@@ -698,6 +732,11 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     }
     if (ord?.frozen) {
       await unfreezeUnlessNewDispute(current.order_id);
+      // The first resolve died before it could notify (notify runs
+      // after the unfreeze) — this retry finished the work, so tell
+      // both parties now. When the order is NOT frozen the first
+      // resolve already ran to completion, so no second notice.
+      await notifyResolved(current.order_id, current.ticket_id);
     } else {
       // Morning deep check 2026-12-03: this branch used to return
       // success on an unfrozen order without asking whether a NEW
@@ -754,6 +793,10 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
         }
         if (ord?.frozen) {
           await unfreezeUnlessNewDispute(again.order_id);
+          // Same as the already-resolved branch above: the first
+          // resolve died before notifying, so this retry tells
+          // both parties.
+          await notifyResolved(again.order_id, again.ticket_id);
         } else {
           // Morning deep check 2026-12-03: same as the fresh-call
           // branch above — an unfrozen order with a NEW dispute
@@ -783,6 +826,7 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     "dispute_resolved",
     `Dispute ${data.ticket_id} resolved — ${note}`
   );
+  await notifyResolved(data.order_id, data.ticket_id);
   return data;
 }
 

@@ -89,7 +89,20 @@ export default function ListingDetail() {
     let cancelled = false;
     fetchParticipantsVerified([listing.seller_id])
       .then((map) => {
-        if (!cancelled) setSellerVerified(map[listing.seller_id] === true);
+        // Morning deep check 2026-12-06: the RPC returns no row
+        // for a seller the viewer has not chatted with (and {} on
+        // error), so a bare `map[id] === true` painted "Verification
+        // lapsed" on sellers who are actually verified — on most
+        // listings, since a browsing buyer has no conversation with
+        // the seller yet. Only set the badge when the seller is in
+        // the answer (Chat and ChatThread already guard this way);
+        // otherwise it stays null — no badge either way, as the
+        // comment above intends. (The "Verified seller" badge can
+        // therefore only ever show for a seller the viewer has
+        // chatted with — that is the RPC's design, not this fix.)
+        if (!cancelled && listing.seller_id in map) {
+          setSellerVerified(map[listing.seller_id] === true);
+        }
       })
       .catch(() => {});
     return () => {

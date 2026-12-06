@@ -344,7 +344,15 @@ export default function ChatThread({ verification }) {
     // No in-flight guard before: a double-tap sent the same offer
     // twice (the disabled button only helps after a re-render).
     if (sending) return;
-    const amount = Math.round(Number(offerAmount) || 0);
+    // Morning deep check 2026-12-06: a decimal offer used to be
+    // silently rounded (8500.6 → 8501) — the same class as the Sell
+    // price fix on 2026-12-05. Refuse anything but whole digits,
+    // in the same words as ListingEditForm.
+    if (!/^\d+$/.test(offerAmount.trim())) {
+      setError("Enter a whole-number offer — no decimals, commas or symbols.");
+      return;
+    }
+    const amount = Number(offerAmount.trim());
     if (amount <= 0) {
       setError(`Enter an offer amount above ${formatMoney(0, conversation?.listing_currency || "NGN")}.`);
       return;

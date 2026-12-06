@@ -503,7 +503,20 @@ export async function fetchLockedHandoffs() {
 // ---------------------------------------------------------------------------
 
 export async function getHandoffStatus(orderId) {
-  const order = await readOrder(orderId);
+  // Morning deep check 2026-12-06: this used to swallow read
+  // errors — readOrder returns null for a failed read AND a missing
+  // order, and the code query ignored its error — so it never threw
+  // and the Handoff page's statusFailed retry line could never
+  // render; a failed status read left the seller stuck on
+  // "Creating your code…". Tell a failed read apart from a missing
+  // order (readOrderChecked, the same pattern as the 2026-12-04
+  // fix) and throw, so the page can offer a retry.
+  const { order, failed } = await readOrderChecked(orderId);
+  if (failed) {
+    throw new Error(
+      "Could not check the handoff status — check your connection and try again."
+    );
+  }
   if (!order) return null;
   // The code comes from handoff_codes, which only the seller can
   // read — a buyer asking for the status gets null here, never the
@@ -513,11 +526,16 @@ export async function getHandoffStatus(orderId) {
   let code = null;
   const callerId = await currentUserId();
   if (supabase && callerId && callerId === order.seller_id) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("handoff_codes")
       .select("code")
       .eq("order_id", orderId)
       .maybeSingle();
+    if (error) {
+      throw new Error(
+        "Could not check the handoff status — check your connection and try again."
+      );
+    }
     code = data?.code || null;
   }
   // The delivery PIN belongs to the buyer only. This function does

@@ -133,7 +133,14 @@ export default function Dispute() {
     if (!silent) setLoading(true);
     setError("");
     setLoadFailed(false);
-    setEvidenceFailed(false);
+    // Morning deep check 2026-12-06: evidenceFailed used to be
+    // cleared here, BEFORE the order read — so a silent re-read
+    // that failed on the order left it false even though the
+    // evidence check never ran, and the blocker flipped from
+    // "the check failed" to "record a video" while the notice
+    // still said the video saved. It is set from the real check
+    // result below on success; a failed re-read keeps the
+    // previous (honest) value.
     try {
       // The order read goes first and checked: a failed read is a
       // retry screen, not "Order not found". The other reads only

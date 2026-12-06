@@ -70,6 +70,20 @@ function infraErrorMessage(err) {
   return null;
 }
 
+// Morning deep check 2026-12-06: a hung server read used to leave
+// checkStatus / replacePhotos / replaceFacePhotos disabled for ever
+// ("Checking…" with no way out) — the same 15s ceiling the page
+// loads and Checkout's reads already use. The timeout error says
+// "Network timed out" so infraErrorMessage above maps it to the
+// plain connection message instead of showing "Timed out" raw.
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Network timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FILE_MB = 10;
 
@@ -139,8 +153,16 @@ export default function Verify({ onVerified, initialVerification }) {
   // userId proves nothing about the owner, so the safe side is to
   // drop the copy, matching App.jsx's M22 rule (which drops any
   // device copy whose userId is not this account's id).
+  // Morning deep check 2026-12-06: the same applies when NOBODY is
+  // signed in — with no account to match against, the copy used to
+  // render as if it belonged to the visitor, and a signed-out
+  // visitor on /verify saw the previous student's university
+  // ("Your verification for … is saved on this device"). Treat a
+  // signed-out view as foreign too: null. The server check below
+  // fills the form from this account's own row once they sign in,
+  // so a returning student loses nothing.
   const savedForUser =
-    saved && user?.id && saved.userId !== user.id ? null : saved;
+    !user?.id ? null : saved && saved.userId !== user.id ? null : saved;
 
   // Step 1 — account creation.
   const [email, setEmail] = useState("");
@@ -861,7 +883,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // exists, and the old code always blamed the connection —
       // a student who had never submitted was told to check their
       // connection. The checked read tells the two apart.
-      const checked = await fetchVerificationRowChecked(user.id);
+      const checked = await withTimeout(fetchVerificationRowChecked(user.id));
       if (checked.failed) {
         setCheckNote("Could not check your verification — check your connection and try again later.");
         return;
@@ -972,7 +994,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // plainly instead of looking like a first-timer, and an
       // approved or rejected row is refused instead of swapping
       // photos on a row the team has already decided.
-      const checked = await fetchVerificationRowChecked(user.id);
+      const checked = await withTimeout(fetchVerificationRowChecked(user.id));
       if (checked.failed || !checked.row) {
         setReplaceError("Could not check your verification — check your connection and try again.");
         return;
@@ -1076,7 +1098,7 @@ export default function Verify({ onVerified, initialVerification }) {
     inFlightRef.current = true;
     setReplacingFace(true);
     try {
-      const checked = await fetchVerificationRowChecked(user.id);
+      const checked = await withTimeout(fetchVerificationRowChecked(user.id));
       if (checked.failed || !checked.row) {
         setReplaceFaceError("Could not check your verification — check your connection and try again.");
         return;

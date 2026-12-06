@@ -102,8 +102,20 @@ export function AuthProvider({ children }) {
     return data;
   }
 
+  // Morning deep check 2026-12-06: supabase.auth.signOut() returns
+  // {error} instead of throwing — the old code ignored it and
+  // setUser(null) anyway, so a failed sign-out (offline, 5xx) looked
+  // signed-out while the session stayed in storage (auth-js only
+  // clears it on a 401/403/404 or a missing session, or for a
+  // 'local' scope sign-out) and came back on the next load. Only
+  // clear local state when the sign-out actually succeeded; on
+  // error throw so the caller shows it and the student stays
+  // signed in (Profile's catch already renders the message).
   async function signOut() {
-    if (supabase) await supabase.auth.signOut();
+    if (supabase) {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    }
     // Milestone 22: the device verification copy must not survive
     // sign-out — on a shared phone the next signer would otherwise
     // inherit the previous student's record (see App.jsx).

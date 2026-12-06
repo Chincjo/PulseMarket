@@ -259,13 +259,17 @@ export default function Admin() {
     // problem with them (e.g. the milestone-17.sql rules not run
     // yet) shows a note on that section instead of blanking the
     // whole team panel with an error.
+    // Morning deep check 2026-12-06: a failed re-read used to
+    // wipe the previously loaded list (setX([]) in every catch
+    // below), unlike the core lists above which keep theirs. The
+    // lists start empty, so a first-load failure looks the same;
+    // a re-read failure now keeps the list and shows the note.
     try {
       const pending = await fetchPendingVerifications();
       setPendingVerifications(pending || []);
       setPendingError("");
     } catch (err) {
       setPendingError(err?.message || "Could not load pending verifications.");
-      setPendingVerifications([]);
     }
     // Milestone 19, Decision 5: stuck shipped orders load
     // separately too, for the same reason — a problem here must
@@ -276,7 +280,6 @@ export default function Admin() {
       setStaleError("");
     } catch (err) {
       setStaleError(err?.message || "Could not load stuck shipped orders.");
-      setStaleShipped([]);
     }
     // Milestone 19 follow-up: stuck money orders, same pattern.
     try {
@@ -285,7 +288,6 @@ export default function Admin() {
       setStuckError("");
     } catch (err) {
       setStuckError(err?.message || "Could not load stuck money orders.");
-      setStuckMoney([]);
     }
     // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
     // pattern — a problem here must not blank the rest of the panel.
@@ -295,7 +297,6 @@ export default function Admin() {
       setPaidError("");
     } catch (err) {
       setPaidError(err?.message || "Could not load paid orders.");
-      setPaidOrders([]);
     }
     // Milestone 20 (M-2): pending boost purchase requests, same
     // pattern. The table arrives with the Milestone 20 SQL; until
@@ -306,7 +307,6 @@ export default function Admin() {
       setBoostError("");
     } catch (err) {
       setBoostError(err?.message || "Could not load boost requests.");
-      setBoostRequests([]);
     }
   }, [isOwner, user]);
 
@@ -531,7 +531,13 @@ export default function Admin() {
     // guard, like the other Admin handlers (set only once minting
     // actually starts, below — a fresh cached pair returns early
     // without minting).
-    if (actionRef.current) return;
+    // Morning deep check 2026-12-06: the guard used to return
+    // silently, so a tap while another mint was in flight did
+    // nothing at all and looked like a dead button. Say so.
+    if (actionRef.current) {
+      setError("Photos are still opening — wait a moment, then try again.");
+      return;
+    }
     setViewingPhotos(row.user_id);
     // Signed URLs live for an hour: reuse a cached one only while
     // it is fresh (50 minutes), otherwise mint a new pair — reusing

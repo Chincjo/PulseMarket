@@ -316,12 +316,6 @@ export async function startConversation(listing) {
     dbError(listingError, "read listing for chat");
     return { conversation: null, error: "That listing is no longer available." };
   }
-  // Morning deep check 2026-11-30 (L11): a sold or reserved listing
-  // can no longer open a NEW chat — the listing is re-read above,
-  // but only its existence was checked.
-  if (freshListing.status && freshListing.status !== "active") {
-    return { conversation: null, error: "That listing is no longer available." };
-  }
   if (buyerId === freshListing.seller_id) {
     return { conversation: null, error: "You cannot message yourself about your own listing." };
   }
@@ -396,6 +390,18 @@ export async function startConversation(listing) {
     return { conversation: null, error: "Could not open the chat. Try again." };
   }
   if (existing) return { conversation: existing, error: null };
+
+  // Morning deep check 2026-11-30 (L11): a sold or reserved listing
+  // can no longer open a NEW chat — the listing is re-read above,
+  // but only its existence was checked. Morning deep check
+  // 2026-12-06: this check used to run BEFORE the existing-chat
+  // lookup above, so a direct call for a reserved listing with a
+  // live order was refused even though the chat exists and the deal
+  // is live. A new chat is refused; reopening the existing one is
+  // not.
+  if (freshListing.status && freshListing.status !== "active") {
+    return { conversation: null, error: "That listing is no longer available." };
+  }
 
   const now = new Date().toISOString();
   const { data, error } = await supabase
@@ -850,8 +856,15 @@ async function blockedWithOther(conversationId, userId, opts) {
 
 export async function sendOffer(conversationId, amount) {
   if (!supabase || !conversationId) return null;
-  const n = Math.round(Number(amount) || 0);
-  if (n <= 0) return null;
+  // Morning deep check 2026-12-06: a fractional offer used to be
+  // silently rounded here (8500.6 → 8501) — the lib is the real
+  // gate, since sendOffer is callable from anywhere. Refuse it
+  // instead, in the same words as the ChatThread form.
+  const n = Number(amount);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
+    lastGateError = "Enter a whole-number offer — no decimals, commas or symbols.";
+    return dbError(lastGateError, "send offer");
+  }
   // The ChatThread form caps offers at this amount, but sendOffer()
   // is callable from anywhere — without the cap here an offer of
   // ₦999,999,999 went straight through (the database only checks
@@ -892,10 +905,11 @@ export async function sendOffer(conversationId, amount) {
   }
   const cap = maxOfferFor(listingCurrency);
   if (n > cap) {
-    return dbError(
-      `Offer is too high — keep it under ${formatMoney(cap, listingCurrency)}.`,
-      "send offer"
-    );
+    // Morning deep check 2026-12-06: this used to return through
+    // dbError without setting lastGateError, so the buyer saw the
+    // generic "Could not send the offer" instead of the cap.
+    lastGateError = `Offer is too high — keep it under ${formatMoney(cap, listingCurrency)}.`;
+    return dbError(lastGateError, "send offer");
   }
   // Morning deep check 2026-11-28: once a price is agreed, a later
   // offer used to overwrite it — the mass-decline in M23

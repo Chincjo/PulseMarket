@@ -72,9 +72,13 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     clean.title = t;
   }
   if (clean.price !== undefined) {
-    const n = Math.round(Number(clean.price));
+    // Morning deep check 2026-12-06: this used to round a decimal
+    // price (8500.6 → 8501) while the error below claims a whole
+    // number is required — the UI enforces it, but the lib is the
+    // real gate for a crafted call. Refuse instead of rounding.
+    const n = Number(clean.price);
     const cap = maxPriceFor(currency);
-    if (!Number.isFinite(n) || n < 1 || n > cap) {
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > cap) {
       throw new Error(
         `Price must be a whole number between ${formatMoney(1, currency)} and ${formatMoney(cap, currency)}.`
       );
