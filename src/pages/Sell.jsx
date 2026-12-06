@@ -109,7 +109,12 @@ export default function Sell({ verification }) {
   const state = isOrdinary ? region.trim() : universityState(university);
 
   const suggested = newPrice && condition ? suggestPrice(newPrice, condition, currency) : null;
-  const fees = feeBreakdown(price, "held", currency);
+  // Milestone 42 (B2): the preview shows what the eventual BUYER
+  // pays, and the buyer is unknown here — so the seller's own
+  // grace period must never leak into it (a seller in their own
+  // free days would otherwise see "$0 service fee" for a listing
+  // whose buyer pays the standard fee). Pass false explicitly.
+  const fees = feeBreakdown(price, "held", currency, { serviceFeeWaived: false });
   const labels = feeLabels(currency);
 
   // -------------------------------------------------------------------------
@@ -435,7 +440,7 @@ export default function Sell({ verification }) {
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">What the buyer pays</p>
               <p className="mt-1 flex justify-between"><span>Item price</span><span>{formatMoney(fees.price, currency)}</span></p>
-              <p className="flex justify-between text-neutral-500"><span>Service fee {serviceFeeLabel(fees.price, currency)}</span><span>{formatMoney(fees.serviceFee, currency)}</span></p>
+              <p className="flex justify-between text-neutral-500"><span>Service fee {serviceFeeLabel(fees.price, currency, { serviceFeeWaived: false })}</span><span>{formatMoney(fees.serviceFee, currency)}</span></p>
               <p className="flex justify-between text-neutral-500"><span>Secure payment fee {labels.secure}</span><span>{formatMoney(fees.secureFee, currency)}</span></p>
               <p className="mt-1 flex justify-between font-bold"><span>Buyer pays (held)</span><span>{formatMoney(fees.total, currency)}</span></p>
               <p className="mt-1 text-neutral-500">Shipping is charged on top at checkout when shipping is chosen — it is not part of this total.</p>

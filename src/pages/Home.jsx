@@ -3,6 +3,16 @@ import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, UNIVERSITY_NAMES, universityState } from "../lib/data";
 import { EmptyState, PrimaryButton } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
+import GracePicker from "../components/GracePicker";
+import {
+  ensureGraceOffer,
+  fetchGraceOfferRowChecked,
+  fetchGraceRowChecked,
+  isGraceOfferLive,
+  isGracePickerClosed,
+  onGracePickerClosedChange,
+  setGracePickerClosed,
+} from "../lib/grace";
 import { fetchActiveListingsChecked, fetchBoostedListingsChecked, sortListings, visibleTo } from "../lib/listings";
 
 export default function Home({ user, verification }) {
@@ -15,6 +25,72 @@ export default function Home({ user, verification }) {
   const [loadFailed, setLoadFailed] = useState(false);
   // Re-run the load effect (retry button below).
   const [retryTick, setRetryTick] = useState(0);
+  // Milestone 42 (B2): the new-user grace picker. `graceRow`
+  // starts undefined (not loaded yet); null means "loaded, no
+  // row" — only then does the picker show. A failed read leaves
+  // it undefined, so a network blip (or the grace table not
+  // existing yet, before M42 SQL runs) never pops the picker over
+  // normal browsing; it retries on the next Home visit. Once the
+  // user picks, the picker is dismissed for this visit; the row
+  // itself means it never shows again.
+  // Milestone 42b (Richard, 2026-12-06): the OFFER clock — 24h
+  // from when the picker first appears. `offerRow` is the
+  // grace_offers row (undefined = not loaded yet, null = none
+  // recorded). On first appearance (no pick, no offer row) the
+  // app records the offer (server clock) — that starts the 24h.
+  // After 24h the offer is gone: no picker, no ball. Closing the
+  // picker (×) sets `pickerClosed` (localStorage, per user) and
+  // the global ball takes over; tapping the ball clears the flag
+  // (broadcast, so this page re-opens the picker wherever the
+  // user is) and navigates here.
+  const [graceRow, setGraceRow] = useState(undefined);
+  const [offerRow, setOfferRow] = useState(undefined);
+  const [graceDismissed, setGraceDismissed] = useState(false);
+  // The minimised flag is read during render (a cheap localStorage
+  // read, no side effect); `pickerClosedTick` only forces a
+  // re-render when the flag changes elsewhere (the global ball
+  // clearing it). Reading it here, instead of syncing it into
+  // state inside an effect, keeps the linter quiet and the value
+  // always fresh.
+  const [, setPickerClosedTick] = useState(0);
+  const pickerClosed = user ? isGracePickerClosed(user.id) : false;
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const [g, o] = await Promise.all([
+        fetchGraceRowChecked(user.id),
+        fetchGraceOfferRowChecked(user.id),
+      ]);
+      if (cancelled) return;
+      if (!g.failed) setGraceRow(g.row);
+      // A failed offer read is treated as "no offer recorded" —
+      // the picker still shows (first appearance) and the ensure
+      // below retries recording it; a failed GRACE read leaves
+      // the picker hidden, as before.
+      setOfferRow(o.failed ? null : o.row);
+      if (!g.failed && g.row === null && !o.failed && o.row === null) {
+        const ensured = await ensureGraceOffer(user.id);
+        if (!cancelled && ensured.row) setOfferRow(ensured.row);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Keep the minimised flag in sync: it is set here (close
+  // button) and cleared by the global ball (App.jsx), which
+  // broadcasts the change. The flag itself is read during render
+  // (above); the subscription only bumps a tick to re-render.
+  useEffect(() => {
+    if (!user) return;
+    const off = onGracePickerClosedChange((uid) => {
+      if (uid === user.id) setPickerClosedTick((t) => t + 1);
+    });
+    return off;
+  }, [user]);
 
   // Milestone 25: students keep the university state; ordinary
   // users have a country instead (no state). The country is passed
@@ -124,6 +200,21 @@ export default function Home({ user, verification }) {
 
   return (
     <div className="space-y-8">
+      {user &&
+        graceRow === null &&
+        offerRow !== undefined &&
+        (offerRow === null || isGraceOfferLive(offerRow)) &&
+        !graceDismissed &&
+        !pickerClosed && (
+          <GracePicker
+            user={user}
+            verification={verification}
+            onDone={() => setGraceDismissed(true)}
+            onClose={() => {
+              setGracePickerClosed(user.id, true);
+            }}
+          />
+        )}
       <section className="pt-2">
         <h1 className="text-3xl font-bold leading-tight sm:text-4xl">
           Buy and sell safely with verified sellers.

@@ -8,11 +8,16 @@
 //   flat = max(1, round(150 / R)); threshold = max(1, round(5000 / R));
 //   cap = max(1, ceil(2000 / R)); secureFlat = max(1, round(100 / R)).
 // Cash or price 0 → 0 / 0. Else service = price < threshold ? flat
-// : min(round(price * 0.05), cap); secure = round(price * 0.015) + secureFlat.
+// : max(flat, min(round(price * 0.05), cap)) — Milestone 42 (B2):
+// the percent branch never drops below the flat fee, so $3–$9
+// foreign items pay the flat fee instead of $0. Secure =
+// round(price * 0.015) + secureFlat. A new user's grace period
+// waives the service fee only (see grace.js).
 // Check: USD @1450 → 1 / 3 / 2 / 1, so $100 held → service 2, secure 3.
 import { currencySymbol, ngnRateFor } from "./data";
+import { graceFeeWaived } from "./grace";
 
-export function feeBreakdown(price, method, currency = "NGN") {
+export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
   const p = Math.max(0, Math.round(Number(price) || 0));
   if (method === "cash" || p === 0) {
     return { price: p, serviceFee: 0, secureFee: 0, total: p, method, currency };
@@ -22,7 +27,27 @@ export function feeBreakdown(price, method, currency = "NGN") {
   const threshold = Math.max(1, Math.round(5000 / R));
   const cap = Math.max(1, Math.ceil(2000 / R));
   const secureFlat = Math.max(1, Math.round(100 / R));
-  const serviceFee = p < threshold ? flat : Math.min(Math.round(p * 0.05), cap);
+  // Milestone 42 (B2): the percent branch never drops below the
+  // flat fee — before this, $3–$9 foreign items paid a $0 service
+  // fee (round(price × 0.05) is 0 there) while the label promised
+  // 5%. NGN is unchanged: above its ₦5,000 threshold 5% is always
+  // ≥ ₦250, above the ₦150 flat. The SQL twin (pm_fee_breakdown)
+  // changes in the same way, so the two sides still agree exactly.
+  let serviceFee = p < threshold ? flat : Math.max(flat, Math.min(Math.round(p * 0.05), cap));
+  // Milestone 42 (B2): a new user's grace period waives the
+  // SERVICE fee only — the secure fee (the payment cost) still
+  // applies. opts.serviceFeeWaived wins when given (the Sell
+  // preview passes false: the seller is not the fee payer, the
+  // eventual buyer is unknown); otherwise the grace cache
+  // decides (Checkout / createOrder call without opts, and the
+  // buyer there is the signed-in user). The server trigger
+  // enforces the same waiver from the same grace row, so the two
+  // sides agree; a stale cache can only ever refuse an order,
+  // never charge the wrong fee (see grace.js).
+  const waived =
+    opts.serviceFeeWaived === true ||
+    (opts.serviceFeeWaived === undefined && graceFeeWaived());
+  if (waived) serviceFee = 0;
   const secureFee = Math.round(p * 0.015) + secureFlat;
   return { price: p, serviceFee, secureFee, total: p + serviceFee + secureFee, method, currency };
 }
@@ -65,10 +90,25 @@ export const FEE_LABELS = feeLabels("NGN");
 
 // Which service-fee label goes with this price: flat under the
 // threshold, otherwise 5% capped (same rule as feeBreakdown).
-export function serviceFeeLabel(price, currency = "NGN") {
+// Milestone 42 (B2): the flat label whenever the charged fee IS
+// the flat — under the threshold, or where 5% rounds below the
+// flat ($3–$19 at the USD rate). Before this the percent label
+// showed next to a flat fee on those prices. During a grace
+// window the fee is $0, so the label says so instead of showing
+// a 5% / flat label next to a zero amount. opts.serviceFeeWaived
+// works as in feeBreakdown (the Sell preview passes false).
+export function serviceFeeLabel(price, currency = "NGN", opts = {}) {
   const labels = feeLabels(currency);
-  const threshold = Math.max(1, Math.round(5000 / ngnRateFor(currency)));
-  return Number(price) < threshold ? labels.serviceFlat : labels.servicePercent;
+  const waived =
+    opts.serviceFeeWaived === true ||
+    (opts.serviceFeeWaived === undefined && graceFeeWaived());
+  if (waived) return "(no service fee — your free days)";
+  const R = ngnRateFor(currency);
+  const flat = Math.max(1, Math.round(150 / R));
+  const threshold = Math.max(1, Math.round(5000 / R));
+  const p = Number(price) || 0;
+  if (p < threshold || Math.round(p * 0.05) < flat) return labels.serviceFlat;
+  return labels.servicePercent;
 }
 
 // Silent Suggest Price: percentage of the new price by condition.

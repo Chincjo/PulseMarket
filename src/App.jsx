@@ -24,10 +24,23 @@ import Welcome from "./pages/Welcome.jsx";
 import SignIn from "./pages/SignIn.jsx";
 import ListingDetail from "./pages/ListingDetail.jsx";
 import { Logo } from "./components/ui.jsx";
+import { GraceBall } from "./components/GracePicker.jsx";
 import { getSettings, getVerification, saveVerification } from "./lib/store";
 import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
 import { fetchUnreadCount } from "./lib/notifications";
 import { runAutoReleaseCheck, runReservationExpirySweep } from "./lib/autoRelease";
+import {
+  clearGraceCache,
+  clearGraceOfferCache,
+  getGraceCache,
+  getGraceOfferCache,
+  isGraceOfferLive,
+  isGracePickerClosed,
+  onGracePickerClosedChange,
+  refreshGraceCache,
+  refreshGraceOfferCache,
+  setGracePickerClosed,
+} from "./lib/grace";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { OWNER_EMAIL } from "./lib/payments";
 
@@ -307,6 +320,81 @@ function Shell() {
     };
   }, [user, verifyNonce]);
 
+  // Milestone 42 (B2): keep the grace cache warm. The fee code
+  // (fees.js) reads the grace window synchronously from a module
+  // cache, so the cache must be loaded before the student reaches
+  // checkout — and refreshed after the week-box qualifying order
+  // is PAID FOR, because the server trigger starts the 7-day
+  // window then and the cache would otherwise still say "not
+  // started". Refresh on sign-in, on every navigation, and when
+  // the tab regains focus. The cache is only ever a copy of the
+  // grace_periods row; a failed refresh leaves the last good copy
+  // (refreshGraceCache never clears on failure), and signing out
+  // clears it outright so a second student on a shared phone never
+  // inherits the first one's free days. The server trigger is the
+  // authority either way: a stale cache can only ever refuse an
+  // order, never charge the wrong fee.
+  // Milestone 42b: the same loader keeps the OFFER row warm
+  // (grace_offers — when the picker first appeared), because the
+  // global ball counts the offer clock down from it. `graceUi`
+  // mirrors both cached rows for the ball: `loaded` is false
+  // until the first refresh completes, so the ball never flashes
+  // on sign-in before the rows are known. `graceClosed` is the
+  // minimised flag, read during render (a cheap localStorage
+  // read); `graceClosedTick` only forces a re-render when the
+  // flag changes (Home's close button, the ball). The loader
+  // re-runs on the tick so the ball always reads fresh rows.
+  const [graceUi, setGraceUi] = useState({ row: null, offer: null, loaded: false });
+  // Reset the mirrored rows when the signer changes (sign-out, or
+  // a different student on this phone): the old rows belong to
+  // the previous user and must never flash for the new one
+  // before the refresh below lands. Adjusting state during render
+  // is the React pattern for this — it runs before the commit, so
+  // no stale row is ever painted, and it is not a setState inside
+  // an effect.
+  const [graceUiUser, setGraceUiUser] = useState(user?.id ?? null);
+  if (user?.id !== graceUiUser) {
+    setGraceUiUser(user?.id ?? null);
+    setGraceUi({ row: null, offer: null, loaded: false });
+  }
+  const [graceClosedTick, setGraceClosedTick] = useState(0);
+  const graceClosed = user ? isGracePickerClosed(user.id) : false;
+  useEffect(() => {
+    if (!user) {
+      clearGraceCache();
+      clearGraceOfferCache();
+      return;
+    }
+    const refresh = () => {
+      Promise.all([refreshGraceCache(user.id), refreshGraceOfferCache(user.id)])
+        .then(() => {
+          setGraceUi({ row: getGraceCache(), offer: getGraceOfferCache(), loaded: true });
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const onFocus = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [user, location.pathname, graceClosedTick]);
+
+  // Milestone 42b: follow the minimised flag — Home sets it when
+  // the user closes the picker, the ball clears it when tapped.
+  // The flag is read during render (above); the subscription only
+  // bumps a tick to re-render, and the loader above re-runs on
+  // the tick so the ball always reads fresh rows.
+  useEffect(() => {
+    if (!user) return;
+    const off = onGracePickerClosedChange((uid) => {
+      if (uid === user.id) setGraceClosedTick((t) => t + 1);
+    });
+    return off;
+  }, [user]);
+
   // Milestone 10: app-side 48h auto-release — once per sign-in, release
   // any of this student's delivered orders whose 48h window has passed.
   // Fire-and-forget; runAutoReleaseCheck never throws. It also re-runs
@@ -573,6 +661,27 @@ function Shell() {
           </p>
         </footer>
       </main>
+
+      {/* Milestone 42b: the minimised grace picker — a small ball
+          with a live 24h countdown (the offer clock). It shows
+          only while the offer is live, the user has not picked
+          yet, and the picker is minimised. Tapping it clears the
+          minimised flag (Home re-opens the picker) and goes Home.
+          The ball removes itself when the countdown ends. */}
+      {user &&
+        graceUi.loaded &&
+        graceUi.row === null &&
+        graceUi.offer &&
+        isGraceOfferLive(graceUi.offer) &&
+        graceClosed && (
+          <GraceBall
+            offerRow={graceUi.offer}
+            onOpen={() => {
+              setGracePickerClosed(user.id, false);
+              navigate("/");
+            }}
+          />
+        )}
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
         <div className="mx-auto grid max-w-2xl grid-cols-7">
