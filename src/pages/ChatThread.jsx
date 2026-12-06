@@ -10,6 +10,7 @@ import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/
 import { useAuth } from "../lib/auth";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
 import { formatMoney } from "../lib/fees";
+import { agreedPriceLive, agreedTermsDrifted, fetchListingChecked } from "../lib/listings";
 import {
   MAX_MESSAGE_LENGTH,
   OFFER_EXPIRY_DAYS,
@@ -62,6 +63,13 @@ export default function ChatThread({ verification }) {
   // stay open for that order (the note below says so, and the
   // message box stays enabled); offers and meetups stay paused.
   const [hasOpenOrder, setHasOpenOrder] = useState(false);
+  // Milestone 40 (D-M3): the live listing's delivery details, read
+  // only while a price was agreed — the banner below compares them
+  // with the agreed snapshot and says when the seller changed them
+  // after the agreement. The ref holds the last stored value so the
+  // 10s poll does not re-render on every tick.
+  const [listingDeal, setListingDeal] = useState(null);
+  const listingDealJsonRef = useRef("");
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   // Morning deep check 2026-12-01 (m8): a failed fetch is not "not
@@ -189,6 +197,33 @@ export default function ChatThread({ verification }) {
         if (conv.buyer_id !== user.id && conv.seller_id !== user.id) {
           setLoading(false);
           return;
+        }
+        // (Milestone 40) When a price was agreed, also read the
+        // live listing's delivery details, so the banner below can
+        // say when the seller changed them after the agreement.
+        // Only while a LIVE agreement exists — a lapsed deal
+        // (Milestone 40b, 48 hours) needs no drift check — and no
+        // extra read for plain chats. The 10s poll re-runs this
+        // load, so a change lands within a poll; the value is only
+        // stored when it actually changed, so the poll does not
+        // re-render every time.
+        if (agreedPriceLive(conv.agreed_price, conv.agreed_terms) && conv.listing_id) {
+          fetchListingChecked(conv.listing_id)
+            .then(({ row }) => {
+              if (cancelled || !row) return;
+              const deal = {
+                delivery_methods: row.delivery_methods,
+                ships_to: row.ships_to,
+                courier: row.courier,
+                meetup_spot: row.meetup_spot,
+              };
+              const key = JSON.stringify(deal);
+              if (listingDealJsonRef.current !== key) {
+                listingDealJsonRef.current = key;
+                setListingDeal(deal);
+              }
+            })
+            .catch(() => {});
         }
         // Morning deep check 2026-12-01 (m8): this Promise.all used
         // to have no catch, and loading was cleared before it
@@ -604,6 +639,12 @@ export default function ChatThread({ verification }) {
     );
   }
 
+  // (Milestone 40b) The agreed deal is live for 48 hours from
+  // acceptance, then it lapses: the subtitle and the banner below
+  // stop promising it, and the expired note tells both sides a
+  // fresh offer is needed.
+  const dealLive = agreedPriceLive(conversation.agreed_price, conversation.agreed_terms);
+
   if (!isParticipant) {
     return (
       <div className="space-y-5">
@@ -632,7 +673,7 @@ export default function ChatThread({ verification }) {
             ? `Seller: ${conversation.seller_label}`
             : "You are the seller"}{" "}
           · Listed at {formatMoney(conversation.listing_price, conversation.listing_currency || "NGN")}
-          {conversation.agreed_price
+          {dealLive
             ? ` · Agreed price: ${formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}`
             : ""}
         </p>
@@ -655,13 +696,25 @@ export default function ChatThread({ verification }) {
         </div>
       ) : null}
 
-      {conversation.agreed_price ? (
+      {dealLive ? (
         <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
           <p className="font-bold text-brown-dark">
             Agreed price: {formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}
           </p>
           <p className="mt-1 text-brown-dark/80">
             You both agreed this price. Pay cash face to face (no fee) or pay through the app — the money is held until you confirm delivery.
+          </p>
+          {agreedTermsDrifted(conversation.agreed_terms, listingDeal) ? (
+            <p className="mt-1 text-brown-dark/80">
+              The seller changed the delivery details since you agreed — your deal still uses the agreed terms.
+            </p>
+          ) : null}
+        </div>
+      ) : conversation.agreed_price ? (
+        <div className="rounded-2xl border border-neutral-300 bg-neutral-100 p-4 text-sm dark:border-neutral-700 dark:bg-neutral-900">
+          <p className="font-bold">This deal expired</p>
+          <p className="mt-1 text-neutral-500">
+            You agreed a price here, but 48 hours have passed since then, so the deal has lapsed — make a fresh offer to agree a new price.
           </p>
         </div>
       ) : null}

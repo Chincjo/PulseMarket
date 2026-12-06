@@ -26,7 +26,7 @@
 //     resolves it.
 import { supabase } from "./supabase";
 import { feeBreakdown, formatMoney } from "./fees";
-import { fetchListing, fetchVerificationRowChecked, updateListing } from "./listings";
+import { fetchListing, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, updateListing } from "./listings";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
@@ -325,16 +325,80 @@ export async function createOrder({
   if (!buyerRow || buyerRow.status !== "approved") {
     throw new Error("Only verified users can buy — finish verification first.");
   }
+  // Milestone 40 (D-M3): the agreed-terms snapshot is the deal.
+  // When an offer was accepted, the delivery details on record are
+  // the ones from accept time — a seller changing them afterwards
+  // cannot move the deal. The snapshot is re-read here, from the
+  // conversation itself (the Milestone 22 pattern: a deal on
+  // record is always honoured, and a read failure refuses the
+  // order instead of silently charging full price). It is read
+  // BEFORE the delivery checks below, so they can use it, and the
+  // price block further down reuses this same row — never a second
+  // read that could disagree. Each snapshot field applies only
+  // when present; a missing field falls back to the live listing,
+  // so an older listing with no courier never becomes
+  // un-orderable.
+  // (Milestone 40b) A snapshot older than 48 hours is treated as
+  // absent (liveAgreedTerms) — the deal has lapsed, so the
+  // delivery checks below fall back to the live listing and the
+  // price block further down charges the listing price. A fresh
+  // offer is needed after expiry.
+  let agreedTerms = null;
+  let agreedConv = null;
+  if (conversationId) {
+    const { data: conv, error: convError } = await supabase
+      .from("conversations")
+      .select("agreed_price, agreed_terms, buyer_id, seller_id, listing_id")
+      .eq("id", conversationId)
+      .maybeSingle();
+    if (convError) {
+      throw new Error("Could not check the agreed price — try again.");
+    }
+    // Night deep check 2026-11-27: a conversationId with no
+    // conversation behind it used to fall through to the full
+    // listing price (serverAgreed came back NaN) — the exact
+    // silent-discount-loss the Milestone 22 fix was meant to kill.
+    // Refuse instead of charging full price.
+    if (!conv) {
+      throw new Error("That agreed price could not be found — try again.");
+    }
+    // The deal must be this buyer, this seller and this listing —
+    // another chat's agreed price is never this order's price (the
+    // order-insert trigger re-checks the same thing server-side).
+    if (
+      conv.buyer_id !== buyerId ||
+      conv.seller_id !== listing.seller_id ||
+      conv.listing_id !== listing.id
+    ) {
+      throw new Error("That agreed price belongs to a different item — try again.");
+    }
+    agreedConv = conv;
+    agreedTerms = liveAgreedTerms(conv.agreed_terms);
+  }
   // The delivery method must be one the seller actually offers — a
   // direct call used to be able to order shipping on a meetup-only
-  // listing (and vice versa).
-  if (Array.isArray(listing.delivery_methods) && listing.delivery_methods.length > 0) {
-    if (!listing.delivery_methods.includes(deliveryMethod)) {
+  // listing (and vice versa). (Milestone 40) When a deal was
+  // agreed, the offered methods are the snapshot's, not the live
+  // listing's: a seller who removed meetup after the agreement
+  // cannot force held payment on a cash deal.
+  const dealMethods = agreedTerms?.deliveryMethods ?? listing.delivery_methods;
+  if (Array.isArray(dealMethods) && dealMethods.length > 0) {
+    if (!dealMethods.includes(deliveryMethod)) {
       throw new Error(
         deliveryMethod === "shipping"
           ? "This seller does not ship this item — meet in person instead."
           : "This seller does not offer meet-in-person for this item — choose shipping instead."
       );
+    }
+  }
+  // (Milestone 40) When the deal has an agreed transport, the order
+  // must carry it — the seller changing the transport after the
+  // agreement cannot move the deal. A snapshot with no transport
+  // (older listing) falls back to the live one, which Checkout
+  // passes and the non-empty check above already enforced.
+  if (deliveryMethod === "shipping" && agreedTerms?.courier) {
+    if (String(courier || "").trim() !== agreedTerms.courier) {
+      throw new Error("The seller changed the transport since you agreed — go back to the chat and check the agreed details.");
     }
   }
   // A same-state-only listing never leaves the seller's state, and a
@@ -354,10 +418,15 @@ export async function createOrder({
   const checkedBuyerCountry = buyerRow?.country || buyerCountry || "Nigeria";
   const checkedBuyerState = universityState(buyerRow?.university) || buyerState;
   const sellerCountry = listing.country || "Nigeria";
-  if (listing.ships_to === "same_state" && checkedBuyerCountry !== sellerCountry) {
+  // (Milestone 40) The ships-to rule comes from the snapshot when
+  // a deal was agreed: a seller who narrowed it after the
+  // agreement cannot strand the deal. The state itself is still
+  // the live listing's (state is not a deal field).
+  const dealShipsTo = agreedTerms?.shipsTo ?? listing.ships_to;
+  if (dealShipsTo === "same_state" && checkedBuyerCountry !== sellerCountry) {
     throw new Error("This item only sells within the seller's country.");
   }
-  if (listing.ships_to === "same_state" && listing.state) {
+  if (dealShipsTo === "same_state" && listing.state) {
     // Morning deep check 2026-12-05: the state / region is free
     // text for ordinary sellers and international buyers, so
     // "Greater Accra" vs "greater accra" is the same place — but
@@ -392,7 +461,7 @@ export async function createOrder({
   // read failed it passed nothing, so the buyer silently paid the
   // full listing price and lost the whole negotiated discount with
   // no sign anything went wrong. Now the agreed price is re-read
-  // here, from the conversation itself: a deal on record is always
+  // from the conversation itself: a deal on record is always
   // charged, and a read failure refuses the order instead of
   // charging full price. A passed agreed price that is missing or
   // invalid is also refused now, never silently replaced with the
@@ -401,34 +470,17 @@ export async function createOrder({
   // direction only ever helps the buyer.)
   let price;
   if (conversationId) {
-    const { data: conv, error: convError } = await supabase
-      .from("conversations")
-      .select("agreed_price, buyer_id, seller_id, listing_id")
-      .eq("id", conversationId)
-      .maybeSingle();
-    if (convError) {
-      throw new Error("Could not check the agreed price — try again.");
-    }
-    // Night deep check 2026-11-27: a conversationId with no
-    // conversation behind it used to fall through to the full
-    // listing price (serverAgreed came back NaN) — the exact
-    // silent-discount-loss the Milestone 22 fix was meant to kill.
-    // Refuse instead of charging full price.
-    if (!conv) {
-      throw new Error("That agreed price could not be found — try again.");
-    }
-    // The deal must be this buyer, this seller and this listing —
-    // another chat's agreed price is never this order's price (the
-    // order-insert trigger re-checks the same thing server-side).
-    if (
-      conv &&
-      (conv.buyer_id !== buyerId ||
-        conv.seller_id !== listing.seller_id ||
-        conv.listing_id !== listing.id)
-    ) {
-      throw new Error("That agreed price belongs to a different item — try again.");
-    }
-    const serverAgreed = Number(conv?.agreed_price);
+    // (Milestone 40) The conversation was already re-read above
+    // (the snapshot read, with the same checks this block used to
+    // do); the agreed price comes from that same row, never from
+    // a second read that could disagree.
+    // (Milestone 40b) The agreed price is charged only while the
+    // deal is live: 48 hours after acceptance it lapses and the
+    // buyer pays the listing price. A price with no snapshot has
+    // no accept time to measure and is honoured as before.
+    const serverAgreed = agreedPriceLive(agreedConv?.agreed_price, agreedConv?.agreed_terms)
+      ? Number(agreedConv?.agreed_price)
+      : NaN;
     price =
       Number.isFinite(serverAgreed) && serverAgreed > 0
         ? Math.min(serverAgreed, listing.price)

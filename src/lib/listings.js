@@ -251,6 +251,135 @@ export function visibleTo(listing, buyerState, buyerCountry = null) {
   return listing.state === buyerState || listing.ships_to === "nationwide";
 }
 
+// Milestone 40 (D-M3) — agreed-terms snapshot. When an offer is
+// accepted, the deal as agreed is saved on the conversation
+// (conversations.agreed_terms, written ONLY by the respond_offer
+// RPC at accept time — a participant cannot write it directly,
+// see milestone-40.sql §5). Checkout and createOrder read the
+// SNAPSHOT, not the live listing, so a seller changing the delivery
+// details after the agreement cannot force held payment + fees on
+// a deal the chat still promises as cash with no fee. A new offer
+// accept writes a fresh snapshot; cancelling the order clears it
+// with the agreed price (pm_clear_agreed_price_on_order_cancel).
+// A deal lives 48 hours from acceptance (Richard, 2026-12-06):
+// after that the snapshot and the agreed price lapse, checkout
+// and createOrder fall back to the live listing, the chat banner
+// shows the deal as expired, and a fresh offer is needed — see
+// liveAgreedTerms / agreedPriceLive below. The 7-day
+// offer-expiry rule still bounds when a snapshot can be CREATED
+// (a stale offer cannot be accepted). Each snapshot field applies
+// only when present — a missing field falls back to the live
+// listing, so an older listing with no courier (or no
+// delivery_methods) never becomes un-orderable because the
+// snapshot has nothing to say about it. The price is stored for
+// the record only: checkout still charges min(agreed price,
+// listing price), so a seller who LOWERED the price after the
+// agreement still charges the lower price.
+// Read a stored snapshot back into its parts. A stored value that
+// is not an object, or has no usable price, is no snapshot at all
+// — the caller falls back to the live listing, exactly as before
+// the snapshot existed. Malformed fields are dropped one by one,
+// never the whole snapshot.
+export function parseAgreedTerms(raw) {
+  let obj = raw;
+  if (typeof obj === "string") {
+    try {
+      obj = JSON.parse(obj);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const price = Number(obj.price);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const methods = Array.isArray(obj.delivery_methods)
+    ? obj.delivery_methods.filter((m) => m === "meetup" || m === "shipping")
+    : null;
+  return {
+    price,
+    deliveryMethods: methods && methods.length > 0 ? methods : null,
+    shipsTo:
+      obj.ships_to === "same_state" || obj.ships_to === "nationwide" ? obj.ships_to : null,
+    courier:
+      typeof obj.courier === "string" && obj.courier.trim() ? obj.courier.trim() : null,
+    meetupSpot:
+      typeof obj.meetup_spot === "string" && obj.meetup_spot.trim()
+        ? obj.meetup_spot.trim()
+        : null,
+    acceptedAt: typeof obj.accepted_at === "string" ? obj.accepted_at : null,
+  };
+}
+
+// Milestone 40 (D-M3, 48-hour deal expiry — Richard, 2026-12-06):
+// an accepted deal lives 48 hours from the accept time stamped
+// on the snapshot, then it lapses and a fresh offer is needed.
+// The server enforces the same 48 hours in
+// pm_validate_order_insert (milestone-40.sql §3), so the app and
+// the database agree on when a deal is dead.
+export const AGREED_DEAL_EXPIRY_MS = 48 * 60 * 60 * 1000;
+
+// True when the deal the snapshot records has lapsed: no accept
+// time, an unreadable one, or one more than 48 hours old. A
+// timestamp slightly in the future (a device clock ahead of the
+// server) is fresh, not expired — only a real 48-hour age lapses
+// a deal, so a just-accepted deal never reads as expired.
+export function agreedDealExpired(acceptedAt) {
+  if (typeof acceptedAt !== "string" || !acceptedAt) return true;
+  const t = new Date(acceptedAt).getTime();
+  if (!Number.isFinite(t)) return true;
+  return Date.now() - t > AGREED_DEAL_EXPIRY_MS;
+}
+
+// The snapshot as a LIVE deal, or null when there is none or it
+// has lapsed. Callers fall back to the live listing for a null —
+// the same fallback as a snapshot that was never written.
+export function liveAgreedTerms(raw) {
+  const terms = parseAgreedTerms(raw);
+  if (!terms) return null;
+  return agreedDealExpired(terms.acceptedAt) ? null : terms;
+}
+
+// The agreed PRICE is live only while the deal is: a snapshot
+// with an accept time lapses 48 hours after it, and the price
+// lapses with it. A price with NO snapshot (a deal agreed before
+// snapshots existed) has no accept time to measure, so it is
+// honoured as before — the expiry rule never breaks a live deal
+// that predates it.
+export function agreedPriceLive(agreedPrice, rawTerms) {
+  if (agreedPrice == null) return false;
+  const terms = parseAgreedTerms(rawTerms);
+  if (!terms) return true;
+  return !agreedDealExpired(terms.acceptedAt);
+}
+
+// True when a PRESENT snapshot field differs from the live listing
+// — the seller changed the delivery details after the agreement.
+// A missing snapshot field cannot drift (it falls back to the live
+// listing), and a missing live value cannot be compared either.
+export function agreedTermsDrifted(rawTerms, listing) {
+  const terms = parseAgreedTerms(rawTerms);
+  if (!terms || !listing) return false;
+  if (terms.deliveryMethods && Array.isArray(listing.delivery_methods)) {
+    const live = listing.delivery_methods;
+    if (
+      terms.deliveryMethods.length !== live.length ||
+      terms.deliveryMethods.some((m) => !live.includes(m))
+    ) {
+      return true;
+    }
+  }
+  if (terms.shipsTo && listing.ships_to && terms.shipsTo !== listing.ships_to) return true;
+  if (terms.courier) {
+    const live = typeof listing.courier === "string" ? listing.courier.trim() : "";
+    if (terms.courier !== live) return true;
+  }
+  if (terms.meetupSpot) {
+    const live = typeof listing.meetup_spot === "string" ? listing.meetup_spot.trim() : "";
+    if (terms.meetupSpot !== live) return true;
+  }
+  return false;
+}
+
 function dbError(err, where) {
   console.error(`[PulseMarket] ${where}:`, err?.message || err);
   return null;

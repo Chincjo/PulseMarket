@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
-import { fetchListingChecked, fetchVerificationRowChecked, visibleTo } from "../lib/listings";
+import { fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
@@ -62,6 +62,18 @@ export default function Checkout() {
   // not the original asking price. It only counts when it is a
   // real number below the listed price.
   const [agreedPrice, setAgreedPrice] = useState(null);
+  // Milestone 40 (D-M3): the agreed-terms snapshot — the deal as
+  // agreed in chat. When present, the delivery details below come
+  // from the snapshot, not the live listing. The ref mirrors the
+  // state for the two parallel reads in the load effect (either
+  // may settle first).
+  const [agreedTerms, setAgreedTerms] = useState(null);
+  const agreedTermsRef = useRef(null);
+  // Whether the buyer has already chosen a delivery method /
+  // payment / meetup spot themselves: the snapshot defaults must
+  // never overwrite a choice already made.
+  const deliveryTouchedRef = useRef(false);
+  const spotTouchedRef = useRef(false);
   // The conversation the agreed price came from, so createOrder can
   // re-read the price from the server instead of trusting this
   // page's copy (Milestone 22: a failed read here used to mean the
@@ -109,6 +121,10 @@ export default function Checkout() {
     // was charged the other deal's price whenever it was below this
     // listing's price.
     setAgreedPrice(null);
+    setAgreedTerms(null);
+    agreedTermsRef.current = null;
+    deliveryTouchedRef.current = false;
+    spotTouchedRef.current = false;
     setConversationId(null);
     setConvFailed(false);
     // Morning deep check 2026-11-30 (M8): the ship-to state and the
@@ -142,8 +158,16 @@ export default function Checkout() {
           // a university listing, generic spots otherwise. It used
           // to always default to the first campus spot, so a
           // non-campus listing could record a campus meetup spot.
-          setMeetupSpot(row.meetup_spot || (row.university ? SAFE_MEETUP_SPOTS[0] : GENERIC_MEETUP_SPOTS[0]));
-          const methods = row.delivery_methods || [];
+          // (Milestone 40) The defaults come from the snapshot
+          // when it is already known (the conversation read may
+          // have settled first); otherwise the live listing. The
+          // conversation read below corrects them when it settles
+          // second, unless the buyer has already chosen.
+          const snap = agreedTermsRef.current;
+          setMeetupSpot(
+            snap?.meetupSpot || row.meetup_spot || (row.university ? SAFE_MEETUP_SPOTS[0] : GENERIC_MEETUP_SPOTS[0])
+          );
+          const methods = snap?.deliveryMethods || row.delivery_methods || [];
           if (!methods.includes("meetup") && methods.includes("shipping")) {
             setDeliveryMethod("shipping");
             // Shipping-only listing: cash is paid face to face, so
@@ -215,7 +239,30 @@ export default function Checkout() {
         .then((conv) => {
           if (cancelled) return;
           setConversationId(conv?.id || null);
-          if (!conv?.agreed_price) return;
+          // (Milestone 40) The snapshot rides with the agreed price.
+          // Its delivery defaults apply only while the buyer has
+          // not chosen yet — the two reads race, so this may
+          // settle second and correct the listing's defaults.
+          // (Milestone 40b) A snapshot older than 48 hours is
+          // treated as absent — the deal has lapsed, so the
+          // defaults come from the live listing.
+          const terms = liveAgreedTerms(conv?.agreed_terms);
+          setAgreedTerms(terms);
+          agreedTermsRef.current = terms;
+          if (terms && !deliveryTouchedRef.current) {
+            const methods = terms.deliveryMethods || [];
+            if (!methods.includes("meetup") && methods.includes("shipping")) {
+              setDeliveryMethod("shipping");
+              setPaymentMethod("held");
+            } else if (methods.includes("meetup")) {
+              setDeliveryMethod("meetup");
+            }
+          }
+          if (terms?.meetupSpot && !spotTouchedRef.current) setMeetupSpot(terms.meetupSpot);
+          // (Milestone 40b) The agreed price is charged only
+          // while the deal is live: 48 hours after acceptance it
+          // lapses and the buyer pays the listing price.
+          if (!agreedPriceLive(conv?.agreed_price, conv?.agreed_terms)) return;
           const agreed = Number(conv.agreed_price);
           setAgreedPrice(agreed);
         })
@@ -301,32 +348,39 @@ export default function Checkout() {
     approxTotalInBuyerCurrency !== null &&
     !(deliveryMethod === "shipping" && (!zone || zone.teamConfirmed));
 
+  // (Milestone 40) The deal's delivery details come from the
+  // snapshot when one exists — the live listing's fields are only
+  // the fallback for a snapshot field that is missing. A seller
+  // changing the delivery after the agreement cannot move the deal.
   // A listing with no delivery_methods on file (older rows) can be
   // bought either way — treating a missing field as "offers neither"
   // disabled both delivery buttons and left the buyer with no way
-  // to check out at all.
-  const deliveryMethods = listing?.delivery_methods;
+  // to check out at all. A snapshot with no methods falls back to
+  // the live listing the same way.
+  const deliveryMethods = agreedTerms?.deliveryMethods ?? listing?.delivery_methods;
   const canMeet = !listing || !deliveryMethods ? true : deliveryMethods.includes("meetup");
   // Shipping only when the seller actually offers it. The old check
   // also allowed shipping for any nationwide listing, so a meetup-only
   // listing could be ordered for shipping.
   const canShip = !listing || !deliveryMethods ? true : deliveryMethods.includes("shipping");
-  // The transport comes from the listing — the seller's stated
-  // transport, shown as plain text below. The buyer cannot change
-  // it at checkout, and there is no courier list or tier: the
-  // seller types the transport name when they list the item, and
-  // confirms or corrects it (plus the plate / flight number) when
-  // they submit shipping proof.
-  const listingTransport = listing?.courier || null;
+  // The transport comes from the agreed deal when there is one —
+  // the seller's stated transport otherwise. The buyer cannot
+  // change it at checkout, and there is no courier list or tier:
+  // the seller types the transport name when they list the item,
+  // and confirms or corrects it (plus the plate / flight number)
+  // when they submit shipping proof.
+  const listingTransport = agreedTerms?.courier ?? listing?.courier ?? null;
 
   // Night deep check 2026-11-29: the listing's own meetup spot may
   // not be in either spot list — without it as an option the select
   // showed the first list option while the order recorded the custom
-  // spot. Prepend it when it is missing.
+  // spot. Prepend it when it is missing. (Milestone 40) The agreed
+  // spot is the snapshot's when a deal was agreed.
   const spotList = listing?.university ? SAFE_MEETUP_SPOTS : GENERIC_MEETUP_SPOTS;
+  const dealMeetupSpot = agreedTerms?.meetupSpot ?? listing?.meetup_spot;
   const meetupOptions =
-    listing?.meetup_spot && !spotList.includes(listing.meetup_spot)
-      ? [listing.meetup_spot, ...spotList]
+    dealMeetupSpot && !spotList.includes(dealMeetupSpot)
+      ? [dealMeetupSpot, ...spotList]
       : spotList;
 
   // Night deep check 2026-11-29: ListingDetail hides the Buy button
@@ -335,8 +389,17 @@ export default function Checkout() {
   // disable Reserve — the server still refuses it (createOrder),
   // this just stops the wasted effort. Unknown country/state fails
   // open (no warning until the verification read settles).
+  // (Milestone 40) The ships-to rule is the snapshot's when a deal
+  // was agreed — the state itself is still the live listing's.
   const hiddenByState =
-    !!listing && !!user && !!buyerCountry && !visibleTo(listing, buyerState || null, buyerCountry || null);
+    !!listing &&
+    !!user &&
+    !!buyerCountry &&
+    !visibleTo(
+      { ...listing, ships_to: agreedTerms?.shipsTo ?? listing.ships_to },
+      buyerState || null,
+      buyerCountry || null
+    );
 
   async function retryConversation() {
     if (!user) return;
@@ -348,7 +411,27 @@ export default function Checkout() {
       // with no way out.
       const conv = await withTimeout(fetchConversationForListingOrThrow(listingId, user.id));
       setConversationId(conv?.id || null);
-      if (conv?.agreed_price) setAgreedPrice(Number(conv.agreed_price));
+      // (Milestone 40) Same snapshot read as the load effect above
+      // (the retry re-runs it) — the delivery defaults apply only
+      // while the buyer has not chosen yet. A snapshot older than
+      // 48 hours is treated as absent (Milestone 40b) — the deal
+      // has lapsed, so the defaults come from the live listing.
+      const terms = liveAgreedTerms(conv?.agreed_terms);
+      setAgreedTerms(terms);
+      agreedTermsRef.current = terms;
+      if (terms && !deliveryTouchedRef.current) {
+        const methods = terms.deliveryMethods || [];
+        if (!methods.includes("meetup") && methods.includes("shipping")) {
+          setDeliveryMethod("shipping");
+          setPaymentMethod("held");
+        } else if (methods.includes("meetup")) {
+          setDeliveryMethod("meetup");
+        }
+      }
+      if (terms?.meetupSpot && !spotTouchedRef.current) setMeetupSpot(terms.meetupSpot);
+      // (Milestone 40b) The agreed price is charged only while
+      // the deal is live: 48 hours after acceptance it lapses.
+      if (agreedPriceLive(conv?.agreed_price, conv?.agreed_terms)) setAgreedPrice(Number(conv.agreed_price));
     } catch {
       setConvFailed(true);
     } finally {
@@ -433,11 +516,12 @@ export default function Checkout() {
         deliveryMethod,
         meetupSpot: deliveryMethod === "meetup" ? meetupSpot : null,
         shipToState: deliveryMethod === "shipping" ? shipToState.trim() || buyerState : null,
-        // The transport is the seller's stated transport from the
-        // listing; the buyer cannot change it here. transport_ref
-        // stays null — the seller adds the plate / flight number
-        // when they submit shipping proof.
-        courier: deliveryMethod === "shipping" ? listing.courier : null,
+        // The transport is the agreed transport from the snapshot
+        // when a deal was agreed, else the seller's stated
+        // transport from the listing; the buyer cannot change it
+        // here. transport_ref stays null — the seller adds the
+        // plate / flight number when they submit shipping proof.
+        courier: deliveryMethod === "shipping" ? listingTransport : null,
         transportRef: null,
         buyerState,
         buyerCountry,
@@ -551,6 +635,7 @@ export default function Checkout() {
           <button
             type="button"
             onClick={() => {
+              deliveryTouchedRef.current = true;
               setPaymentMethod("cash");
               // Cash settles face to face, so it always means meeting in person —
               // unless the seller does not offer meetups at all, in which
@@ -566,7 +651,10 @@ export default function Checkout() {
           </button>
           <button
             type="button"
-            onClick={() => setPaymentMethod("held")}
+            onClick={() => {
+              deliveryTouchedRef.current = true;
+              setPaymentMethod("held");
+            }}
             className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold ${
               paymentMethod === "held" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
             }`}
@@ -597,7 +685,10 @@ export default function Checkout() {
           <button
             type="button"
             disabled={!canMeet}
-            onClick={() => setDeliveryMethod("meetup")}
+            onClick={() => {
+              deliveryTouchedRef.current = true;
+              setDeliveryMethod("meetup");
+            }}
             className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold disabled:opacity-40 ${
               deliveryMethod === "meetup" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
             }`}
@@ -608,7 +699,10 @@ export default function Checkout() {
           <button
             type="button"
             disabled={!canShip || paymentMethod === "cash"}
-            onClick={() => setDeliveryMethod("shipping")}
+            onClick={() => {
+              deliveryTouchedRef.current = true;
+              setDeliveryMethod("shipping");
+            }}
             className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold disabled:opacity-40 ${
               deliveryMethod === "shipping" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
             }`}
@@ -620,7 +714,14 @@ export default function Checkout() {
         {deliveryMethod === "meetup" && (
           <label className="block text-sm font-semibold">
             Safe meetup spot
-            <select value={meetupSpot} onChange={(e) => setMeetupSpot(e.target.value)} className={`${inputCls} mt-1`}>
+            <select
+              value={meetupSpot}
+              onChange={(e) => {
+                spotTouchedRef.current = true;
+                setMeetupSpot(e.target.value);
+              }}
+              className={`${inputCls} mt-1`}
+            >
               {meetupOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchConversationsChecked, fetchParticipantsVerified } from "../lib/chat";
+import { agreedPriceLive } from "../lib/listings";
 import { formatMoney } from "../lib/fees";
 
 function timeAgo(iso) {
@@ -287,6 +288,10 @@ export default function Chat({ verification }) {
             {conversations.map((c) => {
             const isBuyer = c.buyer_id === user?.id;
             const other = isBuyer ? c.seller_label : "Buyer";
+            // (Milestone 40b) A deal older than 48 hours has
+            // lapsed: the list shows the listing price, not a
+            // dead agreed price.
+            const dealLive = agreedPriceLive(c.agreed_price, c.agreed_terms);
             const preview =
               c.lastMessage?.kind === "offer"
                 ? `Offer: ${formatMoney(c.lastMessage.offer_amount, c.listing_currency || "NGN")}`
@@ -302,8 +307,8 @@ export default function Chat({ verification }) {
                       <p className="truncate font-semibold">{c.listing_title || "Listing"}</p>
                       <p className="mt-0.5 text-sm text-neutral-500">
                         {isBuyer ? `Seller: ${other}` : "You are the seller"} ·{" "}
-                        {formatMoney(c.agreed_price ?? c.listing_price, c.listing_currency || "NGN")}
-                        {c.agreed_price ? " (agreed price)" : ""}
+                        {formatMoney(dealLive ? c.agreed_price : c.listing_price, c.listing_currency || "NGN")}
+                        {dealLive ? " (agreed price)" : ""}
                       </p>
                       {/* Milestone 19: buyer-side only — the other
                           party is the seller, and that seller is no

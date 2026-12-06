@@ -41,6 +41,7 @@ import { supabase } from "./supabase";
 import { notifyUser } from "./notifications";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, ngnRateFor } from "./data";
 import { formatMoney } from "./fees";
+import { agreedPriceLive } from "./listings";
 
 // Longest message the app will send. Longer text is refused, never cut.
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -639,7 +640,7 @@ export async function fetchConversationForListing(listingId, userId) {
   if (!supabase || !listingId || !userId) return null;
   const { data, error } = await supabase
     .from("conversations")
-    .select("id, agreed_price")
+    .select("id, agreed_price, agreed_terms")
     .eq("listing_id", listingId)
     .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
     .order("last_message_at", { ascending: false, nullsFirst: false })
@@ -659,7 +660,7 @@ export async function fetchConversationForListingOrThrow(listingId, userId) {
   if (!supabase || !listingId || !userId) return null;
   const { data, error } = await supabase
     .from("conversations")
-    .select("id, agreed_price")
+    .select("id, agreed_price, agreed_terms")
     .eq("listing_id", listingId)
     .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
     .order("last_message_at", { ascending: false, nullsFirst: false })
@@ -919,8 +920,11 @@ export async function sendOffer(conversationId, amount) {
   // further offers make sense: refuse them until the order is
   // placed (or cancelled). A failed conversation read fails open —
   // the accept is still refused server-side.
+  // (Milestone 40b) A deal lives 48 hours from acceptance: after
+  // that it has lapsed and a fresh offer is needed, so only a LIVE
+  // agreed price blocks new offers — an expired one does not.
   const convForAgreed = convForPrice;
-  if (convForAgreed?.agreed_price != null) {
+  if (agreedPriceLive(convForAgreed?.agreed_price, convForAgreed?.agreed_terms)) {
     lastGateError = `You already agreed ${formatMoney(convForAgreed.agreed_price, listingCurrency)} for this item — no more offers.`;
     return dbError(lastGateError, "send offer");
   }
@@ -1181,7 +1185,7 @@ async function respondOfferLegacy(msg, decision) {
     if (convForOffer?.listing_id) {
       const { data: listingRow } = await supabase
         .from("listings")
-        .select("status")
+        .select("status, price, delivery_methods, ships_to, courier, meetup_spot")
         .eq("id", convForOffer.listing_id)
         .maybeSingle();
       if (listingRow?.status && listingRow.status !== "active") {
@@ -1228,6 +1232,15 @@ async function respondOfferLegacy(msg, decision) {
     // the price was set.
     let convError = null;
     for (let attempt = 0; attempt < 2; attempt++) {
+      // (M40b) Only the respond_offer RPC writes the snapshot now
+      // (milestone-40.sql §5 revokes the column from the app, so
+      // a client write of agreed_terms is refused) — this legacy
+      // path sets the agreed price only. It runs only while the
+      // RPC does not exist, so a deal accepted here has no
+      // snapshot and checkout falls back to the live listing, as
+      // before snapshots existed. Nothing breaks: the price is
+      // still set, and the RPC path — the live one — writes the
+      // snapshot as before.
       const res = await supabase
         .from("conversations")
         .update({ agreed_price: msg.offer_amount })
