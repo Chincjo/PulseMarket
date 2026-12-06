@@ -5,15 +5,20 @@
 // Milestone 25 — currency-aware, SAME formula as the database
 // (pm_fee_breakdown). NGN constants: flat 150, threshold 5000, cap 2000,
 // secure flat 100. For currency C with rate R = NGN per 1 unit of C:
-//   flat = max(1, round(150 / R)); threshold = max(1, round(5000 / R));
+//   flat = max(2, round(150 / R)); threshold = max(1, round(5000 / R));
 //   cap = max(1, ceil(2000 / R)); secureFlat = max(1, round(100 / R)).
 // Cash or price 0 → 0 / 0. Else service = price < threshold ? flat
 // : max(flat, min(round(price * 0.05), cap)) — Milestone 42 (B2):
 // the percent branch never drops below the flat fee, so $3–$9
-// foreign items pay the flat fee instead of $0. Secure =
+// foreign items pay the flat fee instead of $0. Milestone 43:
+// the flat fee minimum is 2, not 1 (Richard, 2026-12-06 — $2 is
+// the reasonable amount buyers will pay; $3 would cost more than
+// the item on the cheapest listings). NGN is unchanged: its flat
+// is ₦150, above the minimum. Secure =
 // round(price * 0.015) + secureFlat. A new user's grace period
 // waives the service fee only (see grace.js).
-// Check: USD @1450 → 1 / 3 / 2 / 1, so $100 held → service 2, secure 3.
+// Check: USD @1450 → 2 / 3 / 2 / 1, so $3 held → service 2, secure 1;
+// $100 held → service 2, secure 3. NGN @1 → 150 / 5000 / 2000 / 100.
 import { currencySymbol, ngnRateFor } from "./data";
 import { graceFeeWaived } from "./grace";
 
@@ -23,7 +28,7 @@ export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
     return { price: p, serviceFee: 0, secureFee: 0, total: p, method, currency };
   }
   const R = ngnRateFor(currency);
-  const flat = Math.max(1, Math.round(150 / R));
+  const flat = Math.max(2, Math.round(150 / R));
   const threshold = Math.max(1, Math.round(5000 / R));
   const cap = Math.max(1, Math.ceil(2000 / R));
   const secureFlat = Math.max(1, Math.round(100 / R));
@@ -72,7 +77,7 @@ export function formatNaira(n) {
 // cap / secure-flat amounts.
 export function feeLabels(currency = "NGN") {
   const R = ngnRateFor(currency);
-  const flat = Math.max(1, Math.round(150 / R));
+  const flat = Math.max(2, Math.round(150 / R));
   const threshold = Math.max(1, Math.round(5000 / R));
   const cap = Math.max(1, Math.ceil(2000 / R));
   const secureFlat = Math.max(1, Math.round(100 / R));
@@ -92,8 +97,8 @@ export const FEE_LABELS = feeLabels("NGN");
 // threshold, otherwise 5% capped (same rule as feeBreakdown).
 // Milestone 42 (B2): the flat label whenever the charged fee IS
 // the flat — under the threshold, or where 5% rounds below the
-// flat ($3–$19 at the USD rate). Before this the percent label
-// showed next to a flat fee on those prices. During a grace
+// flat ($3–$29 at the USD rate, flat 2 since Milestone 43). Before
+// this the percent label showed next to a flat fee on those prices. During a grace
 // window the fee is $0, so the label says so instead of showing
 // a 5% / flat label next to a zero amount. opts.serviceFeeWaived
 // works as in feeBreakdown (the Sell preview passes false).
@@ -104,7 +109,7 @@ export function serviceFeeLabel(price, currency = "NGN", opts = {}) {
     (opts.serviceFeeWaived === undefined && graceFeeWaived());
   if (waived) return "(no service fee — your free days)";
   const R = ngnRateFor(currency);
-  const flat = Math.max(1, Math.round(150 / R));
+  const flat = Math.max(2, Math.round(150 / R));
   const threshold = Math.max(1, Math.round(5000 / R));
   const p = Number(price) || 0;
   if (p < threshold || Math.round(p * 0.05) < flat) return labels.serviceFlat;
