@@ -26,6 +26,7 @@
 //     resolves it.
 import { supabase } from "./supabase";
 import { feeBreakdown, formatMoney } from "./fees";
+import { graceFeeWaived } from "./grace";
 import { fetchListing, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, updateListing } from "./listings";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
@@ -513,10 +514,17 @@ export async function createOrder({
     price = listing.price;
   }
   // Milestone 25: fees in the seller's (listing's) currency.
+  // Morning deep check 2026-12-07: record what the DEVICE judged
+  // the grace waiver to be, and pass it explicitly — the retry in
+  // the insert loop below needs to know which way to flip it.
+  // Passing it explicitly changes nothing: feeBreakdown reads the
+  // same cached row when the option is left out.
+  const deviceWaived = graceFeeWaived();
   const fees = feeBreakdown(
     price,
     paymentMethod === "cash" ? "cash" : "held",
-    listing.currency || "NGN"
+    listing.currency || "NGN",
+    { serviceFeeWaived: deviceWaived }
   );
   // The shipping zone is priced from the ship-to state — the parcel
   // goes where ship_to_state says, not where the buyer's university
@@ -579,6 +587,22 @@ export async function createOrder({
   // ensureSellerCode already does for seller codes. The
   // one-open-order-per-listing refusal is never retried — it means
   // someone else just reserved the item.
+  // Morning deep check 2026-12-07: the grace waiver is judged on
+  // the DEVICE clock (fees.js reads the cached grace row against
+  // Date.now()), while the server judges it on ITS clock
+  // (pm_grace_active in the order-insert trigger). A device clock
+  // set fast makes the app charge the service fee while the server
+  // waives it — the trigger then refuses the order with 'The fees
+  // on this order do not match the PulseMarket fee rules.' and a
+  // legit in-grace order becomes unplaceable until the clock is
+  // fixed. The server is the authority: on exactly that refusal,
+  // retry once with the fee waived. The retry can only ever charge
+  // LESS than the total shown at checkout (the waived fee is
+  // dropped), and if the server does not waive either, the retry
+  // fails the same way and the original error is thrown. The other
+  // direction is deliberately NOT retried: it would charge MORE
+  // than the total the buyer saw.
+  let feeRetried = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     orderRow.code = generateOrderCode();
     ({ data, error } = await supabase
@@ -587,6 +611,26 @@ export async function createOrder({
       .select()
       .single());
     if (!error) break;
+    if (
+      !feeRetried &&
+      !deviceWaived &&
+      paymentMethod !== "cash" &&
+      String(error.message || "").includes(
+        "The fees on this order do not match the PulseMarket fee rules."
+      )
+    ) {
+      feeRetried = true;
+      const waivedFees = feeBreakdown(
+        price,
+        paymentMethod === "cash" ? "cash" : "held",
+        listing.currency || "NGN",
+        { serviceFeeWaived: true }
+      );
+      orderRow.service_fee = waivedFees.serviceFee;
+      orderRow.secure_fee = waivedFees.secureFee;
+      orderRow.total = waivedFees.total + shippingFee;
+      continue;
+    }
     const isCodeCollision =
       error?.code === "23505" &&
       !String(error.message || "").includes(
@@ -1216,6 +1260,15 @@ export async function releaseOrder(orderId, user) {
       // sees their own row, so a retried release can still
       // re-notify the other side. A failed check still notifies
       // (a duplicate notice beats a missing one).
+      // Morning deep check 2026-12-07: the link check never works
+      // for a TEAM release — release notices go to the buyer and
+      // the seller, so the owner never has a row of their own and
+      // alreadyNotified is always false for an Admin manual
+      // release (or auto-release running on the owner's device).
+      // A security_log marker (same pattern as
+      // dispute_resolved_notified) is readable by the team, so
+      // it dedups the owner case; buyer/seller callers keep the
+      // link check, which works for them.
       let alreadyNotified = false;
       try {
         const { data: sent } = await supabase
@@ -1227,6 +1280,9 @@ export async function releaseOrder(orderId, user) {
         alreadyNotified = (sent || []).length > 0;
       } catch {
         // Fall through and notify.
+      }
+      if (!alreadyNotified) {
+        alreadyNotified = await hasReleaseNotice(order.id);
       }
       if (!alreadyNotified) {
         notifyUser(order.buyer_id, {
@@ -1243,9 +1299,39 @@ export async function releaseOrder(orderId, user) {
           link: `/order/${order.id}`,
           orderId: order.id,
         });
+        try {
+          await logSecurityEvent(
+            order.id,
+            user?.id,
+            "release_notified",
+            `Money released for order ${order.code} — release notices sent.`
+          );
+        } catch {
+          // Marker lost — a retry may re-notify. Benign.
+        }
       }
     }
     return releasedOrder;
+  }
+
+  // Morning deep check 2026-12-07: has a release notice already
+  // been recorded for this order? Best effort — a failed read is
+  // "no" (a duplicate notice beats a missing one). Only the team
+  // can read the security log, so this dedups owner-initiated
+  // releases; buyer/seller callers rely on the link check above.
+  async function hasReleaseNotice(orderId) {
+    try {
+      const { data } = await supabase
+        .from("security_log")
+        .select("id")
+        .eq("order_id", orderId)
+        .eq("action", "release_notified")
+        .like("detail", `%${order.code}%`)
+        .limit(1);
+      return (data || []).length > 0;
+    } catch {
+      return false;
+    }
   }
 }
 

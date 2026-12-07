@@ -55,7 +55,9 @@
 //    parties (kind 'dispute', link `/order/${order.id}`):
 //      openReturn:    title 'Return opened', body `A return was opened for order ${order.code}: ${reason}.`;
 //      resolveReturn: title 'Return resolved', body `The return for order ${order.code} was resolved (${fault} fault).`.
-//    Respects the disputes toggle (see below).
+//    Kind 'dispute' bypasses the recipient's prefs — the server
+//    sends it regardless (M39 §1), and Settings shows its toggle
+//    disabled, "always on".
 // 8. Boost ending — NO call site. "Boost ending soon" is derived on
 //    the Notifications page from listings.boosted_until, not a stored
 //    row. (A 'boost' kind exists for a future "boost bought"

@@ -524,15 +524,27 @@ export default function Checkout() {
       // price instead of charging the stale one. (Agreed deals are
       // safe: the M40 snapshot locks the agreed price, and
       // effectivePrice is min(agreed, listing).)
+      // Morning deep check 2026-12-07: that refusal also fired
+      // when a LIVE agreed deal protected the buyer — the seller
+      // raising the price after the bargain did not change what
+      // the buyer pays (createOrder re-reads the listing and the
+      // conversation and charges min(agreed, listing)), so the
+      // buyer was stopped and made to tap Reserve again for the
+      // same charge. Skip the refusal while a live deal exists,
+      // and still refresh the listing on screen so the total
+      // shown is the true one. Without a live deal, a moved price
+      // still refuses so the buyer sees the new total first.
       const freshRes = await fetchListingChecked(listingId);
       if (freshRes.failed) {
         throw new Error("Could not check the price — check your connection and try again.");
       }
       if (freshRes.row && freshRes.row.price !== listing.price) {
         setListing(freshRes.row);
-        throw new Error(
-          `The price changed to ${formatMoney(freshRes.row.price, listingCurrency)} — check the new total and try again.`
-        );
+        if (!agreedPriceLive(conv?.agreed_price, conv?.agreed_terms)) {
+          throw new Error(
+            `The price changed to ${formatMoney(freshRes.row.price, listingCurrency)} — check the new total and try again.`
+          );
+        }
       }
       const order = await createOrder({
         listing,

@@ -414,14 +414,15 @@ export async function fileDispute(orderId, { category, explanation, email }) {
   // Morning deep check 2026-12-05: the seller was never told a
   // dispute had frozen their money — they only found out by
   // opening the order or the admin panel. Tell them now.
-  // Night deep check 2026-12-06: kind 'dispute' does NOT bypass
-  // the recipient's prefs — insert_notification() (live, M39 §1)
-  // silently drops the notice when the seller turned "Return /
-  // dispute" off in Settings, so an opted-out seller never learns
-  // their money was frozen. The money is safe either way (the
-  // freeze still applies); whether dispute notices should be
-  // exempt from the prefs gate is a decision for Richard, not a
-  // silent change. notifyUser never throws.
+  // Morning deep check 2026-12-07: kind 'dispute' DOES bypass
+  // the recipient's prefs — live insert_notification() (M39 §1,
+  // carried forward in M44 §2) skips the prefs gate entirely
+  // for kind 'dispute', and Settings shows the toggle disabled
+  // ("always on"). The 2026-12-06 note claiming the opposite was
+  // wrong — it misread the `if p_kind <> 'dispute'` gate. So an
+  // opted-out seller still learns their money was frozen. The
+  // money is safe either way (the freeze still applies).
+  // notifyUser never throws.
   notifyUser(order.seller_id, {
     kind: "dispute",
     title: "A problem was reported",
@@ -685,12 +686,14 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // frozen only found out by re-opening the order, and the reporter
   // view never shows the resolution note. Tell both, the same way
   // fileDispute tells the seller and resolveReturn tells both.
-  // Night deep check 2026-12-06: kind 'dispute' follows the
-  // recipient's prefs (live insert_notification, M39 §1) — a party
-  // who turned "Return / dispute" off in Settings will NOT get
-  // this notice. The gate's open-dispute check still exempts the
-  // team, so a resolve notice passes even though the dispute is
-  // now closed. The note itself stays out of the message — it is
+  // Morning deep check 2026-12-07: kind 'dispute' bypasses the
+  // recipient's prefs (live insert_notification, M39 §1 — the
+  // prefs gate is skipped for kind 'dispute', and Settings shows
+  // the toggle disabled, "always on"). The 2026-12-06 note
+  // claiming a party who turned "Return / dispute" off would NOT
+  // get this notice was wrong. The gate's open-dispute check
+  // still exempts the team, so a resolve notice passes even
+  // though the dispute is now closed. The note itself stays out of the message — it is
   // the team's record, not the outcome. notifyUser never throws;
   // a failed order read just skips the notices.
   async function notifyResolved(orderId, ticketId) {
@@ -705,8 +708,9 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     // throw — notifyUser returns null on failure) so the marker
     // below is only written once the notices were actually
     // attempted. A failed attempt still counts as sent for the
-    // marker: re-notifying would not help (a prefs drop is
-    // deterministic — see the comment above).
+    // marker: kind 'dispute' bypasses the recipient's prefs, so
+    // there is no prefs drop to retry around — re-notifying would
+    // only double-notify.
     await Promise.allSettled([
       notifyUser(orderRow.buyer_id, {
         kind: "dispute",
@@ -800,6 +804,26 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
       // dispute; a failed check throws instead of guessing.
       if (await hasOtherOpenDispute(current.order_id)) {
         await refreezeOrder(current.order_id);
+      } else if (!(await hasResolutionNotice(current.order_id, current.ticket_id))) {
+        // Morning deep check 2026-12-07: the first resolve can
+        // die after unfreezing but before notifying (a crash in
+        // that window, or the log write above failing before it
+        // was made best-effort) — the dispute is resolved and
+        // the order unfrozen, but nobody was told. This retry
+        // tells both parties now. Only when no NEW dispute
+        // re-froze the order: the notice says the money is no
+        // longer frozen, which is false again after a re-freeze.
+        await notifyResolved(current.order_id, current.ticket_id);
+        try {
+          await logSecurityEvent(
+            current.order_id,
+            user.id,
+            "dispute_resolved_notified",
+            `Dispute ${current.ticket_id} resolved — resolution notices sent.`
+          );
+        } catch {
+          // Marker lost — a further retry may re-notify. Benign.
+        }
       }
     }
     return current;
@@ -872,6 +896,22 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
           // resolved. Re-freeze only on a CONFIRMED open dispute.
           if (await hasOtherOpenDispute(again.order_id)) {
             await refreezeOrder(again.order_id);
+          } else if (!(await hasResolutionNotice(again.order_id, again.ticket_id))) {
+            // Morning deep check 2026-12-07: same gap as the
+            // fresh-call branch — the first resolve died after
+            // unfreezing but before notifying. Tell both parties
+            // now, only when no NEW dispute re-froze the order.
+            await notifyResolved(again.order_id, again.ticket_id);
+            try {
+              await logSecurityEvent(
+                again.order_id,
+                user.id,
+                "dispute_resolved_notified",
+                `Dispute ${again.ticket_id} resolved — resolution notices sent.`
+              );
+            } catch {
+              // Marker lost — a further retry may re-notify. Benign.
+            }
           }
         }
         return again;
@@ -888,12 +928,24 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   // 2026-12-01: unfreezeUnlessNewDispute also re-checks AFTER the
   // update and re-freezes if one appeared in that window.)
   await unfreezeUnlessNewDispute(data.order_id);
-  await logSecurityEvent(
-    data.order_id,
-    user.id,
-    "dispute_resolved",
-    `Dispute ${data.ticket_id} resolved — ${note}`
-  );
+  // Morning deep check 2026-12-07: this log write used to run
+  // bare — a failed write threw BEFORE notifyResolved below, so
+  // the dispute was resolved and the order unfrozen but nobody
+  // was told, and a retried resolve then assumed "not frozen
+  // means the first resolve ran to completion". Best effort now:
+  // the resolve itself is done, so a lost log row must not skip
+  // the notices (and the retry branches below cover a crash in
+  // the same window).
+  try {
+    await logSecurityEvent(
+      data.order_id,
+      user.id,
+      "dispute_resolved",
+      `Dispute ${data.ticket_id} resolved — ${note}`
+    );
+  } catch {
+    // Log lost — the resolve and the notices below still run.
+  }
   await notifyResolved(data.order_id, data.ticket_id);
   // Night deep check 2026-12-06: record that the notices went out,
   // so a retried resolve (or a second admin) does not send them

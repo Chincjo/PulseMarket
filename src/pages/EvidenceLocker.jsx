@@ -749,7 +749,14 @@ export default function EvidenceLocker() {
                 </ul>
               </section>
             )}
-            {hasMoreOrders || hasMoreEvidence ? (
+            {/* Morning deep check 2026-12-07: the button used to
+                show whenever a "more" flag was set, but
+                loadMoreOrders skips a page whose list is empty —
+                so after deleting every visible recording while
+                more evidence waited, the button did nothing when
+                tapped. Only offer it for a list that has rows to
+                page from. */}
+            {(hasMoreOrders && orders.length > 0) || (hasMoreEvidence && evidence.length > 0) ? (
               <div className="pt-1 text-center">
                 {hasMoreOrders ? (
                   <p className="text-xs text-neutral-500">Showing the first {orders.length} orders.</p>
