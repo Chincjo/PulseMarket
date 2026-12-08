@@ -517,6 +517,23 @@ export default function Notifications() {
                     </span>
                   )}
                   <span className="mt-1 block text-xs text-neutral-400">
+                    {/* M47 — show who the notice came from, so a notice from the
+                    other party cannot pass as a PulseMarket notice. The server
+                    now refuses forged system-semantics notices; this label is
+                    the visible half. sender_id comes back from
+                    fetchNotifications (select "*"). 'system' is team-only
+                    by the server, so it is always PulseMarket. Note: a
+                    genuine team notice of another kind (for example the
+                    team's 'Money held') reads 'From the other party'
+                    here, because the team is identified by email, not
+                    by a user id this page knows — a server-stamped
+                    team flag would be needed to label those exactly. */}
+                    {item.sender_id === user?.id
+                      ? "From you"
+                      : !item.sender_id || item.kind === "system"
+                        ? "From PulseMarket"
+                        : "From the other party"}
+                    {" · "}
                     {timeAgo(item.created_at)}
                     {item.link ? " · Tap to open" : ""}
                   </span>
