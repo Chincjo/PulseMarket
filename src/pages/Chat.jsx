@@ -41,6 +41,12 @@ export default function Chat({ verification }) {
   // Poll guard: one load at a time, and none while the tab is hidden —
   // a slow fetch used to stack overlapping 20s polls.
   const loadRunning = useRef(false);
+  // Morning deep check 2026-12-08: a generation token for load()
+  // (same fix as ChatThread) — the 15s ceiling used to free
+  // loadRunning for a NEWER load's guard too, so polls stacked.
+  // Each load takes the next number; only the current generation
+  // may clear the guard or trip the retry note.
+  const loadGenRef = useRef(0);
   // How many pages are currently shown. The 20s poll re-fetches this
   // many pages so a user who tapped "Load more" does not lose the
   // older chats on the next refresh.
@@ -111,6 +117,10 @@ export default function Chat({ verification }) {
     async function load() {
       if (loadRunning.current) return;
       loadRunning.current = true;
+      // Morning deep check 2026-12-08: this load's generation —
+      // only the current generation may clear the guard (see
+      // loadGenRef above).
+      const gen = ++loadGenRef.current;
       // Night deep check 2026-12-04: ~15s ceiling (ChatThread's
       // pattern) — a hung first fetch used to hold loadRunning for
       // ever, so every later poll returned early and "Loading your
@@ -120,7 +130,7 @@ export default function Chat({ verification }) {
       // late fetch still heals the page (the success path below
       // clears loadFailed / the refresh error).
       const loadTimer = setTimeout(() => {
-        if (!cancelled) {
+        if (!cancelled && gen === loadGenRef.current) {
           loadRunning.current = false;
           if (!hasLoadedOnce.current) {
             setConversations([]);
@@ -199,7 +209,10 @@ export default function Chat({ verification }) {
         }
       } finally {
         clearTimeout(loadTimer);
-        loadRunning.current = false;
+        // Morning deep check 2026-12-08: only the current
+        // generation clears the guard — a hung load's finally
+        // used to free a newer load's guard, stacking polls.
+        if (gen === loadGenRef.current) loadRunning.current = false;
       }
     }
     load();

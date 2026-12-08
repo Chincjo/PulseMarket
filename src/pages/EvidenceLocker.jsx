@@ -74,6 +74,11 @@ function timeAgo(iso) {
 // plain reason when not.
 function EvidenceItem({ item, onDeleted, showOrderLink }) {
   const [deleting, setDeleting] = useState(false);
+  // Morning deep check 2026-12-08: a synchronous ref guard — the
+  // state-only guard let two clicks landing before the re-render
+  // both pass and fire deleteEvidence twice (same pattern as the
+  // other handlers in this file).
+  const deletingRef = useRef(false);
   const [error, setError] = useState("");
   // Milestone 20 (M-6): the evidence-media bucket goes private, so
   // the stored public URL is swapped for a short-lived signed URL
@@ -85,8 +90,9 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
     // Entry guard: the button only disables after a re-render, so
     // a fast double-click fired deleteEvidence twice (the second
     // click lands after the confirm dialog closes).
-    if (deleting) return;
+    if (deleting || deletingRef.current) return;
     if (!window.confirm("Delete this evidence? This cannot be undone.")) return;
+    deletingRef.current = true;
     setError("");
     setDeleting(true);
     try {
@@ -95,6 +101,7 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
     } catch (err) {
       setError(err?.message || "Could not delete this evidence.");
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   }
@@ -449,6 +456,13 @@ export default function EvidenceLocker() {
   // or evidence on older orders never renders.
   const [hasMoreEvidence, setHasMoreEvidence] = useState(false);
   const [evidence, setEvidence] = useState([]);
+  // Night deep check 2026-12-07: the paging cursor for evidence.
+  // loadMoreOrders used to page from the last VISIBLE row, so after
+  // deleting every visible recording while more waited, there was
+  // no cursor left and the Load-more button hid — the remaining
+  // evidence became unreachable from this page. The ref is set
+  // when a page lands and deletion never touches it.
+  const lastEvidenceCursorRef = useRef(null);
   const [titles, setTitles] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -506,6 +520,10 @@ export default function EvidenceLocker() {
       setHasMoreOrders(myOrders.rows?.hasMore === true);
       setEvidence(myEvidence.rows || []);
       setHasMoreEvidence(myEvidence.rows?.hasMore === true);
+      if ((myEvidence.rows || []).length > 0) {
+        lastEvidenceCursorRef.current =
+          myEvidence.rows[myEvidence.rows.length - 1].created_at;
+      }
       // Item titles, in ONE query — the old code fetched one listing
       // per order (N+1), which made the locker crawl with many orders.
       const listingIds = [...new Set((myOrders.rows || []).map((o) => o.listing_id).filter(Boolean))];
@@ -571,8 +589,13 @@ export default function EvidenceLocker() {
           }));
         }
       }
-      if (hasMoreEvidence && evidence.length > 0) {
-        const lastEvidence = evidence[evidence.length - 1];
+      // Night deep check 2026-12-07: page from the cursor ref,
+      // not the last visible row — after deleting every visible
+      // recording while more waited, the list is empty and there
+      // is no visible row to page from, but the cursor still
+      // points at the oldest row that ever landed.
+      if (hasMoreEvidence && lastEvidenceCursorRef.current) {
+        const lastEvidence = { created_at: lastEvidenceCursorRef.current };
         // Night deep check 2026-12-01: same checked read as load()
         // above — the unchecked version returned [] on error, so a
         // failed page silently stopped paging with no error.
@@ -584,6 +607,9 @@ export default function EvidenceLocker() {
           const seen = new Set(prev.map((r) => r.id));
           return [...prev, ...(rows || []).filter((r) => !seen.has(r.id))];
         });
+        if ((rows || []).length > 0) {
+          lastEvidenceCursorRef.current = rows[rows.length - 1].created_at;
+        }
         setHasMoreEvidence(rows?.hasMore === true);
       }
     } catch (err) {
@@ -755,8 +781,12 @@ export default function EvidenceLocker() {
                 so after deleting every visible recording while
                 more evidence waited, the button did nothing when
                 tapped. Only offer it for a list that has rows to
-                page from. */}
-            {(hasMoreOrders && orders.length > 0) || (hasMoreEvidence && evidence.length > 0) ? (
+                page from. Night deep check 2026-12-07: the
+                evidence side no longer needs visible rows —
+                loadMoreOrders now pages from a cursor ref that
+                deletion never clears, so the button stays while
+                more evidence waits even when the list is empty. */}
+            {(hasMoreOrders && orders.length > 0) || hasMoreEvidence ? (
               <div className="pt-1 text-center">
                 {hasMoreOrders ? (
                   <p className="text-xs text-neutral-500">Showing the first {orders.length} orders.</p>

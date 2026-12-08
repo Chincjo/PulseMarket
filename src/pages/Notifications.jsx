@@ -7,10 +7,10 @@
 //     releases in Xh unless you confirm or dispute"), with reminder
 //     copy that changes as the deadline approaches (12h / 24h / 47h
 //     elapsed);
-//   - open returns: shown only when the disputes notification toggle
-//     is on (Settings -> Notifications). When it is off and returns
-//     are open, the page says so plainly instead of hiding them
-//     silently;
+//   - open returns: always shown — return and dispute notices
+//     always land (the Settings dispute toggle is disabled,
+//     "always on"), so no device copy of the settings may hide
+//     them;
 //   - listings whose boost ends within 24h: "Boost ending soon".
 //     There is no settings toggle for boosts, so this always shows.
 //   - the checkpoints and ratings toggles have no derived section on
@@ -21,9 +21,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { fetchMyOrdersChecked } from "../lib/orders";
+import { fetchAttentionOrdersChecked } from "../lib/orders";
 import { fetchMyListingsChecked } from "../lib/listings";
-import { getSettings } from "../lib/store";
 import { formatMoney } from "../lib/fees";
 import { OWNER_EMAIL } from "../lib/payments";
 import { autoReleaseDue } from "../lib/autoRelease";
@@ -110,9 +109,12 @@ export default function Notifications() {
   // after a re-render, so two taps in the same tick both fired.
   const markAllRef = useRef(false);
 
-  const settings = getSettings();
-  const disputesOn = settings?.notifications?.disputes !== false;
-
+  // Night deep check 2026-12-07: the open-return cards below used
+  // to hide when this device's copy of the settings had disputes
+  // off — with a dead-end hint to "turn it back on in Settings",
+  // where the dispute toggle is disabled ("always on"). Return and
+  // dispute notices always land, so the derived cards show
+  // regardless of the device copy.
   const load = useCallback(async () => {
     if (!user) {
       setLoading(false);
@@ -130,7 +132,12 @@ export default function Notifications() {
       // failed list keeps what was already on screen.
       const [notesRes, ordersRes, listingsRes] = await Promise.all([
         fetchNotificationsChecked(user.id),
-        fetchMyOrdersChecked(user.id),
+        // Morning deep check 2026-12-08: only the orders that can
+        // produce an attention card (delivered / frozen / return
+        // open) — the old fetchMyOrdersChecked read capped at the
+        // newest 200 rows, so an attention order past the cap lost
+        // its card.
+        fetchAttentionOrdersChecked(user.id),
         fetchMyListingsChecked(user.id),
       ]);
       let anyFailed = false;
@@ -310,7 +317,7 @@ export default function Notifications() {
   const attentionCount =
     deliveredOrders.length +
     frozenOrders.length +
-    (disputesOn ? openReturns.length : 0) +
+    openReturns.length +
     boostsEndingSoon.length;
 
   return (
@@ -410,25 +417,24 @@ export default function Notifications() {
             </div>
           ))}
 
-          {disputesOn &&
-            openReturns.map((order) => (
-              <div
-                key={`return-${order.id}`}
-                className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
-              >
-                <p className="text-sm font-bold">Return open — order {order.code}</p>
-                <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
-                  {order.return_reason || "A return is open for this order."} The
-                  PulseMarket team resolves it after looking at the evidence —
-                  the 48-hour auto-release is paused until then.
-                </p>
-                <p className="mt-2 text-sm">
-                  <Link to={`/order/${order.id}`} className="font-semibold text-brown underline">
-                    Open order {order.code}
-                  </Link>
-                </p>
-              </div>
-            ))}
+          {openReturns.map((order) => (
+            <div
+              key={`return-${order.id}`}
+              className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
+            >
+              <p className="text-sm font-bold">Return open — order {order.code}</p>
+              <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
+                {order.return_reason || "A return is open for this order."} The
+                PulseMarket team resolves it after looking at the evidence —
+                the 48-hour auto-release is paused until then.
+              </p>
+              <p className="mt-2 text-sm">
+                <Link to={`/order/${order.id}`} className="font-semibold text-brown underline">
+                  Open order {order.code}
+                </Link>
+              </p>
+            </div>
+          ))}
 
           {boostsEndingSoon.map((listing) => {
             const hoursLeft = Math.max(
@@ -457,15 +463,6 @@ export default function Notifications() {
             );
           })}
         </section>
-      )}
-
-      {!disputesOn && openReturns.length > 0 && (
-        <p className="rounded-xl border border-neutral-200 px-3 py-2 text-sm text-neutral-500 dark:border-neutral-800">
-          Return updates are turned off in Settings, so {openReturns.length} open
-          return{openReturns.length === 1 ? " is" : "s are"} hidden here. Turn
-          dispute notifications back on in Settings to see{" "}
-          {openReturns.length === 1 ? "it" : "them"}.
-        </p>
       )}
 
       {/* ---- Stored notifications ---- */}

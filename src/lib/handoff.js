@@ -500,7 +500,12 @@ export async function unlockHandoff(orderId) {
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
-  if (!order.handoff_locked && !(order.code_attempts || 0)) return order;
+  // Morning deep check 2026-12-08: the full order row carries the
+  // buyer-only delivery PIN — strip it here like every other
+  // handoff path does (orders.js states the PIN never sits in team
+  // page state). The owner can already read full rows through
+  // admin fetches, so this is page-state hygiene, not a leak.
+  if (!order.handoff_locked && !(order.code_attempts || 0)) return stripDeliveryPin(order);
   const updated = await updateOrder(orderId, {
     handoff_locked: false,
     code_attempts: 0,
@@ -511,7 +516,7 @@ export async function unlockHandoff(orderId) {
     "handoff_unlocked",
     `Handoff unlocked by the PulseMarket team for order ${order.code} — the buyer can try the seller code again.`
   );
-  return updated;
+  return stripDeliveryPin(updated);
 }
 
 // Team-only read: every order whose handoff is locked, for /admin.

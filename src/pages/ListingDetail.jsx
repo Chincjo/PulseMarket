@@ -42,6 +42,11 @@ export default function ListingDetail() {
   const [showBoost, setShowBoost] = useState(false);
   const [boosting, setBoosting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Night deep check 2026-12-07: the two-tap delete confirm used
+  // to stay armed for ever — a stray first tap hours ago made the
+  // next tap delete with no confirm at all. The timer below
+  // disarms it after ~5 seconds; opening Edit disarms it too.
+  const confirmDeleteTimerRef = useRef(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [chatting, setChatting] = useState(false);
@@ -132,6 +137,19 @@ export default function ListingDetail() {
       cancelled = true;
     };
   }, [listing?.seller_id]);
+
+  async function buyItem() {
+    // Night deep check 2026-12-07: Buy had no sign-in check —
+    // Chat and Save on this page do — so a signed-out tap rode
+    // to Checkout only to be turned back there. Same signinNote
+    // pattern, before navigating. Checkout still gates
+    // verification itself.
+    if (!user) {
+      setSigninNote("Sign in to buy this item.");
+      return;
+    }
+    navigate(`/checkout/${listing.id}`);
+  }
 
   async function chatSeller() {
     // Morning deep check 2026-12-01 (m14): a signed-out tap used
@@ -396,7 +414,13 @@ export default function ListingDetail() {
   async function doDelete() {
     if (!confirmDelete) {
       setConfirmDelete(true);
+      if (confirmDeleteTimerRef.current) clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = setTimeout(() => setConfirmDelete(false), 5000);
       return;
+    }
+    if (confirmDeleteTimerRef.current) {
+      clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
     }
     // No busy guard before: rapid taps after confirming fired delete
     // twice, and the second call's error replaced the navigation.
@@ -680,7 +704,7 @@ export default function ListingDetail() {
             {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
           </button>
           <PrimaryButton
-            onClick={() => navigate(`/checkout/${listing.id}`)}
+            onClick={buyItem}
             disabled={hiddenByState}
             className="w-full py-3 text-base"
           >
@@ -738,7 +762,21 @@ export default function ListingDetail() {
             />
           ) : (
             <div className="flex flex-wrap gap-2">
-              <GhostButton onClick={() => setEditing(true)}>Edit</GhostButton>
+              <GhostButton
+                onClick={() => {
+                  // Night deep check 2026-12-07: opening Edit
+                  // disarms the delete confirm — the armed "Tap
+                  // again" must not survive into the edit form.
+                  if (confirmDeleteTimerRef.current) {
+                    clearTimeout(confirmDeleteTimerRef.current);
+                    confirmDeleteTimerRef.current = null;
+                  }
+                  setConfirmDelete(false);
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </GhostButton>
               <GhostButton onClick={doDuplicate} disabled={duplicating}>
                 {duplicating ? "Duplicating…" : "Duplicate"}
               </GhostButton>

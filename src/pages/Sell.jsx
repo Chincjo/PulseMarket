@@ -461,8 +461,12 @@ export default function Sell({ verification }) {
               to render for any price above 0 — including above the
               cap missingFor enforces, so the box showed fees for a
               price the form then refused. Hide it over the cap and
-              say so inline instead. */}
-          {price && Number(price) > 0 && Math.round(Number(price) || 0) <= maxPriceFor(currency) ? (
+              say so inline instead. Night deep check 2026-12-07:
+              a decimal price (8500.6) passed this gate too — the box
+              showed a total for a price the form refuses (whole
+              digits only, same rule as missingFor). Whole digits
+              only, here as well. */}
+          {price && /^\d+$/.test(String(price).trim()) && Number(price) > 0 && Math.round(Number(price) || 0) <= maxPriceFor(currency) ? (
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">What the buyer pays</p>
               <p className="mt-1 flex justify-between"><span>Item price</span><span>{formatMoney(fees.price, currency)}</span></p>

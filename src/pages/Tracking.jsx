@@ -63,6 +63,21 @@ function copyText(text, done) {
   }
 }
 
+// Morning deep check 2026-12-08: a read with a ~15s ceiling —
+// money/state actions in run() below used to await with no
+// ceiling, so a hung connection left the button on its busy label
+// and the busyRef guard held until reload, and the user could not
+// tell whether the money had moved. The timer is cleared once the
+// action settles either way. Proof uploads carry photos, so that
+// action passes a longer ceiling (see the run("proof") call).
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 // Read a camera / file input into a data URL for preview + upload.
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -317,7 +332,7 @@ export default function Tracking() {
     "reject-return": "Return rejected — the order carries on as normal.",
   };
 
-  async function run(action, fn, onDone) {
+  async function run(action, fn, onDone, ms = 15000) {
     // Entry guard: `busy` only disables the buttons AFTER a
     // re-render, so two taps in the same tick (or two different
     // buttons) both used to fire the same money action twice.
@@ -327,7 +342,13 @@ export default function Tracking() {
     setNotice("");
     setBusy(action);
     try {
-      const result = await fn();
+      // Morning deep check 2026-12-08: money actions used to await
+      // with no ceiling — a hung connection left the button on its
+      // busy label and the guard held until reload, and the user
+      // could not tell whether the money had moved. The ceiling
+      // frees the page; the catch below re-reads the order first,
+      // so a retry cannot apply an action that already landed.
+      const result = await withTimeout(fn(), ms);
       if (result?.order) setOrder(result.order);
       if (result?.reason) setNotice(result.reason);
       else if (result?.note) setNotice(result.note);
@@ -349,7 +370,20 @@ export default function Tracking() {
         );
       }
     } catch (err) {
-      setError(err?.message || "Something went wrong. Please try again.");
+      // Morning deep check 2026-12-08: on a timeout the action
+      // may still have landed server-side — re-read the order
+      // before the user can retry, and say so, instead of a
+      // bare connection error that invites a double apply.
+      if (err?.message === "Timed out") {
+        const refreshFailed = await load();
+        setError(
+          refreshFailed
+            ? "The connection timed out — check your connection and reload before trying again."
+            : "The connection timed out — the page refreshed to the latest status. Check it before trying again."
+        );
+      } else {
+        setError(err?.message || "Something went wrong. Please try again.");
+      }
     } finally {
       busyRef.current = "";
       setBusy("");
@@ -504,7 +538,11 @@ export default function Tracking() {
   if (checkpoints.some((c) => c.status === "delivered") || delivered) progressIndex = 4;
 
   const showProofForm = isSeller && order.status === "held" && order.delivery_method === "shipping" && !order.frozen;
-  const showCheckpointForm = isSeller && ["shipped", "delivered"].includes(order.status) && !order.frozen;
+  // Night deep check 2026-12-07: checkpoints stop at "shipped" —
+  // the form used to show on a delivered order too, so a seller
+  // could keep adding stops after delivery was confirmed. The
+  // delivery itself is the last stop.
+  const showCheckpointForm = isSeller && order.status === "shipped" && !order.frozen;
   // The seller enters the rider's name and phone for a same-city
   // shipping order, only while the money is held or the order has
   // shipped. Same-city is the location comparison above — the
@@ -780,7 +818,12 @@ export default function Tracking() {
       )}
 
       {/* ---- Confirm delivery with PIN (buyer) ---- */}
-      {isBuyer && order.status === "shipped" && !order.frozen && (
+      {/* Night deep check 2026-12-07: an open return hides this
+          section (OrderDetail's pattern) — confirmDelivery refuses
+          it in the lib, so showing the button was a wasted tap and
+          a refused error. The Return-open section below is the
+          team's job now. */}
+      {isBuyer && order.status === "shipped" && !order.frozen && order.return_status !== "opened" && (
         <section className="space-y-2 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Confirm delivery with PIN</h2>
           <p className="text-sm text-neutral-500">
@@ -988,7 +1031,11 @@ export default function Tracking() {
                       setWaybillPhoto(null);
                       setReceiptPhoto(null);
                       setDriverPhone("");
-                    }
+                    },
+                    // Morning deep check 2026-12-08: proof uploads
+                    // carry photos — a slow connection needs longer
+                    // than the 15s default before the page gives up.
+                    60000
                   );
                 }}
               >
@@ -1008,6 +1055,14 @@ export default function Tracking() {
               </p>
               {["shipped", "delivered"].includes(order.status) &&
                 !order.shipping_advance_released &&
+                !order.frozen &&
+                // Night deep check 2026-12-07: no advance retry
+                // while a return is open — retryShippingAdvance
+                // refuses it in the lib, so showing the button was
+                // a wasted tap and a refused error. A frozen order
+                // (dispute open) is the same: the team resolves it
+                // first.
+                order.return_status !== "opened" &&
                 order.waybill_number &&
                 order.receipt_photo && (
                   <div className="mt-3">
@@ -1187,18 +1242,12 @@ export default function Tracking() {
           )}
           {isOwner && (
             <div className="mt-3 flex flex-col gap-2">
-              <PrimaryButton
-                disabled={busy !== ""}
-                onClick={() => run("resolve-seller", () => resolveReturn(order.id, { fault: "seller", attested: returnAttested }))}
-              >
-                {busy === "resolve-seller" ? "Resolving…" : "Resolve — seller fault (full refund to buyer)"}
-              </PrimaryButton>
-              <PrimaryButton
-                disabled={busy !== ""}
-                onClick={() => run("resolve-buyer", () => resolveReturn(order.id, { fault: "buyer", attested: returnAttested }))}
-              >
-                {busy === "resolve-buyer" ? "Resolving…" : "Resolve — buyer fault (item price only)"}
-              </PrimaryButton>
+              {/* Night deep check 2026-12-07: the attestation
+                  checkbox used to sit BELOW the resolve buttons
+                  it modifies — a team member resolving without
+                  scrolling would miss that the refund needs a
+                  verified return photo or this tick. It sits above
+                  them now. */}
               <label className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -1210,6 +1259,47 @@ export default function Tracking() {
                   I have seen the item come back myself (no return photo on file) — resolving without a verified return photo.
                 </span>
               </label>
+              <PrimaryButton
+                disabled={busy !== ""}
+                onClick={() => {
+                  // Night deep check 2026-12-07: resolving a return
+                  // moves money and cannot be undone — it used to
+                  // fire on one tap with no confirm (Admin's
+                  // handleRefundHeld pattern). Name the order, the
+                  // fault and the exact refund before it runs.
+                  if (
+                    !window.confirm(
+                      `Resolve order ${order.code} as seller fault? The buyer gets the full total back (${formatMoney(
+                        order.total,
+                        order.currency
+                      )}). This cannot be undone.`
+                    )
+                  ) {
+                    return;
+                  }
+                  run("resolve-seller", () => resolveReturn(order.id, { fault: "seller", attested: returnAttested }));
+                }}
+              >
+                {busy === "resolve-seller" ? "Resolving…" : "Resolve — seller fault (full refund to buyer)"}
+              </PrimaryButton>
+              <PrimaryButton
+                disabled={busy !== ""}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `Resolve order ${order.code} as buyer fault? The buyer gets the item price only (${formatMoney(
+                        order.item_price,
+                        order.currency
+                      )}) — the shipping and fees stay with PulseMarket. This cannot be undone.`
+                    )
+                  ) {
+                    return;
+                  }
+                  run("resolve-buyer", () => resolveReturn(order.id, { fault: "buyer", attested: returnAttested }));
+                }}
+              >
+                {busy === "resolve-buyer" ? "Resolving…" : "Resolve — buyer fault (item price only)"}
+              </PrimaryButton>
               <GhostButton
                 disabled={busy !== ""}
                 onClick={() => run("reject-return", () => rejectReturn(order.id))}

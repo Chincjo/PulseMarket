@@ -17,7 +17,7 @@
 // (Home only mounts it after a successful "no row" read).
 // The secure fee (the payment cost) still applies during the
 // free days — only the service fee is waived.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   GRACE_BOXES,
   graceCurrencyFor,
@@ -31,22 +31,34 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
   const [savingId, setSavingId] = useState(null);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(null);
+  // Night deep check 2026-12-07: `savingId` is state, so two
+  // same-tick taps both passed the `savingId || picked` guard and
+  // both called saveGraceChoice — the second insert hit the
+  // user_id primary key and reported failure though the first
+  // insert had succeeded, and every retry failed the same way on
+  // an irreversible one-pick-ever choice. The ref is set
+  // synchronously, so the second tap is refused at once.
+  const savingRef = useRef(false);
 
   const currency = graceCurrencyFor(verification);
   const threshold = graceThresholdFor(currency);
   const thresholdLabel = formatMoney(threshold, currency);
 
   async function pick(box) {
-    if (savingId || picked) return;
+    if (savingRef.current || savingId || picked) return;
+    savingRef.current = true;
     setError("");
     setSavingId(box.id);
     const saved = await saveGraceChoice(user?.id, box.id);
     setSavingId(null);
+    savingRef.current = false;
     if (saved.error || !saved.row) {
       setError(saved.error || "Could not save your pick — check your connection and try again.");
       return;
     }
-    setPicked(box);
+    // The saved row is the truth: if a second device picked at the
+    // same moment, the row holds the winning box, not this tap.
+    setPicked(GRACE_BOXES.find((b) => b.id === saved.row.box) || box);
   }
 
   return (

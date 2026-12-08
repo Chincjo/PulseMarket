@@ -50,6 +50,20 @@ function copyText(text, done) {
   }
 }
 
+// Morning deep check 2026-12-08: a read with a ~15s ceiling —
+// money actions in run() below used to await with no ceiling, so
+// a hung connection left the button on its busy label and the
+// busyRef guard held until reload, and the user could not tell
+// whether the money had moved. The timer is cleared once the
+// action settles either way.
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export default function OrderDetail() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -185,7 +199,14 @@ export default function OrderDetail() {
     setNotice("");
     setBusy(action);
     try {
-      const updated = await fn();
+      // Morning deep check 2026-12-08: money actions used to await
+      // with no ceiling — a hung connection left the button on its
+      // busy label and the guard held until reload, and the user
+      // could not tell whether the money had moved. The ~15s
+      // ceiling frees the page; the catch below re-reads the
+      // order first, so a retry cannot apply an action that
+      // already landed.
+      const updated = await withTimeout(fn());
       setOrder(updated);
       // Morning deep check 2026-12-01 (m9): every money action
       // used to end with the same generic "Done." and the screen
@@ -217,7 +238,20 @@ export default function OrderDetail() {
         );
       }
     } catch (err) {
-      setError(err?.message || "Something went wrong. Please try again.");
+      // Morning deep check 2026-12-08: on a timeout the action
+      // may still have landed server-side — re-read the order
+      // before the user can retry, and say so, instead of a
+      // bare connection error that invites a double apply.
+      if (err?.message === "Timed out") {
+        const refreshFailed = await load(true);
+        setError(
+          refreshFailed
+            ? "The connection timed out — check your connection and reload before trying again."
+            : "The connection timed out — the page refreshed to the latest status. Check it before trying again."
+        );
+      } else {
+        setError(err?.message || "Something went wrong. Please try again.");
+      }
     } finally {
       busyRef.current = "";
       setBusy("");

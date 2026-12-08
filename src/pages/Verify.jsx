@@ -178,12 +178,20 @@ export default function Verify({ onVerified, initialVerification }) {
   // The shared `error` state only renders in the create-account
   // branch, so sign-out has its own.
   const [signOutError, setSignOutError] = useState("");
+  // Night deep check 2026-12-07: no double-tap guard — two taps
+  // fired signOut() twice. Profile's signOutRef pattern: a
+  // synchronous ref, so the second tap in the same tick is refused.
+  const signOutRef = useRef(false);
   async function handleSignOut() {
+    if (signOutRef.current) return;
+    signOutRef.current = true;
     setSignOutError("");
     try {
       await signOut();
     } catch {
       setSignOutError("Could not sign you out — check your connection and try again.");
+    } finally {
+      signOutRef.current = false;
     }
   }
   // Morning deep check 2026-12-02: synchronous in-flight guard for
@@ -568,8 +576,13 @@ export default function Verify({ onVerified, initialVerification }) {
         onVerified?.(rec);
         return;
       }
-      const isResubmit =
-        serverStatus === "rejected" || (!serverRow && savedForUser?.status === "rejected");
+      // Morning deep check 2026-12-08: a rejected DEVICE copy with
+      // no server row is NOT a re-submit — the resubmit RPC has no
+      // row to update and fails every time, looping the user on
+      // the same error with no path to a fresh submit. Only a
+      // rejected SERVER row re-submits; without one this is a
+      // first submit (saveVerificationRow below).
+      const isResubmit = serverStatus === "rejected";
       const keptCode = serverRow?.inviteCode || savedForUser?.inviteCode || null;
       const inviteCode =
         isResubmit && keptCode ? keptCode : generateInviteCode();
@@ -580,12 +593,22 @@ export default function Verify({ onVerified, initialVerification }) {
       }
       const referredBy = isResubmit
         ? savedForUser?.referredBy || null
-        : /^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral)
-          ? cleanReferral
-          : null;
+        : // Morning deep check 2026-12-08: the rescued case above
+          // (rejected device copy, no server row) is a first submit
+          // by the RPC's lights, but the student already submitted
+          // once — keep whoever invited them, as a re-submit does.
+          (!serverRow && savedForUser?.status === "rejected" && savedForUser?.referredBy) ||
+          (/^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral) ? cleanReferral : null);
       let photoPaths;
       try {
-        photoPaths = await uploadFaceVerificationPhotos(user.id, selfieFile, govIdFile);
+        // Morning deep check 2026-12-08: the upload used to await
+        // with no ceiling — a hung connection left the user on
+        // "Submitting…" until reload. Photos need longer than the
+        // 15s default on a slow connection.
+        photoPaths = await withTimeout(
+          uploadFaceVerificationPhotos(user.id, selfieFile, govIdFile),
+          60000
+        );
       } catch {
         setFormError("Your photos could not be uploaded. Please check your connection and try again.");
         return;
@@ -604,8 +627,24 @@ export default function Verify({ onVerified, initialVerification }) {
           // the NEW resubmit_face_verification RPC — the student
           // resubmit_verification RPC cannot be redefined and only
           // knows ID front/back photos.
-          await resubmitFaceVerification(photoPaths.facePath, photoPaths.govIdPath);
+          // Morning deep check 2026-12-08: the re-submit used to
+          // await with no ceiling — a hung connection left the
+          // user on "Submitting…" until reload.
+          await withTimeout(resubmitFaceVerification(photoPaths.facePath, photoPaths.govIdPath));
         } catch (err) {
+          // Morning deep check 2026-12-08: on a timeout the
+          // re-submit may have landed — check the server row
+          // before removing the photos it may now reference.
+          if (err?.message === "Timed out") {
+            const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
+            if (!check.failed && check.row?.status === "pending review") {
+              saveVerification(rec);
+              setSaved(rec);
+              onVerified?.(rec);
+              navigate("/");
+              return;
+            }
+          }
           await removeVerificationIdPhotos(
             [photoPaths.facePath, photoPaths.govIdPath].filter(Boolean)
           );
@@ -623,10 +662,21 @@ export default function Verify({ onVerified, initialVerification }) {
         return;
       }
       let savedToServer = false;
+      let saveTimedOut = false;
       try {
-        savedToServer = await saveVerificationRow(user.id, rec);
-      } catch {
+        // Morning deep check 2026-12-08: the save used to await
+        // with no ceiling — a hung connection left the student on
+        // "Submitting…" until reload.
+        savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
+      } catch (err) {
         savedToServer = false;
+        saveTimedOut = err?.message === "Timed out";
+      }
+      if (!savedToServer && saveTimedOut) {
+        // The save may have landed — check the server row before
+        // removing the photos it may now reference.
+        const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
+        if (!check.failed && check.row?.status === "pending review") savedToServer = true;
       }
       if (!savedToServer) {
         await removeVerificationIdPhotos(
@@ -779,8 +829,13 @@ export default function Verify({ onVerified, initialVerification }) {
       // photos. The invite code and referrer are kept from the first
       // submit — a re-submit never changes who the student is or who
       // invited them.
-      const isResubmit =
-        serverStatus === "rejected" || (!serverRow && savedForUser?.status === "rejected");
+      // Morning deep check 2026-12-08: a rejected DEVICE copy with
+      // no server row is NOT a re-submit — the resubmit RPC has no
+      // row to update and fails every time, looping the student on
+      // the same error with no path to a fresh submit. Only a
+      // rejected SERVER row re-submits; without one this is a
+      // first submit (saveVerificationRow below).
+      const isResubmit = serverStatus === "rejected";
       const keptCode = serverRow?.inviteCode || savedForUser?.inviteCode || null;
       const inviteCode =
         isResubmit && keptCode ? keptCode : generateInviteCode();
@@ -796,16 +851,26 @@ export default function Verify({ onVerified, initialVerification }) {
       }
       const referredBy = isResubmit
         ? savedForUser?.referredBy || null
-        : /^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral)
-          ? cleanReferral
-          : null;
+        : // Morning deep check 2026-12-08: the rescued case above
+          // (rejected device copy, no server row) is a first submit
+          // by the RPC's lights, but the student already submitted
+          // once — keep whoever invited them, as a re-submit does.
+          (!serverRow && savedForUser?.status === "rejected" && savedForUser?.referredBy) ||
+          (/^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral) ? cleanReferral : null);
       // Milestone 17: the ID photos go up FIRST, to the private
       // verification-ids bucket. If either upload fails, nothing is
       // saved — no row is ever written claiming photos exist when
       // they do not.
+      // Morning deep check 2026-12-08: the upload used to await
+      // with no ceiling — a hung connection left the student on
+      // "Submitting…" until reload. Photos need longer than the
+      // 15s default on a slow connection.
       let photoPaths;
       try {
-        photoPaths = await uploadVerificationIdPhotos(user.id, idFrontFile, idBackFile);
+        photoPaths = await withTimeout(
+          uploadVerificationIdPhotos(user.id, idFrontFile, idBackFile),
+          60000
+        );
       } catch {
         setFormError("Your ID photos could not be uploaded. Please check your connection and try again.");
         return;
@@ -840,8 +905,21 @@ export default function Verify({ onVerified, initialVerification }) {
         // writes a status itself. If it fails, remove the new photos
         // again so they do not sit orphaned in the bucket.
         try {
-          await resubmitVerification(photoPaths.frontPath, photoPaths.backPath);
+          await withTimeout(resubmitVerification(photoPaths.frontPath, photoPaths.backPath));
         } catch (err) {
+          // Morning deep check 2026-12-08: on a timeout the
+          // re-submit may have landed — check the server row
+          // before removing the photos it may now reference.
+          if (err?.message === "Timed out") {
+            const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
+            if (!check.failed && check.row?.status === "pending review") {
+              saveVerification(rec);
+              setSaved(rec);
+              onVerified?.(rec);
+              navigate("/");
+              return;
+            }
+          }
           await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);
           setFormError(
             infraErrorMessage(err) ||
@@ -865,10 +943,21 @@ export default function Verify({ onVerified, initialVerification }) {
       // local record and navigated on before saving, and swallowed
       // the server error.)
       let savedToServer = false;
+      let saveTimedOut = false;
       try {
-        savedToServer = await saveVerificationRow(user.id, rec);
-      } catch {
+        // Morning deep check 2026-12-08: the save used to await
+        // with no ceiling — a hung connection left the student on
+        // "Submitting…" until reload.
+        savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
+      } catch (err) {
         savedToServer = false;
+        saveTimedOut = err?.message === "Timed out";
+      }
+      if (!savedToServer && saveTimedOut) {
+        // The save may have landed — check the server row before
+        // removing the photos it may now reference.
+        const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
+        if (!check.failed && check.row?.status === "pending review") savedToServer = true;
       }
       if (!savedToServer) {
         await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);

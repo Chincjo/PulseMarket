@@ -381,6 +381,19 @@ export async function saveGraceChoice(userId, boxId) {
       if (String(error?.message || "").includes("grace offer has ended")) {
         return { error: "Sorry — the free-days offer ended after 24 hours. The picker is gone now." };
       }
+      // Night deep check 2026-12-07: a double-tap (or two devices
+      // at once) both pass the pick guard and the second insert
+      // hits the user_id primary key (23505) — the pick itself
+      // succeeded, so re-read the row and report success instead
+      // of a failure that blocks every retry on an irreversible
+      // one-pick-ever choice.
+      if (error?.code === "23505") {
+        const fresh = await fetchGraceRow(userId);
+        if (fresh) {
+          setGraceCache(fresh);
+          return { row: fresh };
+        }
+      }
       return { error: "Could not save your pick — check your connection and try again." };
     }
     setGraceCache(data);

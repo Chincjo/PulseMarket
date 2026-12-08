@@ -1043,8 +1043,7 @@ export async function respondOffer(messageId, decision) {
   // Morning deep check 2026-11-30 (H5): only a participant of the
   // chat may answer an offer — the old code only refused the sender
   // themselves, so a third user could accept someone else's offer.
-  // (The respond_offer RPC refuses it too, but the legacy
-  // direct-update path did not.)
+  // (The respond_offer RPC refuses it too.)
   const conv = await fetchConversation(msg.conversation_id);
   if (!conv || (conv.buyer_id !== me && conv.seller_id !== me)) {
     dbError("You are not part of this chat.", "respond to offer");
@@ -1132,20 +1131,16 @@ export async function respondOffer(messageId, decision) {
   // the respond_offer RPC flips the offer and sets (or clears)
   // conversations.agreed_price in a single transaction, so an
   // accepted offer can never end up with no agreed price. The RPC
-  // lives in the Milestone 20 SQL; until that SQL runs it does not
-  // exist, so fall back to the legacy two-step path below — but
-  // ONLY when the RPC is missing (PGRST202 / 42883). Any other
-  // error — including a gate refusal from inside the RPC — is a
-  // real refusal and is returned as-is, never retried as a legacy
-  // write.
-  let usedRpc = false;
+  // has been live since Milestone 20, so there is no fallback: a
+  // missing RPC fails plainly below instead of writing a
+  // half-answer. Any other error — including a gate refusal from
+  // inside the RPC — is a real refusal and is returned as-is.
   try {
     const { error: rpcError } = await supabase.rpc("respond_offer", {
       p_message_id: messageId,
       p_status: decision,
     });
     if (rpcError) throw rpcError;
-    usedRpc = true;
   } catch (err) {
     const code = String(err?.code || "");
     const message = String(err?.message || "");
@@ -1154,16 +1149,20 @@ export async function respondOffer(messageId, decision) {
       code === "42883" ||
       /could not find the function/i.test(message) ||
       /function .*respond_offer.* does not exist/i.test(message);
-    if (!rpcMissing) {
-      lastGateError = message || "Could not update the offer. Try again.";
-      dbError(err, "respond to offer");
+    if (rpcMissing) {
+      // Night deep check 2026-12-07: the pre-Milestone-20
+      // two-step fallback (respondOfferLegacy) is retired — the
+      // RPC is live, and the Milestone 46 message-update trigger
+      // refuses direct offer accepts, which the legacy path relied
+      // on. A missing RPC now fails plainly instead of silently
+      // writing a half-answer.
+      lastGateError = "Offers are not switched on yet — check your connection and try again.";
+      dbError("respond_offer RPC is missing", "respond to offer");
       return false;
     }
-    // RPC not switched on yet — the legacy path below runs instead.
-  }
-  if (!usedRpc) {
-    const legacyOk = await respondOfferLegacy(msg, decision);
-    if (!legacyOk) return false;
+    lastGateError = message || "Could not update the offer. Try again.";
+    dbError(err, "respond to offer");
+    return false;
   }
   // Milestone 10: tell the student who made the offer. A bargain
   // price is worded as a bargain, not an offer — the body text is
@@ -1193,128 +1192,14 @@ export async function respondOffer(messageId, decision) {
   return true;
 }
 
-// The pre-Milestone-20 two-step answer: flip the offer (guarded so
-// only the first of two racing answers lands), then set or clear
-// the agreed price. Used only while the respond_offer RPC does not
-// exist yet — see respondOffer above.
-async function respondOfferLegacy(msg, decision) {
-  const messageId = msg.id;
-  // Night deep check 2026-12-01: the fallback path used to flip
-  // the offer and set the agreed price with NO listing-status or
-  // open-order check — the accept-only guard respondOffer runs
-  // above covers the RPC path, but the legacy path must refuse the
-  // same accepts itself (a decline is untouched). Same wording as
-  // respondOffer; a failed read fails open (the M30 respond_offer
-  // guard is the server backstop).
-  if (decision === "accepted") {
-    const convForOffer = await fetchConversation(msg.conversation_id);
-    if (convForOffer?.listing_id) {
-      const { data: listingRow } = await supabase
-        .from("listings")
-        .select("status, price, delivery_methods, ships_to, courier, meetup_spot")
-        .eq("id", convForOffer.listing_id)
-        .maybeSingle();
-      if (listingRow?.status && listingRow.status !== "active") {
-        lastGateError = "This item is no longer available — the offer cannot be accepted.";
-        dbError(lastGateError, "respond to offer");
-        return false;
-      }
-      const { data: openOrder, error: openError } = await supabase
-        .from("orders")
-        .select("id")
-        .eq("listing_id", convForOffer.listing_id)
-        .in("status", ["reserved", "paid", "held", "shipped", "delivered"])
-        .limit(1);
-      if (!openError && openOrder && openOrder.length > 0) {
-        lastGateError = "This item already has an open order — the offer cannot be accepted.";
-        dbError(lastGateError, "respond to offer");
-        return false;
-      }
-    }
-  }
-  const { data: updated, error } = await supabase
-    .from("messages")
-    .update({ offer_status: decision })
-    .eq("id", messageId)
-    .eq("offer_status", "pending")
-    .select("id");
-  if (error) {
-    dbError(error, "respond to offer");
-    return false;
-  }
-  // The pending guard above is the race guard: two answers racing
-  // each other — only the first one updates a row. Zero rows means
-  // the offer was already answered (or withdrawn) before this tap.
-  if (!updated || updated.length === 0) {
-    dbError("This offer was already answered.", "respond to offer");
-    return false;
-  }
-  if (decision === "accepted" && msg.offer_amount) {
-    // The offer is accepted already — the agreed price must follow.
-    // Retry the price write once: a single failed write used to
-    // leave an accepted offer with no agreed price and no way to
-    // retry (the offer is no longer pending). A still-failing write
-    // is a real problem, so say so plainly instead of pretending
-    // the price was set.
-    let convError = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      // (M40b) Only the respond_offer RPC writes the snapshot now
-      // (milestone-40.sql §5 revokes the column from the app, so
-      // a client write of agreed_terms is refused) — this legacy
-      // path sets the agreed price only. It runs only while the
-      // RPC does not exist, so a deal accepted here has no
-      // snapshot and checkout falls back to the live listing, as
-      // before snapshots existed. Nothing breaks: the price is
-      // still set, and the RPC path — the live one — writes the
-      // snapshot as before.
-      const res = await supabase
-        .from("conversations")
-        .update({ agreed_price: msg.offer_amount })
-        .eq("id", msg.conversation_id);
-      convError = res.error || null;
-      if (!convError) break;
-    }
-    if (convError) {
-      dbError(convError, "set agreed price");
-      return false;
-    }
-  }
-  // (M21 §13, legacy mirror of the respond_offer RPC) Accepting one
-  // offer answers the other pending offers in this conversation, so
-  // only one offer can stand accepted at a time. Best effort: the
-  // accept already landed, so a failed cleanup is logged, never
-  // thrown. Night deep check 2026-11-28: this used to decline only
-  // the OTHER student's offers — the accepter's own pending offers
-  // stayed live and could later be accepted, overwriting the agreed
-  // price. The live RPC (M22) declines all of them, including the
-  // caller's own, and the message trigger now lets a sender decline
-  // their own offer, so the legacy path matches it.
-  if (decision === "accepted") {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        await supabase
-          .from("messages")
-          .update({ offer_status: "declined" })
-          .eq("conversation_id", msg.conversation_id)
-          .eq("kind", "offer")
-          .eq("offer_status", "pending")
-          .neq("id", messageId);
-      }
-    } catch (err) {
-      console.error(
-        "[PulseMarket] Could not decline other pending offers:",
-        err?.message || err
-      );
-    }
-  }
-  // A decline flips the message only. A pending offer never set the
-  // agreed price, so nothing is cleared: an agreed price equal to
-  // this amount belongs to a different accepted offer and must stay.
-  return true;
-}
+// The pre-Milestone-20 two-step answer (respondOfferLegacy) used to
+// live here: flip the offer by direct UPDATE, then set the agreed
+// price in a second write. Retired in the night deep check
+// 2026-12-07: the respond_offer RPC has been live since Milestone
+// 20, so the fallback never ran in production — and the Milestone
+// 46 message-update trigger refuses direct offer accepts, which
+// the legacy path relied on. A missing RPC now fails plainly in
+// respondOffer above instead of writing a half-answer.
 
 export async function markRead(conversationId, userId) {
   if (!supabase || !conversationId) return false;

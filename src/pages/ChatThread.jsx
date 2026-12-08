@@ -45,6 +45,19 @@ function timeAgo(iso) {
   });
 }
 
+// Morning deep check 2026-12-08: a send with a ~15s ceiling —
+// send / offer / respond / meetup used to await with no ceiling,
+// so a hung connection left Send disabled until reload and the
+// user could not tell whether the message had landed. The timer
+// is cleared once the send settles either way.
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export default function ChatThread({ verification }) {
   const { id } = useParams();
   const location = useLocation();
@@ -140,7 +153,14 @@ export default function ChatThread({ verification }) {
   // markRead only when a new message actually arrived — the old code
   // rewrote the read timestamp on every 10s tick, even with nothing new.
   const loadRunning = useRef(false);
+  const loadGenRef = useRef(0);
   const lastMarkedId = useRef(null);
+  // Morning deep check 2026-12-08: a generation token for load() —
+  // the 15s ceiling used to free loadRunning for a NEWER load's
+  // guard too: a hung load's finally cleared it while the next
+  // poll was still in flight, so polls stacked. Each load takes
+  // the next number; only the current generation may clear the
+  // guard or trip the retry note.
   // Morning deep check 2026-12-01 (M1/m7): synchronous one-tick
   // guards. The `sending` / `respondingId` / `savingPickup` state
   // flags only disable buttons AFTER a re-render, so two taps in
@@ -174,21 +194,28 @@ export default function ChatThread({ verification }) {
   useEffect(() => {
     if (!user || !id) return;
     let cancelled = false;
-    // Night deep check 2026-12-03: ~15s ceiling on the initial load
-    // (Checkout's pattern) — a hung fetch used to sit on "Loading
-    // chat…" for ever and hold loadRunning, stalling the 10s poll.
-    // The timer frees loadRunning so the retry button can actually
-    // start a fresh load; a late fetch still heals the page.
-    const loadTimer = setTimeout(() => {
-      if (!cancelled) {
-        loadRunning.current = false;
-        setLoadFailed(true);
-        setLoading(false);
-      }
-    }, 15000);
     async function load() {
       if (loadRunning.current) return;
       loadRunning.current = true;
+      // Morning deep check 2026-12-08: this load's generation —
+      // only the current generation may clear the guard (see
+      // loadGenRef above).
+      const gen = ++loadGenRef.current;
+      // Night deep check 2026-12-07: the ~15s ceiling used to be
+      // created once per effect run and cleared by the first
+      // load()'s finally — later 10s polls had no ceiling, so a
+      // hung poll held loadRunning for ever and froze the chat
+      // (no new messages, no error) until reload. The ceiling is
+      // now created inside every load() (Chat.jsx's pattern): a
+      // hung poll frees loadRunning and shows the retry note, and
+      // a good fetch clears the note again.
+      const loadTimer = setTimeout(() => {
+        if (!cancelled && gen === loadGenRef.current) {
+          loadRunning.current = false;
+          setLoadFailed(true);
+          setLoading(false);
+        }
+      }, 15000);
       // Refresh the render clock (offer-expiry display) on every
       // load and poll — a failed read still refreshes it, so the
       // buttons never go stale on a dead connection.
@@ -351,7 +378,10 @@ export default function ChatThread({ verification }) {
         }
       } finally {
         clearTimeout(loadTimer);
-        loadRunning.current = false;
+        // Morning deep check 2026-12-08: only the current
+        // generation clears the guard — a hung load's finally
+        // used to free a newer load's guard, stacking polls.
+        if (gen === loadGenRef.current) loadRunning.current = false;
       }
     }
     load();
@@ -359,8 +389,10 @@ export default function ChatThread({ verification }) {
       if (!document.hidden) load();
     }, 10000);
     return () => {
+      // Night deep check 2026-12-07: the ceiling timer lives
+      // inside load() now — its body is guarded by `cancelled`,
+      // so unmount needs no clearTimeout here.
       cancelled = true;
-      clearTimeout(loadTimer);
       clearInterval(timer);
     };
   }, [user, id, retryTick]);
@@ -402,7 +434,22 @@ export default function ChatThread({ verification }) {
     // leave `sending` true forever, disabling Send until reload.
     // handleRespond/handlePickup already use try/finally; match them.
     try {
-      const sent = await sendMessage(id, draft);
+      // Morning deep check 2026-12-08: a send used to await with
+      // no ceiling — a hung connection left Send disabled until
+      // reload and the user could not tell whether the message
+      // had landed. On a timeout, show the chat again instead of
+      // inviting a duplicate send.
+      let sent;
+      try {
+        sent = await withTimeout(sendMessage(id, draft));
+      } catch (err) {
+        if (err?.message === "Timed out") {
+          setError("The connection timed out — your message may have been sent. Check the chat before sending it again.");
+          refreshMessages();
+          return;
+        }
+        throw err;
+      }
       if (!sent) {
         // Milestone 19: the lib keeps the plain reason a send was
         // refused (e.g. the other student is no longer verified) —
@@ -420,9 +467,32 @@ export default function ChatThread({ verification }) {
 
   async function handleOffer(e) {
     e.preventDefault();
+    // Night deep check 2026-12-07: the submit button is disabled
+    // for an unverified viewer, a blocked chat or a
+    // no-longer-verified other side — but the handler itself never
+    // re-checked, so only the button enforced it. Refuse here too,
+    // in the banners' own words (the lib refuses the write as well).
+    if (!verification) {
+      setError("Get verified first — only verified people can chat, make offers or book meetups.");
+      return;
+    }
+    if (isBlocked) {
+      setError("You blocked this student — unblock them below to talk again.");
+      return;
+    }
+    if (otherNoLongerVerified) {
+      setError("New offers and meetups are paused for this chat — the other person is no longer verified.");
+      return;
+    }
     // No in-flight guard before: a double-tap sent the same offer
     // twice (the disabled button only helps after a re-render).
-    if (sending) return;
+    // Morning deep check 2026-12-08: the silent return used to
+    // do nothing while a message was sending — pressing Enter in
+    // the offer box then looked broken. Say so instead.
+    if (sending) {
+      setError("Still sending your message — try again in a moment.");
+      return;
+    }
     // Morning deep check 2026-12-06: a decimal offer used to be
     // silently rounded (8500.6 → 8501) — the same class as the Sell
     // price fix on 2026-12-05. Refuse anything but whole digits,
@@ -459,7 +529,21 @@ export default function ChatThread({ verification }) {
       // bargain — the other side still has to confirm it before
       // the price locks (respondOffer), so one person alone can
       // never lock a price the other side never agreed to.
-      const sent = await sendOffer(id, amount, { bargain: bargainMode });
+      // Morning deep check 2026-12-08: same ~15s ceiling as
+      // handleSend — a hung offer used to leave Send disabled
+      // until reload. On a timeout, show the chat again instead
+      // of inviting a duplicate offer.
+      let sent;
+      try {
+        sent = await withTimeout(sendOffer(id, amount, { bargain: bargainMode }));
+      } catch (err) {
+        if (err?.message === "Timed out") {
+          setError("The connection timed out — your offer may have been sent. Check the chat before sending it again.");
+          refreshMessages();
+          return;
+        }
+        throw err;
+      }
       if (!sent) {
         setError(getLastChatError() || "Could not send the offer. Try again.");
         return;
@@ -487,7 +571,24 @@ export default function ChatThread({ verification }) {
     setRespondingId(messageId);
     setError("");
     try {
-      const ok = await respondOffer(messageId, decision);
+      // Morning deep check 2026-12-08: same ~15s ceiling as
+      // handleSend — a hung response used to leave the offer
+      // buttons disabled until reload. On a timeout the response
+      // may have landed, so refresh the conversation and the
+      // messages instead of inviting a second tap.
+      let ok;
+      try {
+        ok = await withTimeout(respondOffer(messageId, decision));
+      } catch (err) {
+        if (err?.message === "Timed out") {
+          setError("The connection timed out — your answer may have gone through. Check the chat before answering again.");
+          const conv = await fetchConversation(id).catch(() => null);
+          if (conv) setConversation(conv);
+          refreshMessages();
+          return;
+        }
+        throw err;
+      }
       if (!ok) {
         setError(getLastChatError() || "Could not update the offer. Try again.");
         return;
@@ -507,6 +608,21 @@ export default function ChatThread({ verification }) {
 
   async function handlePickup(e) {
     e.preventDefault();
+    // Night deep check 2026-12-07: same re-check as handleOffer
+    // above — the button alone enforced the verification / blocked
+    // / no-longer-verified gates.
+    if (!verification) {
+      setError("Get verified first — only verified people can chat, make offers or book meetups.");
+      return;
+    }
+    if (isBlocked) {
+      setError("You blocked this student — unblock them below to talk again.");
+      return;
+    }
+    if (otherNoLongerVerified) {
+      setError("New offers and meetups are paused for this chat — the other person is no longer verified.");
+      return;
+    }
     if (!spot || !date || !time) {
       setError("Pick a spot, a date and a time for the meetup.");
       return;
@@ -543,7 +659,21 @@ export default function ChatThread({ verification }) {
     setSavingPickup(true);
     setError("");
     try {
-      const ticket = await schedulePickup(id, { spot, date, time });
+      // Morning deep check 2026-12-08: same ~15s ceiling as
+      // handleSend — a hung meetup save used to leave the form
+      // disabled until reload. On a timeout the meetup may have
+      // been saved; the tickets refresh on the next 10s poll, so
+      // wait and check them before booking again.
+      let ticket;
+      try {
+        ticket = await withTimeout(schedulePickup(id, { spot, date, time }));
+      } catch (err) {
+        if (err?.message === "Timed out") {
+          setError("The connection timed out — your meetup may have been saved. Wait a moment and check the tickets below before booking again.");
+          return;
+        }
+        throw err;
+      }
       if (!ticket) {
         setError(getLastChatError() || "Could not save the pickup. Try again.");
         return;
@@ -569,10 +699,18 @@ export default function ChatThread({ verification }) {
     setCancellingTicketId(ticketId);
     setError("");
     try {
-      const updated = await cancelPickupTicket(ticketId);
+      // Morning deep check 2026-12-08: same ~15s ceiling as
+      // handleSend — a hung cancel used to leave the ticket
+      // stuck until reload. On a timeout the cancel may have
+      // landed; the tickets refresh on the next 10s poll.
+      const updated = await withTimeout(cancelPickupTicket(ticketId));
       setTickets((t) => t.map((x) => (x.id === ticketId ? updated : x)));
     } catch (err) {
-      setError(getLastChatError() || err?.message || "Could not cancel this meetup. Try again.");
+      setError(
+        err?.message === "Timed out"
+          ? "The connection timed out — your meetup may have been cancelled. Wait a moment and check the tickets below before trying again."
+          : getLastChatError() || err?.message || "Could not cancel this meetup. Try again."
+      );
     } finally {
       cancelRef.current = false;
       setCancellingTicketId(null);
@@ -763,6 +901,12 @@ export default function ChatThread({ verification }) {
           <p className="mt-1 text-brown-dark/80">
             You both agreed this price. Pay cash face to face (no fee) or pay through the app — the money is held until you confirm delivery.
           </p>
+          {/* Night deep check 2026-12-07: the banner never said the
+              app payment adds fees on top — a buyer could read the
+              agreed price as the total they pay. Name it plainly. */}
+          <p className="mt-1 text-brown-dark/80">
+            Paying through the app adds the service fee and the small payment fee on top of this price.
+          </p>
           {agreedTermsDrifted(conversation.agreed_terms, listingDeal) ? (
             <p className="mt-1 text-brown-dark/80">
               The seller changed the delivery details since you agreed — your deal still uses the agreed terms.
@@ -895,9 +1039,22 @@ export default function ChatThread({ verification }) {
                     {m.offer_status === "pending"
                       ? "Waiting for a reply"
                       : m.offer_status === "accepted"
-                        ? isBargain
-                          ? "Confirmed — this is now the agreed price"
-                          : "Accepted — this is now the agreed price"
+                        ? // Night deep check 2026-12-07: the card used
+                          // to say "this is now the agreed price"
+                          // from the row alone — after the 48-hour
+                          // deal lapsed (or a newer deal replaced
+                          // it) that was wrong. The agreed-price
+                          // wording shows only when this offer IS the
+                          // live deal (same amount as the
+                          // conversation's agreed price, deal still
+                          // live — the banner above is the truth).
+                          dealLive && m.offer_amount === conversation.agreed_price
+                          ? isBargain
+                            ? "Confirmed — this is now the agreed price"
+                            : "Accepted — this is now the agreed price"
+                          : dealLive
+                            ? "Accepted — a newer deal replaced this one"
+                            : "Accepted — this deal has expired"
                         : "Declined"}
                     {" · "}
                     {timeAgo(m.created_at)}
@@ -912,9 +1069,15 @@ export default function ChatThread({ verification }) {
                       </GhostButton>
                     </div>
                   ) : null}
-                  {m.offer_status === "pending" && offerExpired && !mine ? (
+                  {/* Night deep check 2026-12-07: the 7-day note
+                      used to render only for the OTHER side's
+                      offer — your own expired offer sat on "Waiting
+                      for a reply" for ever. Show it for both sides. */}
+                  {m.offer_status === "pending" && offerExpired ? (
                     <p className="mt-3 text-sm text-neutral-500">
-                      This offer is over 7 days old — ask for a fresh offer.
+                      {mine
+                        ? "This offer is over 7 days old — send a fresh offer."
+                        : "This offer is over 7 days old — ask for a fresh offer."}
                     </p>
                   ) : null}
                 </div>

@@ -210,7 +210,16 @@ export default function Dashboard() {
         throw new Error("This item has an open order on it — its status moves with the order, not by hand.");
       }
       await updateListing(listing.id, { status });
-      reload();
+      // Night deep check 2026-12-07: reload() used to run
+      // un-awaited here (and in reactivate/remove/duplicate
+      // below), so the finally cleared the busy guard while the
+      // list was still stale — a repeat tap on Duplicate in that
+      // window created a second identical copy, and a repeat
+      // Mark-reserved re-fired against the stale row. Wait for
+      // the fresh list before freeing the button. reload() never
+      // throws (it catches its own failures), so awaiting it is
+      // safe.
+      await reload();
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
@@ -228,7 +237,7 @@ export default function Dashboard() {
     setError("");
     try {
       await reactivateListing(listing.id);
-      reload();
+      await reload();
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
@@ -252,7 +261,7 @@ export default function Dashboard() {
     setError("");
     try {
       await deleteListing(listing.id);
-      reload();
+      await reload();
     } catch (err) {
       setError(err?.message || "Could not delete the listing. Try again.");
     } finally {
@@ -268,7 +277,7 @@ export default function Dashboard() {
     setBusyId(listing.id);
     try {
       await duplicateListing(listing);
-      reload();
+      await reload();
     } catch (err) {
       setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {

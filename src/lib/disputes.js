@@ -946,20 +946,36 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   } catch {
     // Log lost — the resolve and the notices below still run.
   }
-  await notifyResolved(data.order_id, data.ticket_id);
-  // Night deep check 2026-12-06: record that the notices went out,
-  // so a retried resolve (or a second admin) does not send them
-  // again — see hasResolutionNotice above. Best effort: the resolve
-  // itself is done, so a failed marker write must not throw.
-  try {
-    await logSecurityEvent(
-      data.order_id,
-      user.id,
-      "dispute_resolved_notified",
-      `Dispute ${data.ticket_id} resolved — resolution notices sent.`
-    );
-  } catch {
-    // Marker lost — a retry may re-notify. Benign.
+  // Night deep check 2026-12-07: the retry branches already guard
+  // this window, but the fresh path did not — a NEW dispute filed
+  // between the unfreeze above and the notices below would leave
+  // both parties told "the money is no longer frozen" while the
+  // new dispute had frozen it again. Re-check first: when a new
+  // dispute is open, put the freeze back (its own filing may have
+  // failed to) and skip the notices — the new dispute's filing
+  // notice already told both sides the money is frozen, and the
+  // next resolve tells them when it is really free. A failed
+  // check throws here, and a retried resolve finishes the work
+  // through the already-resolved branch.
+  if (await hasOtherOpenDispute(data.order_id)) {
+    await refreezeOrder(data.order_id);
+  } else {
+    await notifyResolved(data.order_id, data.ticket_id);
+    // Night deep check 2026-12-06: record that the notices went
+    // out, so a retried resolve (or a second admin) does not send
+    // them again — see hasResolutionNotice above. Best effort: the
+    // resolve itself is done, so a failed marker write must not
+    // throw.
+    try {
+      await logSecurityEvent(
+        data.order_id,
+        user.id,
+        "dispute_resolved_notified",
+        `Dispute ${data.ticket_id} resolved — resolution notices sent.`
+      );
+    } catch {
+      // Marker lost — a retry may re-notify. Benign.
+    }
   }
   return data;
 }

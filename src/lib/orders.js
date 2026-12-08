@@ -772,6 +772,32 @@ export async function fetchMyOrdersChecked(userId, { before } = {}) {
   return { rows, failed: false };
 }
 
+// Morning deep check 2026-12-08: the orders that can produce a
+// "Needs your attention" card on the Notifications page — delivered
+// held orders (48h countdown), frozen orders (open dispute) and
+// open returns. Notifications used to read fetchMyOrdersChecked,
+// capped at the newest 200 rows with no paging, so an attention
+// order past the cap lost its card. A status-filtered read has no
+// such cap problem: only these orders can ever produce a card, so
+// 200 of them is far more than any student will have at once.
+export async function fetchAttentionOrdersChecked(userId) {
+  if (!supabase || !userId) return { rows: [], failed: true };
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
+    .or("status.eq.delivered,frozen.eq.true,return_status.eq.opened")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(200);
+  if (error) {
+    dbError(error, "fetch attention orders");
+    return { rows: [], failed: true };
+  }
+  const rows = (data || []).map((o) => withoutPin(o, userId));
+  return { rows, failed: false };
+}
+
 export async function fetchOrdersForListing(listingId) {
   if (!supabase || !listingId) return [];
   const { data, error } = await supabase
@@ -914,21 +940,63 @@ export async function confirmReceipt(orderId, user) {
     const updated = await updateOrder(orderId, { status: "held", held_at: new Date().toISOString() });
     // The first attempt moved the money but never sent these (it died
     // before the status update), so send them on the recovery run.
-    notifyUser(order.buyer_id, {
-      kind: "order",
-      title: "Payment confirmed",
-      body: `Your transfer for order ${order.code} arrived — the money is now held.`,
-      link: `/order/${order.id}`,
-      orderId: order.id,
-    });
-    notifyUser(order.seller_id, {
-      kind: "order",
-      title: "Money held",
-      body: `The buyer paid for order ${order.code} — the money is held until delivery.`,
-      link: `/order/${order.id}`,
-      orderId: order.id,
-    });
+    // Morning deep check 2026-12-08: two devices confirming at once
+    // BOTH sent "Payment confirmed" — the winner writes the hold leg
+    // and notifies, the loser hits the 23505, falls into finishHeld
+    // and notifies again. Same dedup as the release path: skip the
+    // pair when this order already has a confirm marker. The caller
+    // here is always the team (confirmReceipt is team-only), so the
+    // notifications link check the release path uses cannot see the
+    // pair — the security_log marker is the operative check (the
+    // team can read it). Best effort, not airtight: two calls in
+    // the same instant can still both pass, and a failed check
+    // still notifies (a duplicate notice beats a missing one).
+    if (!(await hasConfirmNotice(order.id))) {
+      notifyUser(order.buyer_id, {
+        kind: "order",
+        title: "Payment confirmed",
+        body: `Your transfer for order ${order.code} arrived — the money is now held.`,
+        link: `/order/${order.id}`,
+        orderId: order.id,
+      });
+      notifyUser(order.seller_id, {
+        kind: "order",
+        title: "Money held",
+        body: `The buyer paid for order ${order.code} — the money is held until delivery.`,
+        link: `/order/${order.id}`,
+        orderId: order.id,
+      });
+      try {
+        await logSecurityEvent(
+          order.id,
+          user?.id,
+          "confirm_notified",
+          `Payment confirmed for order ${order.code} — confirm notices sent.`
+        );
+      } catch {
+        // Marker lost — a retry may re-notify. Benign.
+      }
+    }
     return updated;
+  }
+
+  // Morning deep check 2026-12-08: has a confirm notice already
+  // been recorded for this order? Best effort — a failed read is
+  // "no" (a duplicate notice beats a missing one). See finishHeld
+  // above for why only the marker is checked here.
+  async function hasConfirmNotice(orderId) {
+    try {
+      const { data } = await supabase
+        .from("security_log")
+        .select("id")
+        .eq("order_id", orderId)
+        .eq("action", "confirm_notified")
+        .like("detail", `%${order.code}%`)
+        .limit(1);
+      return (data || []).length > 0;
+    } catch {
+      return false;
+    }
   }
   try {
     // Morning deep check 2026-12-02: re-read the order immediately
@@ -1232,6 +1300,25 @@ export async function releaseOrder(orderId, user) {
   // notifications are sent again.
   async function finishRelease(releasedOrder) {
     const wasDelivered = order.status === "delivered";
+    // Morning deep check 2026-12-08: the RPC is the authority —
+    // never claim a release the server did not record. The RPC
+    // returns the released row, but a void / empty return used to
+    // fall back to the stale pre-call order (still 'delivered')
+    // and the listing was marked sold with "Money released"
+    // notices sent anyway. Re-read when the returned row does
+    // not already say 'released'; if the order is still not
+    // released, refuse instead of claiming it.
+    let confirmed = releasedOrder;
+    if (!confirmed || confirmed.status !== "released") {
+      const { row: fresh, failed: freshFailed } = await fetchOrderChecked(orderId);
+      if (freshFailed) {
+        throw new Error("Could not confirm the release — check your connection and reload before trying again.");
+      }
+      confirmed = fresh;
+    }
+    if (!confirmed || confirmed.status !== "released") {
+      throw new Error("The release did not go through — the money is still held. Check with the PulseMarket team before trying again.");
+    }
     try {
       await updateListing(order.listing_id, { status: "sold" });
     } catch (err) {

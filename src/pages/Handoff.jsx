@@ -127,7 +127,12 @@ export default function Handoff() {
   // failure (codeFailed then offers the retry button below).
   const createSellerCode = useCallback(async (orderRow) => {
     try {
-      const current = await ensureSellerCode(orderRow.id);
+      // Morning deep check 2026-12-08: code creation used to await
+      // with no ceiling while the status read beside it had one —
+      // a hang left the seller on "Creating your code…" until the
+      // page's 15s load timer tripped. Same ceiling here; on
+      // timeout codeFailed offers the retry button below.
+      const current = await withTimeout(ensureSellerCode(orderRow.id));
       setOrder(current);
       const st = await withTimeout(getHandoffStatus(current.id));
       setStatus(st);
@@ -181,7 +186,18 @@ export default function Handoff() {
         } catch {
           setStatusFailed(true);
         }
-        if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen) {
+        // Night deep check 2026-12-07: the code used to be created
+        // for ANY non-closed meetup order — including a held-payment
+        // order still `reserved`, before the buyer paid. A code lets
+        // the handoff complete with no money held, and the banner
+        // then promised a release that had nothing to release. For
+        // held payments the money must be in first (paid/held);
+        // cash is paid face to face at the handoff, so any
+        // non-closed status is fine (ensureSellerCode still refuses
+        // closed ones).
+        const moneyIn =
+          row.payment_method === "cash" || ["paid", "held"].includes(row.status);
+        if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen && moneyIn) {
           const fresh = await createSellerCode(row);
           if (fresh) st = fresh;
         }
@@ -227,7 +243,14 @@ export default function Handoff() {
     setNotice("");
     setBusy(action);
     try {
-      const updated = await fn();
+      // Morning deep check 2026-12-08: handoff actions used to
+      // await with no ceiling — a hung connection left the button
+      // on its busy label and the guard held until reload, and
+      // the user could not tell whether the confirm or scan had
+      // landed. The ~15s ceiling frees the page; the catch below
+      // re-reads the handoff status first, so a retry cannot
+      // apply an action that already landed.
+      const updated = await withTimeout(fn());
       if (updated) setOrder(updated);
       // Morning deep check 2026-12-01 (m36): the status refresh is
       // best-effort — a failed refresh used to report as if the
@@ -263,7 +286,21 @@ export default function Handoff() {
         setNotice("Done.");
       }
     } catch (err) {
-      setError(err?.message || "Something went wrong. Please try again.");
+      // Morning deep check 2026-12-08: on a timeout the action
+      // may still have landed server-side — re-read the handoff
+      // status before the user can retry, and say so, instead of
+      // a bare connection error that invites a double apply.
+      if (err?.message === "Timed out") {
+        try {
+          const st = await withTimeout(getHandoffStatus(orderId));
+          setStatus(st);
+          setError("The connection timed out — the page refreshed to the latest status. Check it before trying again.");
+        } catch {
+          setError("The connection timed out — check your connection and reload before trying again.");
+        }
+      } else {
+        setError(err?.message || "Something went wrong. Please try again.");
+      }
     } finally {
       busyRef.current = "";
       setBusy("");
@@ -457,9 +494,14 @@ export default function Handoff() {
         <section className="rounded-2xl border border-brown bg-brown-soft p-4">
           {/* Morning deep check 2026-12-01 (m34): the banner used to
               promise a money release unconditionally — but a cash
-              order has no held money. Vary it by payment method. */}
+              order has no held money. Vary it by payment method.
+              Night deep check 2026-12-07: vary it by held status
+              too — a handoff that completed before the buyer paid
+              (only reachable by a direct call now that the code
+              waits for payment) has no held money to release, and
+              a released order already paid the seller. */}
           <h2 className="text-lg font-bold">
-            {order.payment_method === "cash"
+            {order.payment_method === "cash" || !["held", "delivered"].includes(order.status)
               ? "Handoff complete"
               : "Handoff complete — money can now be released"}
           </h2>
@@ -468,7 +510,11 @@ export default function Handoff() {
             confirmed.{" "}
             {order.payment_method === "cash"
               ? "You paid cash face to face, so there is no held money to release."
-              : "The buyer can now confirm delivery and release the held money to the seller."}
+              : order.status === "released"
+                ? "The money was already released to the seller."
+                : !["held", "delivered"].includes(order.status)
+                  ? "The money is not held yet, so nothing can be released from this order — the buyer still needs to pay through the app."
+                  : "The buyer can now confirm delivery and release the held money to the seller."}
           </p>
           <div className="mt-3">
             <Link to={`/order/${order.id}`}>
@@ -484,7 +530,12 @@ export default function Handoff() {
           a live-looking credential on the seller's screen. Hide it
           once scanned; the handoff continues from the photo +
           confirm steps below. */}
-      {isSeller && !status?.scanned && (
+      {/* Morning deep check 2026-12-08: hide it while frozen too —
+          the banner above says "do not scan the code", but the code
+          still stood here in full. Scan/confirm are disabled
+          while frozen, so this is the UI contradicting its own
+          warning, not a money risk. */}
+      {isSeller && !frozen && !status?.scanned && (
         <section className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
           <h2 className="text-lg font-bold">Your seller code</h2>
           <p className="mt-1 text-sm text-neutral-500">
@@ -527,7 +578,9 @@ export default function Handoff() {
                         </button>
                       </>
                     )
-                    : "Creating your code…"}
+                    : order.payment_method !== "cash" && order.status === "reserved"
+                      ? "The code appears here once the buyer has paid — the handoff cannot start before the money is held."
+                      : "Creating your code…"}
             </p>
           )}
         </section>

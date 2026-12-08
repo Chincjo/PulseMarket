@@ -41,6 +41,21 @@ function timeAgo(iso) {
   return new Date(iso).toLocaleDateString("en-NG");
 }
 
+// Morning deep check 2026-12-08: a send with a ~15s ceiling —
+// filing the report and uploading the clip used to await with no
+// ceiling, so a hung connection left the button on its busy label
+// and the guard held until reload, and the user could not tell
+// whether the report had been filed. The timer is cleared once
+// the send settles either way. The clip upload carries a video,
+// so it passes a longer ceiling (see uploadClip).
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export default function Dispute() {
   const { orderId } = useParams();
   const { user, loading: authLoading } = useAuth();
@@ -249,12 +264,22 @@ export default function Dispute() {
     setClipNotice("");
     setClipBusy(true);
     try {
-      const row = await uploadEvidence(orderId, {
-        kind: "dispute",
-        mediaType: "video",
-        fileOrBlob: clip.blob,
-        durationSeconds: clip.durationSeconds,
-      });
+      // Morning deep check 2026-12-08: the clip upload used to
+      // await with no ceiling — a hung connection left the button
+      // on "Saving…" and the guard held until reload. The video
+      // needs longer than the 15s default on a slow connection.
+      // On a timeout the clip may have saved, so refresh the
+      // evidence list and say so instead of inviting a duplicate
+      // upload.
+      const row = await withTimeout(
+        uploadEvidence(orderId, {
+          kind: "dispute",
+          mediaType: "video",
+          fileOrBlob: clip.blob,
+          durationSeconds: clip.durationSeconds,
+        }),
+        60000
+      );
       resetClip();
       setClipNotice(
         row.verified
@@ -265,7 +290,12 @@ export default function Dispute() {
       // form instead of blanking it to "Loading…".
       await load(true);
     } catch (err) {
-      setClipError(err?.message || "Could not save this video.");
+      if (err?.message === "Timed out") {
+        setClipError("The connection timed out — your video may have saved. Check the evidence list below before recording again.");
+        await load(true);
+      } else {
+        setClipError(err?.message || "Could not save this video.");
+      }
     } finally {
       busyRef.current = "";
       setClipBusy(false);
@@ -288,14 +318,27 @@ export default function Dispute() {
     setError("");
     setSubmitting(true);
     try {
-      const { ticketId } = await fileDispute(orderId, {
-        category,
-        explanation,
-        email,
-      });
+      // Morning deep check 2026-12-08: filing used to await with
+      // no ceiling — a hung connection left the button on its busy
+      // label and the guard held until reload, and the user could
+      // not tell whether the report had been filed. On a timeout
+      // the report may have been filed, so say so and do not
+      // invite a duplicate filing — the team can confirm the
+      // ticket by email.
+      const { ticketId } = await withTimeout(
+        fileDispute(orderId, {
+          category,
+          explanation,
+          email,
+        })
+      );
       setSentTicket(ticketId);
     } catch (err) {
-      setError(err?.message || "Could not send this report. Try again.");
+      setError(
+        err?.message === "Timed out"
+          ? "The connection timed out — your report may have been sent. Check with the PulseMarket team before sending it again."
+          : err?.message || "Could not send this report. Try again."
+      );
     } finally {
       busyRef.current = "";
       setSubmitting(false);

@@ -202,6 +202,16 @@ export default function Admin() {
   const [resolving, setResolving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Night deep check 2026-12-07: the secondary lists (pending
+  // verifications, stale shipped, stuck money, paid orders, boost
+  // requests) load AFTER setLoading(false) below, so on first load
+  // their sections flashed "No … waiting" while the reads were
+  // still in flight. This flag starts true and clears only once
+  // every secondary list has settled; each section shows a loading
+  // line instead of its empty line until then. Silent re-reads
+  // leave it alone — the lists keep their old rows, so nothing
+  // flashes.
+  const [secondaryLoading, setSecondaryLoading] = useState(true);
   // Night deep check 2026-12-04: ~15s ceiling (Tracking's pattern)
   // — a hung fetch used to sit on "Loading…" for ever, and the
   // panel has no retry button. Armed for the first load; load()
@@ -338,6 +348,10 @@ export default function Admin() {
     } catch (err) {
       setBoostError(err?.message || "Could not load boost requests.");
     }
+    // Night deep check 2026-12-07: every secondary list above has
+    // settled now (or failed with its own note) — the sections may
+    // show their real empty lines.
+    setSecondaryLoading(false);
   }, [isOwner, user]);
 
   useEffect(() => {
@@ -379,6 +393,30 @@ export default function Admin() {
     }
   }
 
+  // Morning deep check 2026-12-08: team actions used to await with
+  // no ceiling — a hung connection left the button on its busy
+  // label and the shared actionRef held until reload, and the team
+  // could not tell whether the money had moved. The ~15s ceiling
+  // (withTimeout, above) frees the action; on a timeout this
+  // helper re-reads the page (load(true)) so the screen shows the
+  // true state before any retry, and reports it. Returns true
+  // when the error was a timeout (the caller then skips its own
+  // error). Callers with a different truth to check pass their
+  // own message.
+  async function timedOut(
+    err,
+    message = "The connection timed out — the page refreshed to the latest status. Check it before trying again."
+  ) {
+    if (err?.message !== "Timed out") return false;
+    try {
+      await load(true);
+    } catch {
+      // Refresh failed — the message below already says to check.
+    }
+    setError(message);
+    return true;
+  }
+
   async function handleResolve(e) {
     e.preventDefault();
     if (!selectedId) return;
@@ -405,7 +443,7 @@ export default function Admin() {
     setNotice("");
     setResolving(true);
     try {
-      await resolveDispute(selectedId, { resolutionNote });
+      await withTimeout(resolveDispute(selectedId, { resolutionNote }));
       setNotice("Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move.");
       setSelectedId(null);
       setSelectedOrder(null);
@@ -413,7 +451,7 @@ export default function Admin() {
       setResolutionNote("");
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not resolve this dispute.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not resolve this dispute.");
     } finally {
       actionRef.current = "";
       setResolving(false);
@@ -448,11 +486,11 @@ export default function Admin() {
     actionRef.current = `cancel-paid-${order.id}`;
     setBusyAction(`cancel-paid-${order.id}`);
     try {
-      await cancelOrder(order.id, user);
+      await withTimeout(cancelOrder(order.id, user));
       setNotice(`Paid order ${order.code} cancelled — return the transfer to the buyer by hand.`);
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not cancel this order.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not cancel this order.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -483,11 +521,11 @@ export default function Admin() {
     actionRef.current = `boost-${row.id}`;
     setBusyAction(`boost-${row.id}`);
     try {
-      await confirmBoostPurchase(row);
+      await withTimeout(confirmBoostPurchase(row));
       setNotice("Boost confirmed — the listing is boosted now.");
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not confirm this boost.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not confirm this boost.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -528,11 +566,11 @@ export default function Admin() {
     actionRef.current = `refund-${order.id}`;
     setBusyAction(`refund-${order.id}`);
     try {
-      const { note } = await refundHeldOrder(order.id, user);
+      const { note } = await withTimeout(refundHeldOrder(order.id, user));
       setNotice(note || "Order refunded.");
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not refund this order.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not refund this order.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -563,11 +601,11 @@ export default function Admin() {
     setNotice("");
     setBusyAction(`unlock-${order.id}`);
     try {
-      await unlockHandoff(order.id);
+      await withTimeout(unlockHandoff(order.id));
       setNotice(`Handoff unlocked for order ${order.code} — the buyer can try the seller code again.`);
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not unlock this handoff.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not unlock this handoff.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -632,14 +670,21 @@ export default function Admin() {
       // Milestone 25: ordinary users have a selfie (+ optional gov
       // ID); students have ID front/back. Same private bucket, same
       // signed-URL flow — only the paths differ.
+      // Morning deep check 2026-12-08: minting used to await with
+      // no ceiling — a hung connection left the photos stuck
+      // opening until reload.
       const isOrdinary = row.account_type === "ordinary";
-      const [front, back] = await Promise.all([
-        verificationIdPhotoUrl(isOrdinary ? row.face_photo_url : row.id_front_url),
-        verificationIdPhotoUrl(isOrdinary ? row.gov_id_front_url : row.id_back_url),
-      ]);
+      const [front, back] = await withTimeout(
+        Promise.all([
+          verificationIdPhotoUrl(isOrdinary ? row.face_photo_url : row.id_front_url),
+          verificationIdPhotoUrl(isOrdinary ? row.gov_id_front_url : row.id_back_url),
+        ])
+      );
       setPhotoUrls((prev) => ({ ...prev, [row.user_id]: { front, back, mintedAt: Date.now() } }));
     } catch (err) {
-      setError(err?.message || "Could not open the ID photos. Try again.");
+      if (!(await timedOut(err, "The connection timed out — try opening the photos again."))) {
+        setError(err?.message || "Could not open the ID photos. Try again.");
+      }
       setViewingPhotos(null);
     } finally {
       actionRef.current = "";
@@ -684,12 +729,12 @@ export default function Admin() {
     setNotice("");
     setBusyAction(`approved-${row.user_id}`);
     try {
-      await reviewVerification(row.user_id, "approved");
+      await withTimeout(reviewVerification(row.user_id, "approved"));
       setNotice(`Verification approved for ${who}. They can now post and chat.`);
       setViewingPhotos(null);
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not update this verification.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not update this verification.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -721,11 +766,13 @@ export default function Admin() {
     setNotice("");
     setBusyAction(`rejected-${rejectFor.user_id}`);
     try {
-      await reviewVerification(
-        rejectFor.user_id,
-        "rejected",
-        rejectReason,
-        rejectNote.trim() ? rejectNote.trim() : null
+      await withTimeout(
+        reviewVerification(
+          rejectFor.user_id,
+          "rejected",
+          rejectReason,
+          rejectNote.trim() ? rejectNote.trim() : null
+        )
       );
       const reasonLabel =
         REJECT_REASONS.find((r) => r.value === rejectReason)?.label || rejectReason;
@@ -742,16 +789,18 @@ export default function Admin() {
       setViewingPhotos(null);
       await load(true);
     } catch (err) {
-      const message = String(err?.message || "");
-      const rpcMissing =
-        err?.code === "PGRST202" ||
-        /could not find the function/i.test(message) ||
-        /function .*review_verification.* does not exist/i.test(message);
-      setError(
-        rpcMissing
-          ? "Rejection reasons are not switched on yet — the 4-argument review_verification RPC (Team B's Milestone 19 SQL) has not been run. Nothing was rejected. Run that SQL first, then reject again."
-          : err?.message || "Could not update this verification."
-      );
+      if (!(await timedOut(err))) {
+        const message = String(err?.message || "");
+        const rpcMissing =
+          err?.code === "PGRST202" ||
+          /could not find the function/i.test(message) ||
+          /function .*review_verification.* does not exist/i.test(message);
+        setError(
+          rpcMissing
+            ? "Rejection reasons are not switched on yet — the 4-argument review_verification RPC (Team B's Milestone 19 SQL) has not been run. Nothing was rejected. Run that SQL first, then reject again."
+            : err?.message || "Could not update this verification."
+        );
+      }
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -779,13 +828,15 @@ export default function Admin() {
     setNotice("");
     setBusyAction(`nudge-${order.id}`);
     try {
-      const sent = await notifyUser(order.buyer_id, {
-        kind: "order",
-        title: "Delivery check — did your parcel arrive?",
-        body: `Order ${order.code} shipped ${order.daysWaiting ?? "several"} days ago and delivery is still not confirmed. If the item arrived, confirm delivery on the order page; if it did not arrive, open a return or tell the PulseMarket team.`,
-        link: `/order/${order.id}`,
-        orderId: order.id,
-      });
+      const sent = await withTimeout(
+        notifyUser(order.buyer_id, {
+          kind: "order",
+          title: "Delivery check — did your parcel arrive?",
+          body: `Order ${order.code} shipped ${order.daysWaiting ?? "several"} days ago and delivery is still not confirmed. If the item arrived, confirm delivery on the order page; if it did not arrive, open a return or tell the PulseMarket team.`,
+          link: `/order/${order.id}`,
+          orderId: order.id,
+        })
+      );
       if (!sent) {
         // Night deep check 2026-12-03: notifyUser() also returns
         // null when the buyer turned order notifications OFF in
@@ -806,7 +857,14 @@ export default function Admin() {
       }
       setNotice(`Nudge sent to the buyer of order ${order.code}. No money moved — the order still waits for the buyer to confirm delivery.`);
     } catch (err) {
-      setError(err?.message || "Could not send the nudge.");
+      if (
+        !(await timedOut(
+          err,
+          "The connection timed out — the nudge may have been sent. Check before sending it again."
+        ))
+      ) {
+        setError(err?.message || "Could not send the nudge.");
+      }
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -826,11 +884,11 @@ export default function Admin() {
     setNotice("");
     setBusyAction(`reconcile-${order.id}`);
     try {
-      const { note } = await reconcileOrder(order.id, user);
+      const { note } = await withTimeout(reconcileOrder(order.id, user));
       setNotice(note || "Order reconciled.");
       await load(true);
     } catch (err) {
-      setError(err?.message || "Could not reconcile this order.");
+      if (!(await timedOut(err))) setError(err?.message || "Could not reconcile this order.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -866,7 +924,10 @@ export default function Admin() {
       // to render "no debt — payout may go ahead" for that 0. Use
       // the strict check: a seller with no verification record, or
       // a failed read, must never read as "clear to pay".
-      const { byCurrency, sellerFound } = await checkSellerDebtForPayout(sellerId);
+      // Morning deep check 2026-12-08: the check used to await with
+      // no ceiling — a hung connection left the button on its busy
+      // label and the guard held until reload.
+      const { byCurrency, sellerFound } = await withTimeout(checkSellerDebtForPayout(sellerId));
       if (!sellerFound) {
         setError("No verification record for that seller ID — check the ID and try again. Do not pay until the seller is found.");
         setDebtResult(null);
@@ -874,7 +935,11 @@ export default function Admin() {
       }
       setDebtResult({ sellerId, byCurrency });
     } catch (err) {
-      setError(err?.message || "Could not check that seller's debt.");
+      if (
+        !(await timedOut(err, "The connection timed out — try the debt check again."))
+      ) {
+        setError(err?.message || "Could not check that seller's debt.");
+      }
       setDebtResult(null);
     } finally {
       actionRef.current = "";
@@ -898,6 +963,14 @@ export default function Admin() {
   async function handleRecordPayout(e) {
     e.preventDefault();
     const sellerId = payoutSellerId.trim();
+    // Morning deep check 2026-12-08: Number() accepts "1e3" as 1000
+    // — unlike the whole-digits rule in Sell / ListingEditForm /
+    // ChatThread offers. Refuse anything but whole digits first,
+    // before the confirm below.
+    if (!/^\d+$/.test(payoutAmount.trim())) {
+      setError("Enter a whole-number payout amount — no decimals, commas, symbols or scientific notation.");
+      return;
+    }
     const amount = Number(payoutAmount);
     const currency = payoutCurrency.trim().toUpperCase();
     if (!sellerId) {
@@ -924,15 +997,18 @@ export default function Admin() {
     // Night deep check 2026-12-06: no confirm step — one stray
     // submit recorded a payout and cut the seller's balance. Confirm
     // first, like the refund and cancel handlers.
+    // Night deep check 2026-12-07: the guard runs BEFORE the confirm
+    // (handleRefundHeld's pattern) — answering "OK" to a confirm
+    // that then silently does nothing looks like a dead button.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
     if (
       !window.confirm(
         `Record ${formatMoney(amount, currency)} payout for this seller? Their available balance drops by that amount.`
       )
     ) {
-      return;
-    }
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
     actionRef.current = "record-payout";
@@ -946,7 +1022,10 @@ export default function Admin() {
       // payout; a failed check fails closed.
       let debt;
       try {
-        debt = await checkSellerDebtForPayout(sellerId);
+        // Morning deep check 2026-12-08: the debt check used to
+        // await with no ceiling — a hung connection left the
+        // payout stuck until reload.
+        debt = await withTimeout(checkSellerDebtForPayout(sellerId));
       } catch {
         throw new Error("Could not check this seller's debt — check your connection and try again. The payout was not recorded.");
       }
@@ -962,13 +1041,19 @@ export default function Admin() {
       // apart except waiting 10 minutes. The form now carries a note
       // field (prefilled with the old fixed text); a blank note falls
       // back to it.
-      await recordWithdrawalPayout(
-        sellerId,
-        amount,
-        currency,
-        payoutNote.trim() ||
-          "Manual withdrawal payout — paid by hand by the PulseMarket team.",
-        user
+      // Morning deep check 2026-12-08: the record used to await
+      // with no ceiling — a hung connection left the payout stuck
+      // until reload, and the team could not tell whether the
+      // balance had already dropped.
+      await withTimeout(
+        recordWithdrawalPayout(
+          sellerId,
+          amount,
+          currency,
+          payoutNote.trim() ||
+            "Manual withdrawal payout — paid by hand by the PulseMarket team.",
+          user
+        )
       );
       // Night deep check 2026-12-06: the seller was never told a
       // payout had been recorded — their Wallet balance dropped
@@ -987,7 +1072,14 @@ export default function Admin() {
       setPayoutAmount("");
       setPayoutCurrency("");
     } catch (err) {
-      setError(err?.message || "Could not record this payout.");
+      if (
+        !(await timedOut(
+          err,
+          "The connection timed out — the payout may have been recorded. Check the seller's balance before recording it again."
+        ))
+      ) {
+        setError(err?.message || "Could not record this payout.");
+      }
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -1039,7 +1131,9 @@ export default function Admin() {
               with new photos. Photo links work for an hour, then expire.
             </p>
             {pendingError ? <p className="mt-2 text-sm text-red-600">{pendingError}</p> : null}
-            {pendingVerifications.length === 0 ? (
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading verifications…</p>
+            ) : pendingVerifications.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No verifications waiting.</p>
             ) : (
               <ul className="mt-2 space-y-2">
@@ -1102,7 +1196,21 @@ export default function Admin() {
                       </GhostButton>
                       <GhostButton
                         type="button"
-                        disabled={busyAction !== ""}
+                        // Night deep check 2026-12-07: Approve used
+                        // to be live before the team ever opened the
+                        // ID photos — one stray tap approved a
+                        // student nobody had looked at. It stays off
+                        // until the photos have been opened (the
+                        // signed URLs are minted then); for a legacy
+                        // student with no photos on file the open
+                        // still counts, and the note above says
+                        // approve only if you know them.
+                        disabled={busyAction !== "" || !photoUrls[v.user_id]}
+                        title={
+                          !photoUrls[v.user_id]
+                            ? "Open the ID photos first — Approve stays off until you have seen them."
+                            : undefined
+                        }
                         onClick={() => handleApproveVerification(v)}
                       >
                         {busyAction === `approved-${v.user_id}` ? "Approving…" : "Approve"}
@@ -1350,6 +1458,20 @@ export default function Admin() {
                   {resolvedDisputes.map((d) => (
                     <li key={d.id} className="text-sm text-neutral-500">
                       {d.ticket_id} · {d.category} · resolved {timeAgo(d.resolved_at)}
+                      {/* Night deep check 2026-12-07: the list used
+                          to show only the ticket and the time — the
+                          team could not tell HOW a dispute ended
+                          without opening it. The resolution note is
+                          the outcome record (fetchAllDisputes selects
+                          it); show it here. Older rows resolved
+                          before notes were required have none. */}
+                      {d.resolution_note ? (
+                        <span className="block text-neutral-600 dark:text-neutral-400">
+                          How it ended: {d.resolution_note}
+                        </span>
+                      ) : (
+                        <span className="block">No resolution note on file.</span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1428,7 +1550,9 @@ export default function Admin() {
               or the order cannot go ahead, cancel it here and return the transfer by hand.
             </p>
             {paidError ? <p className="mt-2 text-sm text-red-600">{paidError}</p> : null}
-            {paidOrders.length === 0 ? (
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading paid orders…</p>
+            ) : paidOrders.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No paid orders waiting.</p>
             ) : (
               <ul className="mt-2 space-y-2">
@@ -1465,7 +1589,9 @@ export default function Admin() {
               confirming marks the request paid and boosts the listing.
             </p>
             {boostError ? <p className="mt-2 text-sm text-red-600">{boostError}</p> : null}
-            {boostRequests.length === 0 && !boostError ? (
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading boost requests…</p>
+            ) : boostRequests.length === 0 && !boostError ? (
               <p className="mt-2 text-sm text-neutral-500">No boost requests waiting.</p>
             ) : null}
             {boostRequests.length > 0 ? (
@@ -1510,7 +1636,9 @@ export default function Admin() {
               anything on its own — nudge the buyer, then resolve by hand.
             </p>
             {staleError ? <p className="mt-2 text-sm text-red-600">{staleError}</p> : null}
-            {staleShipped.length === 0 ? (
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading shipped orders…</p>
+            ) : staleShipped.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No shipped orders stuck waiting.</p>
             ) : (
               <ul className="mt-2 space-y-2">
@@ -1576,7 +1704,9 @@ export default function Admin() {
               owed — return the transfer to the buyer by hand.
             </p>
             {stuckError ? <p className="mt-2 text-sm text-red-600">{stuckError}</p> : null}
-            {stuckMoney.length === 0 ? (
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading stuck money orders…</p>
+            ) : stuckMoney.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No stuck money orders.</p>
             ) : (
               <ul className="mt-2 space-y-2">

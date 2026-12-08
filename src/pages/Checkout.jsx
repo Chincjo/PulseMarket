@@ -534,15 +534,98 @@ export default function Checkout() {
       // and still refresh the listing on screen so the total
       // shown is the true one. Without a live deal, a moved price
       // still refuses so the buyer sees the new total first.
+      // Morning deep check 2026-12-08: the conversation re-read
+      // only ran when the LISTING price had moved — a deal lapsing
+      // (or being re-agreed) while the page was open left the
+      // stale agreed total on screen while createOrder charged
+      // the full listing price, with no warning. Re-read the
+      // conversation on EVERY reserve now, and refuse the tap
+      // whenever the deal or its terms moved, after refreshing
+      // the screen so the buyer sees the true total first.
       const freshRes = await fetchListingChecked(listingId);
       if (freshRes.failed) {
         throw new Error("Could not check the price — check your connection and try again.");
       }
-      if (freshRes.row && freshRes.row.price !== listing.price) {
-        setListing(freshRes.row);
-        if (!agreedPriceLive(conv?.agreed_price, conv?.agreed_terms)) {
+      const freshListing = freshRes.row || listing;
+      // Night deep check 2026-12-07: the morning fix read `conv`
+      // here — but `conv` is not in scope in reserve() (it only
+      // exists in the load effect and retryConversation), so any
+      // price change threw ReferenceError and blocked checkout
+      // until reload. Re-read the conversation fresh instead: the
+      // deal may also have lapsed (or been agreed) while this
+      // page was open, and the fresh row is the truth. A failed
+      // re-read refuses with a connection message rather than
+      // guessing — the buyer retries instead of being charged the
+      // wrong price.
+      let freshConv = null;
+      try {
+        freshConv = await withTimeout(
+          fetchConversationForListingOrThrow(listingId, user.id)
+        );
+      } catch {
+        throw new Error("Could not check your agreed price — check your connection and try again.");
+      }
+      const freshTerms = liveAgreedTerms(freshConv?.agreed_terms);
+      const freshLive = agreedPriceLive(freshConv?.agreed_price, freshConv?.agreed_terms);
+      const freshAgreed = freshLive ? Number(freshConv.agreed_price) : null;
+      // The deal moved since this page loaded: refresh the screen
+      // and refuse this tap so the buyer sees the true total
+      // before paying. createOrder would charge the fresh price
+      // anyway — the refusal is about the shown total, not the
+      // charge. A lapsed deal also drops the snapshot's delivery
+      // defaults (the snapshot no longer applies), unless the
+      // buyer already chose for themselves.
+      if (freshAgreed !== agreedPrice) {
+        setAgreedPrice(freshAgreed);
+        setAgreedTerms(freshTerms);
+        agreedTermsRef.current = freshTerms;
+        if (freshListing.price !== listing.price) setListing(freshListing);
+        if (freshAgreed === null || freshTerms) {
+          // A lapsed deal drops the snapshot's delivery defaults
+          // (the snapshot no longer applies); a fresh deal brings
+          // its own. Either way the buyer keeps a choice they
+          // already made themselves.
+          if (!deliveryTouchedRef.current) {
+            const methods = freshTerms?.deliveryMethods || freshListing.delivery_methods || [];
+            if (!methods.includes("meetup") && methods.includes("shipping")) {
+              setDeliveryMethod("shipping");
+              setPaymentMethod("held");
+            } else if (methods.includes("meetup")) {
+              setDeliveryMethod("meetup");
+            }
+          }
+        }
+        if (!spotTouchedRef.current) {
+          setMeetupSpot(
+            freshTerms?.meetupSpot ||
+              freshListing.meetup_spot ||
+              (freshListing.university ? SAFE_MEETUP_SPOTS[0] : GENERIC_MEETUP_SPOTS[0])
+          );
+        }
+        if (agreedPrice !== null && freshAgreed === null) {
           throw new Error(
-            `The price changed to ${formatMoney(freshRes.row.price, listingCurrency)} — check the new total and try again.`
+            `The agreed price expired — the item is now ${formatMoney(freshListing.price, listingCurrency)} before fees. Check the new total and try again.`
+          );
+        }
+        throw new Error(
+          `The agreed price changed to ${formatMoney(freshAgreed, listingCurrency)} — check the new total and try again.`
+        );
+      }
+      // Same price, different terms (re-agreed with other delivery
+      // details): the stale snapshot could wrongly disable a
+      // delivery method the live deal now offers. Refresh and
+      // refuse the same way.
+      if (JSON.stringify(freshTerms) !== JSON.stringify(agreedTermsRef.current)) {
+        setAgreedTerms(freshTerms);
+        agreedTermsRef.current = freshTerms;
+        if (freshListing.price !== listing.price) setListing(freshListing);
+        throw new Error("The agreed deal changed — check the delivery options and total, then try again.");
+      }
+      if (freshListing.price !== listing.price) {
+        setListing(freshListing);
+        if (!freshLive) {
+          throw new Error(
+            `The price changed to ${formatMoney(freshListing.price, listingCurrency)} — check the new total and try again.`
           );
         }
       }
