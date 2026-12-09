@@ -23,7 +23,7 @@ import Verify from "./pages/Verify.jsx";
 import Welcome from "./pages/Welcome.jsx";
 import SignIn from "./pages/SignIn.jsx";
 import ListingDetail from "./pages/ListingDetail.jsx";
-import { Logo } from "./components/ui.jsx";
+import { CopySupportEmail, Logo } from "./components/ui.jsx";
 import { GraceBall } from "./components/GracePicker.jsx";
 import { getSettings, getVerification, saveVerification } from "./lib/store";
 import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
@@ -548,7 +548,7 @@ function Shell() {
             <p className="mt-1">
               Buy and sell safely with verified sellers around the world.
             </p>
-            <p className="mt-2">Support: pulsemarketsupport@gmail.com</p>
+            <p className="mt-2"><CopySupportEmail /></p>
             <p className="mt-3 text-xs text-neutral-400">
               Cash face-to-face deals have no fees. Held payments release only after the buyer confirms.
             </p>
@@ -664,7 +664,7 @@ function Shell() {
             Buy and sell safely with verified sellers around the world.
           </p>
           <p className="mt-2">
-            Support: pulsemarketsupport@gmail.com
+            <CopySupportEmail />
           </p>
           <p className="mt-2 flex flex-wrap gap-3">
             <Link to="/invite" className="underline">Invite friends</Link>

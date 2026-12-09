@@ -4,7 +4,7 @@
 // only after the account is created AND student verification is submitted
 // does the home page and the rest of the app unlock.
 import { Link } from "react-router-dom";
-import { GhostButton, Logo, PrimaryButton } from "../components/ui";
+import { CopySupportEmail, GhostButton, Logo, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 
 const SAFETY = [
@@ -54,7 +54,7 @@ export default function Welcome() {
       ) : null}
 
       <p className="mt-8 text-xs text-neutral-400">
-        Support: pulsemarketsupport@gmail.com
+        <CopySupportEmail />
       </p>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Scroll reveal (web animations, Dec 2026): wraps a section, fades
 // it in once when it enters view. Reduced-motion users see it
@@ -28,6 +28,28 @@ export function Reveal({ children, className = "" }) {
     <div ref={ref} className={`reveal ${className}`}>
       {children}
     </div>
+  );
+}
+
+// Tap-to-copy support email (Dec 2026): the footer shows the support
+// email as plain text, so tapping it copies it and says "Copied".
+// No clipboard (old browser) → opens a mail to support instead.
+export function CopySupportEmail() {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
+      await navigator.clipboard.writeText("pulsemarketsupport@gmail.com");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.location.href = "mailto:pulsemarketsupport@gmail.com";
+    }
+  }
+  return (
+    <button type="button" onClick={copy} className="pressable underline">
+      {copied ? "Support email copied" : "Support: pulsemarketsupport@gmail.com"}
+    </button>
   );
 }
 
