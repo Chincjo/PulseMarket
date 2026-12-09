@@ -353,8 +353,14 @@ function Shell() {
   // no stale row is ever painted, and it is not a setState inside
   // an effect.
   const [graceUiUser, setGraceUiUser] = useState(user?.id ?? null);
-  if (user?.id !== graceUiUser) {
-    setGraceUiUser(user?.id ?? null);
+  // Signed out, user?.id is undefined but the state holds null
+  // (?? null above) — comparing the raw id against the state
+  // therefore never converges, and the fresh object below
+  // re-renders for ever (React error #301, whole app down for
+  // signed-out visitors). Normalise both sides to null.
+  const currentUserId = user?.id ?? null;
+  if (currentUserId !== graceUiUser) {
+    setGraceUiUser(currentUserId);
     setGraceUi({ row: null, offer: null, loaded: false });
   }
   const [graceClosedTick, setGraceClosedTick] = useState(0);
