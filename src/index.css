@@ -39,3 +39,115 @@ textarea {
 ::placeholder {
   color: #9ca3af;
 }
+
+/* Web animations (Dec 2026): CSS-first, phone-first. The four
+   mouse-only effects (magnetic button, cursor spotlight, tilt
+   card, custom cursor) are deliberately skipped — most students
+   are on phones, with no mouse to track. */
+
+/* 4. Smooth scrolling (off for reduced motion, below). */
+html {
+  scroll-behavior: smooth;
+}
+
+/* 1. Scroll reveal: sections fade in once as they enter view.
+   The Reveal component (components/ui.jsx) adds .reveal-in via
+   IntersectionObserver. A React app needs JS anyway, so the
+   hidden-by-default start state is safe here. */
+.reveal {
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* 2. Sticky nav: shrink + frosted glass once scrolled. */
+.app-header .header-inner {
+  transition: padding 0.25s ease;
+}
+.app-header.scrolled .header-inner {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.app-header.scrolled {
+  background: rgb(255 255 255 / 0.82);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1px 12px rgb(0 0 0 / 0.06);
+}
+.dark .app-header.scrolled {
+  background: rgb(0 0 0 / 0.82);
+}
+
+/* 3. Press / hover feedback for buttons and listing cards —
+   a small lift on hover, a press-down on tap/click. */
+.pressable {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.pressable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.1);
+}
+.pressable:active {
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+/* 5. Back to top: hidden until scrolled, fades/slides in. */
+.to-top {
+  position: fixed;
+  right: 1rem;
+  bottom: 5.5rem;
+  z-index: 30;
+  display: flex;
+  height: 2.75rem;
+  width: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: #7d5027;
+  color: #fff;
+  font-size: 1.25rem;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.2);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.to-top.show {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* 6. Dropdown controls: the app only has native <select> menus
+   (Search, Sell, Settings…) — their popup is drawn by the OS
+   and cannot be animated, so the smooth part is the control
+   itself: border and focus ring ease in instead of snapping. */
+select {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+select:focus {
+  box-shadow: 0 0 0 3px rgb(125 80 39 / 0.15);
+}
+
+/* Reduced motion: everything instant, nothing stays hidden. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}

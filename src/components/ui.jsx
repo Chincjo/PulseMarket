@@ -1,3 +1,36 @@
+import { useEffect, useRef } from "react";
+
+// Scroll reveal (web animations, Dec 2026): wraps a section, fades
+// it in once when it enters view. Reduced-motion users see it
+// at once — no waiting on an animation they asked off.
+export function Reveal({ children, className = "" }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.classList.add("reveal-in");
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          el.classList.add("reveal-in");
+          io.disconnect();
+        }
+      },
+      { threshold: 0.12 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className={`reveal ${className}`}>
+      {children}
+    </div>
+  );
+}
+
 export function Logo({ size = 36 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-label="PulseMarket logo">
@@ -29,7 +62,7 @@ export function PrimaryButton({ children, className = "", ...props }) {
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`pressable inline-flex items-center justify-center rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     >
       {children}
@@ -41,7 +74,7 @@ export function GhostButton({ children, className = "", ...props }) {
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
+      className={`pressable inline-flex items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
       {...props}
     >
       {children}

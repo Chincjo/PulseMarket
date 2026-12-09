@@ -18,7 +18,7 @@ export function ListingCard({ listing }) {
   return (
     <Link
       to={`/listing/${listing.id}`}
-      className="block rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800"
+      className="pressable block rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800"
     >
       {listing.photos?.[0] ? (
         <img

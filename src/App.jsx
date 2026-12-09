@@ -113,6 +113,16 @@ function Shell() {
   const verifyUserRef = useRef(null);
   const verifyDoneRef = useRef(false);
 
+  // Web animations (Dec 2026): header shrink + back-to-top both
+  // key off whether the page has scrolled past 24px.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   useEffect(() => {
     applyAppearance(getSettings());
   }, []);
@@ -591,8 +601,8 @@ function Shell() {
   // 3) Verified student: the full app.
   return (
     <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
-      <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
-        <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
+      <header className={`app-header sticky top-0 z-20 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95${scrolled ? " scrolled" : ""}`}>
+        <div className="header-inner mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
           <Link to="/" className="flex items-center gap-2">
             <Logo size={32} />
             <span className="text-lg font-bold">PulseMarket</span>
@@ -688,6 +698,20 @@ function Shell() {
             }}
           />
         )}
+
+      <button
+        type="button"
+        aria-label="Back to top"
+        onClick={() =>
+          window.scrollTo({
+            top: 0,
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          })
+        }
+        className={`to-top${scrolled ? " show" : ""}`}
+      >
+        ↑
+      </button>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
         <div className="mx-auto grid max-w-2xl grid-cols-7">

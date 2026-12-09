@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, UNIVERSITY_NAMES, universityState } from "../lib/data";
-import { EmptyState, PrimaryButton } from "../components/ui";
+import { EmptyState, PrimaryButton, Reveal } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
 import GracePicker from "../components/GracePicker";
 import {
@@ -215,6 +215,7 @@ export default function Home({ user, verification }) {
             }}
           />
         )}
+      <Reveal>
       <section className="pt-2">
         <h1 className="text-3xl font-bold leading-tight sm:text-4xl">
           Buy and sell safely with verified sellers.
@@ -237,12 +238,14 @@ export default function Home({ user, verification }) {
             placeholder="Search items, e.g. calculator"
             className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black"
           />
-          <button className="rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white">
+          <button className="pressable rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white">
             Search
           </button>
         </form>
       </section>
+      </Reveal>
 
+      <Reveal>
       <section>
         <h2 className="text-lg font-bold">How PulseMarket keeps you safe</h2>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -269,7 +272,9 @@ export default function Home({ user, verification }) {
           </div>
         </div>
       </section>
+      </Reveal>
 
+      <Reveal>
       <section>
         <h2 className="text-lg font-bold">Trending</h2>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -284,7 +289,9 @@ export default function Home({ user, verification }) {
           ))}
         </div>
       </section>
+      </Reveal>
 
+      <Reveal>
       <section>
         <h2 className="text-lg font-bold">Near you{myState ? ` — ${myState}` : ""}</h2>
         <div className="mt-3">
@@ -355,7 +362,9 @@ export default function Home({ user, verification }) {
           )}
         </div>
       </section>
+      </Reveal>
 
+      <Reveal>
       <section>
         <h2 className="text-lg font-bold">Just dropped</h2>
         <div className="mt-3">
@@ -418,7 +427,9 @@ export default function Home({ user, verification }) {
           ) : null}
         </div>
       </section>
+      </Reveal>
 
+      <Reveal>
       <section>
         <h2 className="text-lg font-bold">Universities on PulseMarket</h2>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -435,6 +446,8 @@ export default function Home({ user, verification }) {
           </span>
         </div>
       </section>
+      </Reveal>
     </div>
   );
 }
+
