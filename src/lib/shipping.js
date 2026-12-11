@@ -169,6 +169,26 @@ async function advanceAlreadyReleased(orderId) {
   return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 }
 
+// Milestone 51: part of the held money already sent to the seller
+// while a dispute was open (kind 'partial_release' in the seller's
+// available bucket). A return refund subtracts it so the seller is
+// never paid the same money twice. Same fail-closed read as
+// advanceAlreadyReleased above.
+async function partialAlreadyReleased(orderId) {
+  if (!supabase || !orderId) return 0;
+  const { data, error } = await supabase
+    .from("wallet_ledger")
+    .select("amount")
+    .eq("order_id", orderId)
+    .eq("kind", "partial_release")
+    .eq("bucket", "available");
+  if (error) {
+    dbError(error, "read partial release");
+    throw new Error("Could not check the money already sent to the seller — check your connection and try again.");
+  }
+  return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+}
+
 // Morning deep check 2026-11-28: the summed amount of one ledger
 // leg (kind + bucket) for an order, or null when no such leg exists
 // — same helper as orders.js ledgerMoveAmount. The paired-leg
@@ -1286,6 +1306,17 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   const itemPrice = Number(order.item_price) || 0;
   const shippingFee = Number(order.shipping_fee) || 0;
   const advance = await advanceAlreadyReleased(order.id);
+  // Milestone 51: a partial release already paid to the seller
+  // comes out of every refund amount below — the same money cannot
+  // be paid twice. Seller fault pays the full total less the
+  // partial; buyer fault pays the item price less the part of the
+  // partial that already ate into it (partial + advance − shipping).
+  const partial = await partialAlreadyReleased(order.id);
+  const sellerFaultRefund = Math.max(0, total - partial);
+  const buyerFaultRefund = Math.max(
+    0,
+    itemPrice - Math.max(0, partial + advance - shippingFee)
+  );
   // Double-resolve guard: the refund must move exactly once. The
   // database refuses a second refund pair too (unique indexes in
   // supabase/milestone-14.sql); this check gives the plain error.
@@ -1413,8 +1444,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // priced from it.
   await correctFaultLabel();
   // Money still sitting in the seller's held bucket for this order:
-  // the full total, minus any advance already released.
-  const remainingHeld = Math.max(0, total - advance);
+  // the full total, minus any advance already released and any
+  // partial release already paid to the seller.
+  const remainingHeld = Math.max(0, total - advance - partial);
   let note;
 
   if (fault === "seller") {
@@ -1434,7 +1466,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         // back, fees included — NOT item + shipping. The shipping
         // advance the seller already received is clawed back
         // separately as a seller debt below, so the books balance.
-        amount: total,
+        // Milestone 51: less any partial release already paid to
+        // the seller (sellerFaultRefund above).
+        amount: sellerFaultRefund,
         note: `Refund — seller fault return, order ${order.code}`,
       },
     ];
@@ -1449,7 +1483,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         // half recorded and the team must try again. A failed check
         // throws its own (connection) error instead of guessing.
         const paid = await ledgerMoveAmount(order.id, "refund", "available");
-        if (paid === null || paid !== total) {
+        if (paid === null || paid !== sellerFaultRefund) {
           throw new Error(
             "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
           );
@@ -1468,7 +1502,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     note =
       // Night deep check 2026-11-29: the note used to say "naira"
       // with raw amounts even on a USD/GHS order.
-      `Seller fault: the buyer gets ${formatMoney(total, order.currency || "NGN")} back (the full total — item price + shipping + fees). ` +
+      `Seller fault: the buyer gets ${formatMoney(sellerFaultRefund, order.currency || "NGN")} back (the full total — item price + shipping + fees${partial > 0 ? ", less what was already sent to the seller" : ""}). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to seller fault first. `
         : "") +
@@ -1488,11 +1522,13 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         userId: order.buyer_id,
         bucket: "available",
         kind: "refund",
-        amount: itemPrice,
+        // Milestone 51: less any partial release already paid to
+        // the seller (buyerFaultRefund above).
+        amount: buyerFaultRefund,
         note: `Refund — buyer fault return, order ${order.code}`,
       },
     ];
-    const remainingShipping = Math.max(0, shippingFee - advance);
+    const remainingShipping = Math.max(0, shippingFee - advance - partial);
     if (remainingShipping > 0) {
       moves.push({
         userId: order.seller_id,
@@ -1523,7 +1559,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     note =
       // Night deep check 2026-11-29: the note used to say "naira"
       // with raw amounts even on a USD/GHS order.
-      `Buyer fault: the buyer gets the item price back only (${formatMoney(itemPrice, order.currency || "NGN")}). ` +
+      `Buyer fault: the buyer gets ${formatMoney(buyerFaultRefund, order.currency || "NGN")} back (the item price only${partial > 0 ? ", less what was already sent to the seller" : ""}). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to buyer fault first. `
         : "") +

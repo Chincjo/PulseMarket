@@ -7,9 +7,13 @@
 //
 // For the team it shows:
 //   (a) open disputes, with a detail view (explanation, evidence
-//       links, order summary) and a Resolve action. Resolving records
+//       links labelled by side, order summary, 48h window) and a
+//       Resolve action that records the outcome. Resolving records
 //       the outcome only — it does NOT move any money. Money moves
 //       only through the existing manual release / refund steps.
+//       The detail also holds the return-shipping split, the
+//       partial release to the seller, and the seller pause button
+//       (Milestone 51).
 //   (b) the security log (latest 100 rows, newest first).
 //   (c) currently frozen orders (orders where frozen = true).
 //
@@ -25,6 +29,7 @@ import {
   fetchPaidOrders,
   fetchStaleShippedOrders,
   fetchStuckMoneyOrders,
+  partialReleased,
   reconcileOrder,
   refundHeldOrder,
 } from "../lib/orders";
@@ -34,10 +39,18 @@ import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
 import {
+  DISPUTE_OUTCOMES,
+  DISPUTE_OUTCOME_LABELS,
+  disputeWindowEndsAt,
+  disputeWindowOpen,
   fetchAllDisputes,
   fetchFrozenOrders,
+  fetchReturnShipping,
   fetchSecurityLog,
   isOwnerUser,
+  markReturnSharePaid,
+  partialReleaseToSeller,
+  recordReturnShipping,
   resolveDispute,
 } from "../lib/disputes";
 import {
@@ -45,7 +58,9 @@ import {
   confirmBoostPurchase,
   fetchBoostRequests,
   fetchPendingVerifications,
+  fetchVerificationFlagged,
   reviewVerification,
+  setVerificationFlagged,
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
@@ -200,6 +215,19 @@ export default function Admin() {
   });
   const [resolutionNote, setResolutionNote] = useState("");
   const [resolving, setResolving] = useState(false);
+  // Milestone 51 — dispute detail: the outcome the team picks, the
+  // return-shipping split, the partial release to the seller, and
+  // the seller's paused state.
+  const [resolutionOutcome, setResolutionOutcome] = useState("refund_return");
+  const [returnShipping, setReturnShipping] = useState(null);
+  const [returnCost, setReturnCost] = useState("");
+  const [returnDiscount, setReturnDiscount] = useState("");
+  const [partialAmount, setPartialAmount] = useState("");
+  const [partialReason, setPartialReason] = useState("");
+  const [partialRemaining, setPartialRemaining] = useState(null);
+  const [partialSent, setPartialSent] = useState(0);
+  const [sellerFlagged, setSellerFlagged] = useState(null);
+  const [flagReason, setFlagReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // Night deep check 2026-12-07: the secondary lists (pending
@@ -374,17 +402,46 @@ export default function Admin() {
     setSelectedOrder(null);
     setSelectedEvidence([]);
     setResolutionNote("");
+    setResolutionOutcome("refund_return");
+    setReturnShipping(null);
+    setReturnCost("");
+    setReturnDiscount("");
+    setPartialAmount("");
+    setPartialReason("");
+    setPartialRemaining(null);
+    setPartialSent(0);
+    setSellerFlagged(null);
+    setFlagReason("");
     setNotice("");
     setError("");
     setLoadingDispute(true);
     try {
-      const [order, rows] = await Promise.all([
+      const [order, rows, ship, sent] = await Promise.all([
         fetchOrder(dispute.order_id),
         fetchEvidenceForOrder(dispute.order_id),
+        fetchReturnShipping(dispute.order_id),
+        // Milestone 51: auxiliary reads — a failed one must not
+        // brick the dispute review. The partial sum is display
+        // only (the RPC enforces the cap); a failed flag read
+        // leaves the state unknown and the buttons still work.
+        partialReleased(dispute.order_id).catch(() => 0),
       ]);
       if (request !== disputeRequest.current) return;
       setSelectedOrder(order);
       setSelectedEvidence(rows || []);
+      setReturnShipping(ship);
+      if (ship) {
+        setReturnCost(String(ship.cost));
+        setReturnDiscount(String(ship.gig_discount || 0));
+      }
+      setPartialSent(sent || 0);
+      // The seller id is known only once the order loads — the
+      // flag read runs after, with the same token check.
+      if (order?.seller_id) {
+        const flagged = await fetchVerificationFlagged(order.seller_id).catch(() => null);
+        if (request !== disputeRequest.current) return;
+        setSellerFlagged(flagged);
+      }
     } catch (err) {
       if (request !== disputeRequest.current) return;
       setError(err?.message || "Could not load this dispute.");
@@ -452,18 +509,165 @@ export default function Admin() {
     setNotice("");
     setResolving(true);
     try {
-      await withTimeout(resolveDispute(selectedId, { resolutionNote }));
-      setNotice("Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move.");
+      await withTimeout(resolveDispute(selectedId, { resolutionNote, outcome: resolutionOutcome }));
+      // Milestone 51: resolving 'refund and return' does NOT block
+      // a release by itself — that is the open HIGH decision. Say
+      // so here, at the exact moment it matters: the team must
+      // send the refund by hand now, before anyone releases.
+      setNotice(
+        resolutionOutcome === "refund_return"
+          ? "Dispute marked resolved — refund and return. Send the refund by hand NOW, before anyone releases the money: resolving does not block a release yet."
+          : "Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move."
+      );
       setSelectedId(null);
       setSelectedOrder(null);
       setSelectedEvidence([]);
       setResolutionNote("");
+      setResolutionOutcome("refund_return");
+      setReturnShipping(null);
+      setPartialRemaining(null);
       await load(true);
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not resolve this dispute.");
     } finally {
       actionRef.current = "";
       setResolving(false);
+    }
+  }
+
+  // Milestone 51 — record the return-shipping split for this
+  // dispute: the cost of sending the parcel back, split equally
+  // between buyer and seller after any GIG discount. The shares go
+  // to a PulseMarket account by hand (Moniepoint bridge) — this
+  // only records the split, never moves money.
+  async function handleSaveReturnSplit(e) {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `return-split-${selectedOrder.id}`;
+    setBusyAction(`return-split-${selectedOrder.id}`);
+    try {
+      const row = await withTimeout(
+        recordReturnShipping(selectedOrder.id, {
+          cost: Number(returnCost),
+          gigDiscount: Number(returnDiscount) || 0,
+          disputeId: selectedId,
+        })
+      );
+      setReturnShipping(row);
+      setNotice(
+        `Return shipping saved — ${formatMoney(row.cost, selectedOrder.currency)} cost, ${formatMoney(row.gig_discount, selectedOrder.currency)} GIG discount, buyer pays ${formatMoney(row.buyer_share, selectedOrder.currency)}, seller pays ${formatMoney(row.seller_share, selectedOrder.currency)}. Each side sends their share to the PulseMarket account by hand.`
+      );
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not save the return shipping split.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  async function handleMarkSharePaid(side) {
+    if (!selectedOrder) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `return-paid-${side}-${selectedOrder.id}`;
+    setBusyAction(`return-paid-${side}-${selectedOrder.id}`);
+    try {
+      const row = await withTimeout(markReturnSharePaid(selectedOrder.id, side));
+      setReturnShipping(row);
+      setNotice(`Marked the ${side}'s return-shipping share as paid.`);
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not mark the share as paid.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Milestone 51 — send part of the held money to the seller while
+  // the dispute is open (the buyer is not cooperating). The server
+  // caps it at what the seller is still owed and returns the
+  // remainder.
+  async function handlePartialRelease(e) {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    const amount = Number(partialAmount) || 0;
+    if (
+      !window.confirm(
+        `Send ${formatMoney(amount, selectedOrder.currency)} of the held money to the seller now? This cannot be undone — the money leaves the hold.`
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `partial-${selectedOrder.id}`;
+    setBusyAction(`partial-${selectedOrder.id}`);
+    try {
+      const remaining = await withTimeout(
+        partialReleaseToSeller(selectedOrder.id, amount, partialReason)
+      );
+      setPartialRemaining(remaining);
+      setPartialSent((prev) => prev + amount);
+      setPartialAmount("");
+      setPartialReason("");
+      setNotice(
+        `Sent ${formatMoney(amount, selectedOrder.currency)} to the seller. The seller is still owed ${formatMoney(remaining, selectedOrder.currency)} on this order.`
+      );
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not send part of the held money.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Milestone 51 — pause / unpause the seller's account. The seller
+  // must cooperate with the dispute — send their evidence, answer
+  // within 48 hours, accept the return — or the team withholds
+  // their money and pauses the account until settled.
+  async function handleFlagSeller(flag) {
+    if (!selectedOrder?.seller_id) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    if (
+      !window.confirm(
+        flag
+          ? "Pause this seller's account? They cannot sell or list until the matter is settled."
+          : "Unpause this seller's account? They can sell and list again."
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `flag-${selectedOrder.seller_id}`;
+    setBusyAction(`flag-${selectedOrder.seller_id}`);
+    try {
+      await withTimeout(setVerificationFlagged(selectedOrder.seller_id, flag, flagReason));
+      setSellerFlagged(flag);
+      setFlagReason("");
+      setNotice(flag ? "Seller account paused — they cannot sell or list until this is settled." : "Seller account active again.");
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not change the seller's account.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
     }
   }
 
@@ -1452,6 +1656,14 @@ export default function Admin() {
                         ) : (
                           <p className="mt-1 text-sm text-neutral-500">Order could not be loaded.</p>
                         )}
+                        {/* Milestone 51 — the 48-hour receive-and-inspect window, counted from delivery. */}
+                        {!loadingDispute && selectedOrder?.status === "delivered" && disputeWindowEndsAt(selectedOrder) ? (
+                          <p className="mt-1 text-sm text-neutral-500">
+                            {disputeWindowOpen(selectedOrder)
+                              ? `48-hour check window open — the buyer must check by ${disputeWindowEndsAt(selectedOrder).toLocaleString("en-NG")}.`
+                              : `48-hour check window ended ${disputeWindowEndsAt(selectedOrder).toLocaleString("en-NG")} — weigh the lateness when deciding.`}
+                          </p>
+                        ) : null}
 
                         <p className="mt-3 text-xs font-semibold text-neutral-500">Evidence</p>
                         {loadingDispute ? (
@@ -1472,6 +1684,9 @@ export default function Admin() {
                               // shows an error instead of a dead link.
                               const signedUrl = signedEvidenceUrls.get(item.url);
                               const mintFailed = signedUrl != null && signedUrl === item.url;
+                              // Milestone 51 — evidence comes from BOTH sides: label each row by who recorded it.
+                              const side = item.user_id === selectedOrder?.buyer_id ? "Buyer" : item.user_id === selectedOrder?.seller_id ? "Seller" : "Other";
+                              const kindLabel = `${side} · ${item.kind}`;
                               return (
                               <li key={item.id} className="text-sm">
                                 {signedUrl && !mintFailed ? (
@@ -1481,16 +1696,16 @@ export default function Admin() {
                                     rel="noreferrer"
                                     className="font-semibold text-brown-dark underline"
                                   >
-                                    {item.kind} — {item.media_type}
+                                    {kindLabel} — {item.media_type}
                                     {item.media_type === "video" ? ` · ${item.duration_seconds ?? "?"}s` : ""}
                                   </a>
                                 ) : mintFailed ? (
                                   <span className="font-semibold text-red-600">
-                                    {item.kind} — {item.media_type} · link could not be made — reopen this dispute to try again
+                                    {kindLabel} — {item.media_type} · link could not be made — reopen this dispute to try again
                                   </span>
                                 ) : (
                                   <span className="font-semibold text-neutral-500">
-                                    {item.kind} — {item.media_type} · preparing a secure link…
+                                    {kindLabel} — {item.media_type} · preparing a secure link…
                                   </span>
                                 )}{" "}
                                 <span className="text-xs text-neutral-500">
@@ -1504,8 +1719,101 @@ export default function Admin() {
                           </ul>
                         )}
 
+                        {/* Milestone 51 — return shipping, partial release, seller account */}
+                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                          <p className="text-xs font-semibold text-neutral-500">Return shipping (dispute outcome)</p>
+                          <p className="mt-1 text-xs text-neutral-500">
+                            Split equally between buyer and seller after any GIG discount. Each side sends their share to the PulseMarket account by hand — this only records the split.
+                          </p>
+                          {returnShipping ? (
+                            <p className="mt-2 text-sm">
+                              Cost {formatMoney(returnShipping.cost, selectedOrder?.currency)} · GIG discount {formatMoney(returnShipping.gig_discount, selectedOrder?.currency)} · Buyer {formatMoney(returnShipping.buyer_share, selectedOrder?.currency)}{returnShipping.buyer_paid_at ? " — paid ✓" : " — not paid"} · Seller {formatMoney(returnShipping.seller_share, selectedOrder?.currency)}{returnShipping.seller_paid_at ? " — paid ✓" : " — not paid"}
+                            </p>
+                          ) : (
+                            <p className="mt-2 text-sm text-neutral-500">No return shipping recorded yet.</p>
+                          )}
+                          <form onSubmit={handleSaveReturnSplit} className="mt-2 flex flex-wrap items-end gap-2">
+                            <div>
+                              <label className="text-xs font-semibold text-neutral-500" htmlFor="return-cost">Return cost</label>
+                              <input id="return-cost" type="number" min="0" className={`${inputCls} mt-1 w-32`} value={returnCost} onChange={(e) => setReturnCost(e.target.value)} placeholder="7000" />
+                            </div>
+                            <div>
+                              <label className="text-xs font-semibold text-neutral-500" htmlFor="return-discount">GIG discount</label>
+                              <input id="return-discount" type="number" min="0" className={`${inputCls} mt-1 w-32`} value={returnDiscount} onChange={(e) => setReturnDiscount(e.target.value)} placeholder="0" />
+                            </div>
+                            <PrimaryButton type="submit" disabled={busyAction !== ""}>Save split</PrimaryButton>
+                          </form>
+                          {returnShipping ? (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <GhostButton type="button" onClick={() => handleMarkSharePaid("buyer")} disabled={busyAction !== "" || !!returnShipping.buyer_paid_at}>
+                                {returnShipping.buyer_paid_at ? "Buyer paid ✓" : "Mark buyer paid"}
+                              </GhostButton>
+                              <GhostButton type="button" onClick={() => handleMarkSharePaid("seller")} disabled={busyAction !== "" || !!returnShipping.seller_paid_at}>
+                                {returnShipping.seller_paid_at ? "Seller paid ✓" : "Mark seller paid"}
+                              </GhostButton>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                          <p className="text-xs font-semibold text-neutral-500">Send part of the held money to the seller</p>
+                          <p className="mt-1 text-xs text-neutral-500">
+                            For a buyer who does not cooperate within the 48 hours. The team decides the amount case by case. Send the part BEFORE marking the dispute resolved — a partial release needs an open dispute. Already sent: {formatMoney(partialSent, selectedOrder?.currency)}
+                            {partialRemaining !== null ? ` · Still owed: ${formatMoney(partialRemaining, selectedOrder?.currency)}` : ""}.
+                          </p>
+                          <form onSubmit={handlePartialRelease} className="mt-2 flex flex-wrap items-end gap-2">
+                            <div>
+                              <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-amount">Amount</label>
+                              <input id="partial-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={partialAmount} onChange={(e) => setPartialAmount(e.target.value)} placeholder="2000" />
+                            </div>
+                            <div className="min-w-40 flex-1">
+                              <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-reason">Reason</label>
+                              <input id="partial-reason" type="text" className={`${inputCls} mt-1`} value={partialReason} onChange={(e) => setPartialReason(e.target.value.slice(0, 280))} placeholder="Buyer not cooperating" />
+                            </div>
+                            <PrimaryButton type="submit" disabled={busyAction !== "" || !partialAmount}>Send to seller</PrimaryButton>
+                          </form>
+                        </div>
+
+                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                          <p className="text-xs font-semibold text-neutral-500">Seller account</p>
+                          <p className="mt-1 text-xs text-neutral-500">
+                            {sellerFlagged === null
+                              ? "Loading the seller's account state…"
+                              : sellerFlagged
+                                ? "Paused — the seller cannot sell or list until this is settled."
+                                : "Active — the seller can sell and list."}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-end gap-2">
+                            <div className="min-w-40 flex-1">
+                              <label className="text-xs font-semibold text-neutral-500" htmlFor="flag-reason">Reason</label>
+                              <input id="flag-reason" type="text" className={`${inputCls} mt-1`} value={flagReason} onChange={(e) => setFlagReason(e.target.value.slice(0, 280))} placeholder="Seller not cooperating" />
+                            </div>
+                            {sellerFlagged ? (
+                              <PrimaryButton type="button" onClick={() => handleFlagSeller(false)} disabled={busyAction !== ""}>Unpause account</PrimaryButton>
+                            ) : (
+                              <PrimaryButton type="button" onClick={() => handleFlagSeller(true)} disabled={busyAction !== ""}>Pause account</PrimaryButton>
+                            )}
+                          </div>
+                        </div>
+
                         <form onSubmit={handleResolve} className="mt-4">
-                          <label className="text-xs font-semibold text-neutral-500" htmlFor="resolution-note">
+                          <label className="text-xs font-semibold text-neutral-500" htmlFor="resolution-outcome">
+                            Outcome
+                          </label>
+                          <select
+                            id="resolution-outcome"
+                            className={`${inputCls} mt-1`}
+                            value={resolutionOutcome}
+                            onChange={(e) => setResolutionOutcome(e.target.value)}
+                            disabled={resolving}
+                          >
+                            {DISPUTE_OUTCOMES.map((o) => (
+                              <option key={o} value={o}>
+                                {DISPUTE_OUTCOME_LABELS[o]}
+                              </option>
+                            ))}
+                          </select>
+                          <label className="mt-3 block text-xs font-semibold text-neutral-500" htmlFor="resolution-note">
                             Resolution note
                           </label>
                           <textarea
@@ -1518,8 +1826,10 @@ export default function Admin() {
                             disabled={resolving}
                           />
                           <p className="mt-1 text-xs text-neutral-500">
-                            Outcome: resolved. Resolving does not move any money — money moves
+                            Outcome: {DISPUTE_OUTCOME_LABELS[resolutionOutcome]}. Resolving does not move any money — money moves
                             only through the manual release or refund steps.
+                            {resolutionOutcome === "refund_return" ? " Send the refund by hand right after resolving — resolving does not block a release yet." : ""}
+                            {resolutionOutcome === "release_part" ? " Send the part first (above) — a partial release needs an open dispute, and resolving closes it." : ""}
                           </p>
                           {resolutionNote.trim().length < 5 ? (
                             <p className="mt-1 text-xs text-neutral-500">
@@ -1546,6 +1856,8 @@ export default function Admin() {
                   {resolvedDisputes.map((d) => (
                     <li key={d.id} className="text-sm text-neutral-500">
                       {d.ticket_id} · {d.category} · resolved {timeAgo(d.resolved_at)}
+                      {/* Milestone 51: how it ended, when recorded. */}
+                      {d.resolution_outcome ? ` · ${DISPUTE_OUTCOME_LABELS[d.resolution_outcome] || d.resolution_outcome}` : ""}
                       {/* Night deep check 2026-12-07: the list used
                           to show only the ticket and the time — the
                           team could not tell HOW a dispute ended

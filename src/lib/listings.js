@@ -1007,6 +1007,55 @@ export async function reviewVerification(userId, status, reason = null, note = n
   return true;
 }
 
+// Milestone 51 — pause / unpause a seller's account. The team
+// withholds the account when the seller does not cooperate with a
+// dispute: send their evidence, answer within 48 hours, accept the
+// return. A flagged student cannot start new chats (M19) or post
+// new listings (M25) until the matter is settled. The SECURITY
+// DEFINER RPC (milestone-51.sql §6) is the only thing that may
+// change verifications.flagged — the app never updates it directly.
+// The student is told, like a verification decision.
+export async function setVerificationFlagged(userId, flagged, reason = null) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!userId) throw new Error("Missing student.");
+  const cleanReason = reason == null ? null : String(reason).trim();
+  if (cleanReason !== null && cleanReason.length > 280) {
+    throw new Error("Keep the reason under 280 characters.");
+  }
+  await requireOwner();
+  const { error } = await supabase.rpc("set_verification_flagged", {
+    p_user_id: userId,
+    p_flagged: flagged === true,
+    p_reason: cleanReason,
+  });
+  if (error) throw error;
+  notifyUser(userId, {
+    kind: "system",
+    title: flagged === true ? "Your account is paused" : "Your account is active again",
+    body:
+      flagged === true
+        ? `Your account is paused while the PulseMarket team settles a dispute${cleanReason ? ` (${cleanReason})` : ""}. You cannot sell or list until it is settled.`
+        : "Your account is active again — you can sell and list.",
+    link: "/dashboard",
+  });
+  return true;
+}
+
+// Milestone 51 — whether a student's account is paused, for the
+// /admin dispute detail. Team only; a missing verification row
+// reads as not paused.
+export async function fetchVerificationFlagged(userId) {
+  if (!supabase || !userId) return false;
+  await requireOwner();
+  const { data, error } = await supabase
+    .from("verifications")
+    .select("flagged")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.flagged === true;
+}
+
 // Signed URL for one ID photo in the private bucket. Team only —
 // the only caller is the /admin photo viewer. Storage RLS also
 // refuses a non-team caller, but never mint a signed URL for a

@@ -41,6 +41,52 @@ export const DISPUTE_CATEGORIES = [
   "Other",
 ];
 
+// Milestone 51 — the written dispute agreement. The buyer must
+// read it and tap "I agree" before a report opens (see the
+// agreement page in src/pages/Dispute.jsx); "I don't agree" opens
+// nothing. Wording is the agreed design (see
+// dispute-return-flow-design.md, Step 2).
+export const DISPUTE_AGREEMENT = [
+  "Receive and check within 48 hours. You must receive the goods and check them within 48 hours of delivery — whether the item is like what you asked for, damaged, or not.",
+  "Evidence from both sides. You send videos and pictures showing what is wrong with the parcel. The seller also sends videos and pictures of what they sent. This is for safety, so nobody can lie about the parcel.",
+  "A refund means the parcel goes back. If the order is refunded, the same parcel is sent back to the seller.",
+  "Return shipping is split equally. The cost of sending the parcel back is split between you and the seller. If PulseMarket gets a discount from GIG, a small amount is taken off first, then the rest is split equally.",
+  "The split money goes to a PulseMarket account. You and the seller send your share into an account PulseMarket gives you. PulseMarket then books the return shipment with that money.",
+  "If the buyer does not cooperate, the team can act. Within the 48 hours, if the buyer does not cooperate or misbehaves, the team has the right to hold the funds and send part of it to the seller.",
+  "The same goes for the seller. The seller must also cooperate well with you and with the team: send their own videos and pictures, answer the team within the 48 hours, and accept the return when it comes back. If the seller does not cooperate or misbehaves, the team can withhold the seller's money and pause the seller's account until the matter is settled.",
+  "This is PulseMarket's way of settling things. The team watches everything, so nobody's money gets scammed and nobody gets abused. The rules bind both sides, not one.",
+];
+
+// Milestone 51 — the 48-hour receive-and-inspect window, counted
+// from delivery. Display only: a late report is still filed and
+// the team weighs the lateness — the design sets the window as a
+// duty on the buyer, not a hard refusal.
+export const DISPUTE_WINDOW_HOURS = 48;
+
+export function disputeWindowEndsAt(order) {
+  const at = order?.delivered_at ? new Date(order.delivered_at).getTime() : NaN;
+  if (Number.isNaN(at)) return null;
+  return new Date(at + DISPUTE_WINDOW_HOURS * 60 * 60 * 1000);
+}
+
+export function disputeWindowOpen(order) {
+  const ends = disputeWindowEndsAt(order);
+  return ends ? Date.now() <= ends.getTime() : null;
+}
+
+// Milestone 51 — how a dispute ended, recorded on resolve (see
+// milestone-51.sql §1). The refund-due flag the HIGH decision
+// will add later reads this: a 'refund_return' outcome is the one
+// that must block release until the refund is sent.
+export const DISPUTE_OUTCOMES = ["refund_return", "release_full", "release_part", "other"];
+
+export const DISPUTE_OUTCOME_LABELS = {
+  refund_return: "Refund and return",
+  release_full: "Release in full",
+  release_part: "Release in part",
+  other: "Other",
+};
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function dbError(err, where) {
@@ -182,12 +228,19 @@ export async function fetchDisputeVideoReady(orderId, buyerId) {
   return { ready, lastResolvedAt };
 }
 
-export async function fileDispute(orderId, { category, explanation, email }) {
+export async function fileDispute(orderId, { category, explanation, email, agreed }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
 
   const user = await currentUser();
   if (!user) throw new Error("Sign in first to report a problem.");
+
+  // Milestone 51 — the dispute agreement: the buyer must read it
+  // and agree before a report opens. "I don't agree" never reaches
+  // here — the page does not open the report at all.
+  if (agreed !== true) {
+    throw new Error("Read the dispute agreement and tap \"I agree\" before sending this report.");
+  }
 
   const cleanCategory = String(category || "").trim();
   if (!DISPUTE_CATEGORIES.includes(cleanCategory)) {
@@ -327,6 +380,9 @@ export async function fileDispute(orderId, { category, explanation, email }) {
       explanation: cleanExplanation,
       email: cleanEmail,
       status: "open",
+      // Milestone 51 — when the buyer agreed to the dispute
+      // agreement (milestone-51.sql §1).
+      agreement_accepted_at: new Date().toISOString(),
     })
     .select("ticket_id")
     .single();
@@ -587,7 +643,13 @@ export async function fetchDisputeDetail(disputeId) {
 // is open, and the manual release/refund steps refuse a frozen order —
 // so the freeze must be lifted here or the money could never move
 // after a resolution.
-export async function resolveDispute(disputeId, { resolutionNote }) {
+// Milestone 51: the team picks an outcome (refund_return /
+// release_full / release_part / other), recorded in
+// disputes.resolution_outcome (milestone-51.sql §1). Until the HIGH
+// decision is made, resolving 'refund_return' does NOT block a
+// release by itself — the team must send the refund by hand right
+// after resolving, before anyone releases.
+export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!disputeId) throw new Error("Missing dispute.");
   const note = String(resolutionNote || "").trim();
@@ -596,6 +658,9 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   }
   if (note.length > 1000) {
     throw new Error("Keep the resolution note under 1,000 characters.");
+  }
+  if (!DISPUTE_OUTCOMES.includes(outcome)) {
+    throw new Error("Choose how this dispute ended: refund and return, release in full, release in part, or other.");
   }
   const user = await requireOwner();
   // Morning deep check 2026-11-30: resolving must never unfreeze
@@ -757,6 +822,18 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
   const current = await fetchDisputeDetail(disputeId);
   if (!current) throw new Error("Report not found.");
   if (current.status === "resolved") {
+    // Milestone 51: a dispute resolved before outcomes were
+    // recorded has none on file — a retry with an outcome fills
+    // the gap. A recorded outcome is never rewritten here. Best
+    // effort: a failed fill must not break a resolve that already
+    // stands.
+    if (!current.resolution_outcome) {
+      try {
+        await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId);
+      } catch {
+        // Fill lost — the resolve itself already stands.
+      }
+    }
     // A first resolve can leave the dispute resolved but the order
     // still frozen: the unfreeze below runs AFTER the dispute row
     // is saved, so if it failed the money was frozen with no open
@@ -833,6 +910,7 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
     .update({
       status: "resolved",
       resolution_note: note,
+      resolution_outcome: outcome,
       resolved_at: new Date().toISOString(),
     })
     .eq("id", disputeId)
@@ -852,6 +930,16 @@ export async function resolveDispute(disputeId, { resolutionNote }) {
         .eq("id", disputeId)
         .maybeSingle();
       if (again && again.status === "resolved") {
+        // Milestone 51: same as the already-resolved branch above
+        // — a retry with an outcome fills a missing one, never
+        // rewrites a recorded one. Best effort, same as above.
+        if (!again.resolution_outcome) {
+          try {
+            await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId);
+          } catch {
+            // Fill lost — the resolve itself already stands.
+          }
+        }
         // Morning deep check 2026-12-02: this branch used to return
         // without the frozen check the fresh-call branch above does —
         // if the first resolve died between flipping the dispute and
@@ -1021,4 +1109,111 @@ export async function fetchFrozenOrders() {
     if (!data || data.length < PAGE) break;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 51 — return shipping for a dispute outcome, and sending
+// part of the held money to the seller.
+//
+// Return shipping: the cost of sending the parcel back is split
+// equally between buyer and seller after any GIG discount is taken
+// off first. The odd naira, if any, goes to the seller. Both sides
+// send their share into a PulseMarket account (manual, Moniepoint
+// bridge) — the app records the split and each payment, it never
+// moves money itself. The equal split applies to DISPUTE outcomes
+// only; the standalone return flow (resolveReturn, shipping.js)
+// keeps its fault-based rule.
+// ---------------------------------------------------------------------------
+
+// Pure split: throws on a bad cost or discount instead of guessing.
+export function computeReturnSplit(cost, gigDiscount = 0) {
+  const c = Math.floor(Number(cost) || 0);
+  const d = Math.floor(Number(gigDiscount) || 0);
+  if (c <= 0) throw new Error("Enter the return shipping cost first.");
+  if (d < 0) throw new Error("The GIG discount cannot be below 0.");
+  if (d >= c) throw new Error("The GIG discount cannot be more than the whole cost.");
+  const net = c - d;
+  const buyerShare = Math.floor(net / 2);
+  return { cost: c, gigDiscount: d, net, buyerShare, sellerShare: net - buyerShare };
+}
+
+export async function recordReturnShipping(orderId, { cost, gigDiscount = 0, disputeId = null }) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!orderId) throw new Error("Missing order.");
+  await requireOwner();
+  const split = computeReturnSplit(cost, gigDiscount);
+  const { data, error } = await supabase
+    .from("return_shipping")
+    .upsert(
+      {
+        order_id: orderId,
+        dispute_id: disputeId,
+        cost: split.cost,
+        gig_discount: split.gigDiscount,
+        buyer_share: split.buyerShare,
+        seller_share: split.sellerShare,
+      },
+      { onConflict: "order_id" }
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchReturnShipping(orderId) {
+  if (!supabase || !orderId) return null;
+  const { data, error } = await supabase
+    .from("return_shipping")
+    .select("*")
+    .eq("order_id", orderId)
+    .maybeSingle();
+  if (error) {
+    dbError(error, "fetch return shipping");
+    return null;
+  }
+  return data;
+}
+
+// The team records that one side sent their share into the
+// PulseMarket account. Payment itself is manual (Moniepoint
+// bridge) — this only stamps the time the team confirmed it.
+export async function markReturnSharePaid(orderId, side) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!orderId) throw new Error("Missing order.");
+  await requireOwner();
+  if (side !== "buyer" && side !== "seller") throw new Error("Choose buyer or seller.");
+  const col = side === "buyer" ? "buyer_paid_at" : "seller_paid_at";
+  const { data, error } = await supabase
+    .from("return_shipping")
+    .update({ [col]: new Date().toISOString() })
+    .eq("order_id", orderId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 51 — send part of the held money to the seller while a
+// dispute is open (the buyer is not cooperating). Server-side
+// (milestone-51.sql §5): team only, open dispute required, capped
+// at what the seller is still owed. Returns the seller's remaining
+// payout after this release.
+// ---------------------------------------------------------------------------
+
+export async function partialReleaseToSeller(orderId, amount, reason = "") {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!orderId) throw new Error("Missing order.");
+  await requireOwner();
+  const n = Math.floor(Number(amount) || 0);
+  if (n <= 0) throw new Error("Enter an amount over 0 to send to the seller.");
+  const cleanReason = String(reason || "").trim().slice(0, 280);
+  const { data, error } = await supabase.rpc("partial_release_order", {
+    p_order_id: orderId,
+    p_amount: n,
+    p_reason: cleanReason || null,
+  });
+  if (error) throw error;
+  return data;
 }

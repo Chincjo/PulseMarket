@@ -156,6 +156,32 @@ async function advanceAlreadyReleased(orderId) {
   return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 }
 
+// Milestone 51: part of the held money already sent to the seller
+// while a dispute was open (kind 'partial_release' in the seller's
+// available bucket). Release and refund subtract it so the seller
+// is never paid the same money twice. Same fail-closed read as
+// advanceAlreadyReleased above.
+async function partialAlreadyReleased(orderId) {
+  if (!supabase || !orderId) return 0;
+  const { data, error } = await supabase
+    .from("wallet_ledger")
+    .select("amount")
+    .eq("order_id", orderId)
+    .eq("kind", "partial_release")
+    .eq("bucket", "available");
+  if (error) {
+    dbError(error, "read partial release");
+    throw new Error("Could not check the money already sent to the seller — check your connection and try again.");
+  }
+  return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+}
+
+// Milestone 51 — what the team already sent the seller on this
+// order, for the /admin partial-release form.
+export async function partialReleased(orderId) {
+  return partialAlreadyReleased(orderId);
+}
+
 // Has a money move of this kind already been written for the order?
 // The database also enforces it (one-per-order unique indexes in
 // supabase/milestone-14.sql), but checking first gives the buyer a
@@ -1501,11 +1527,14 @@ async function legacyReleaseOrder(order, user) {
   // amounts are computed BEFORE the double-release guard below: the
   // guard must prove the seller's available leg exists for exactly
   // this amount, not just that a held leg exists.
+  // Milestone 51: a partial release already paid to the seller
+  // comes out of both amounts too — same money, never paid twice.
   const advance = await advanceAlreadyReleased(order.id);
-  const heldAmount = -Math.max(0, order.total - advance);
+  const partial = await partialAlreadyReleased(order.id);
+  const heldAmount = -Math.max(0, order.total - advance - partial);
   const availableAmount = Math.max(
     0,
-    order.item_price + ((order.shipping_fee || 0) - advance)
+    order.item_price + ((order.shipping_fee || 0) - advance - partial)
   );
   // The double-release check comes before the status / frozen /
   // handoff gates on purpose: a retry after a completed release
@@ -1827,7 +1856,15 @@ export async function refundHeldOrder(orderId, user) {
   // Owner decision 2026-11-26: a TEAM refund keeps the fee — the
   // buyer gets item + shipping back, NOT the full total (D-3's
   // full-total refund applies to seller-fault returns only).
-  const refundToBuyer = Number(order.item_price || 0) + Number(order.shipping_fee || 0);
+  // Milestone 51: a partial release already paid to the seller
+  // comes out of the buyer's refund — the same money cannot be
+  // paid twice. The half-refund guard below compares against this
+  // amount, so it inherits the subtraction.
+  const partial = await partialAlreadyReleased(order.id);
+  const refundToBuyer = Math.max(
+    0,
+    Number(order.item_price || 0) + Number(order.shipping_fee || 0) - partial
+  );
   if (supabase) {
     // Night deep check 2026-12-06: the read error used to be
     // ignored — a failed read fell through as "no refund yet" and
@@ -1859,7 +1896,7 @@ export async function refundHeldOrder(orderId, user) {
     }
   }
   const advance = await advanceAlreadyReleased(order.id);
-  const remainingHeld = Math.max(0, Number(order.total || 0) - advance);
+  const remainingHeld = Math.max(0, Number(order.total || 0) - advance - partial);
   try {
     await recordLedgerMove(order, [
       {
@@ -1933,6 +1970,9 @@ export async function refundHeldOrder(orderId, user) {
     // Night deep check 2026-11-29: the note used to say "naira"
     // with a raw amount even on a USD/GHS order.
     `Refunded — the buyer gets ${formatMoney(refundToBuyer, order.currency || "NGN")} back (item + shipping; the fees stay with PulseMarket). The listing is active again.` +
+      (partial > 0
+        ? ` ${formatMoney(partial, order.currency || "NGN")} had already been sent to the seller, so it comes out of this refund.`
+        : "") +
       (advance > 0
         ? ` The seller owes the ${formatMoney(advance, order.currency || "NGN")} shipping advance back.`
         : "")
