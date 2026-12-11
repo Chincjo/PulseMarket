@@ -57,6 +57,25 @@ function isImageFile(f) {
   return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
+// Night deep check 2026-12-09: uploads had no ceiling — a hung
+// connection left "Saving…" stuck with the busy guard held until
+// reload. Same 60s ceiling Tracking's proof upload uses.
+function withTimeout(promise, ms = 60000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 function timeAgo(iso) {
   if (!iso) return "";
   const seconds = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -165,7 +184,14 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
 // capture (MediaRecorder for video, camera input for photos), live
 // duration while recording.
 function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
-  const [kind, setKind] = useState(defaultKind || "unboxing");
+  // Night deep check 2026-12-09: the default kind must be one the
+  // picker actually offers — "unboxing" is hidden until the parcel
+  // ships, so a buyer on a reserved order starts on "dispute"
+  // instead of a kind with no matching option.
+  const [kind, setKind] = useState(() => {
+    if (defaultKind === "unboxing" && isBuyer && !["shipped", "delivered"].includes(order.status)) return "dispute";
+    return defaultKind || "unboxing";
+  });
   // Morning deep check 2026-12-05: the picker used to offer every
   // kind to both sides — a buyer was offered packing / waybill /
   // receipt and a seller unboxing / return, all refused only at
@@ -178,6 +204,11 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     isBuyer
       ? ["unboxing", "dispute", "return"].includes(o.value)
       : ["packing", "waybill", "receipt"].includes(o.value)
+  ).filter(
+    // Night deep check 2026-12-09: an unboxing video must show the
+    // item actually received, so it is only offered once the parcel
+    // has shipped (uploadEvidence refuses it earlier too).
+    (o) => o.value !== "unboxing" || ["shipped", "delivered"].includes(order.status)
   );
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -275,12 +306,14 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     setNotice("");
     setBusy(true);
     try {
-      const row = await uploadEvidence(order.id, {
-        kind,
-        mediaType: "video",
-        fileOrBlob: clip.blob,
-        durationSeconds: clip.durationSeconds,
-      });
+      const row = await withTimeout(
+        uploadEvidence(order.id, {
+          kind,
+          mediaType: "video",
+          fileOrBlob: clip.blob,
+          durationSeconds: clip.durationSeconds,
+        })
+      );
       resetClip();
       setNotice(
         row.verified
@@ -318,11 +351,13 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     setNotice("");
     setBusy(true);
     try {
-      const row = await uploadEvidence(order.id, {
-        kind,
-        mediaType: "photo",
-        fileOrBlob: file,
-      });
+      const row = await withTimeout(
+        uploadEvidence(order.id, {
+          kind,
+          mediaType: "photo",
+          fileOrBlob: file,
+        })
+      );
       setNotice(row.verified ? "Saved — verified ✓" : "Saved.");
       onUploaded({ silent: true });
     } catch (err) {

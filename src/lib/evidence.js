@@ -549,6 +549,16 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
   if (!["reserved", "paid", "held", "shipped", "delivered"].includes(order.status)) {
     throw new Error("This order is finished — evidence can no longer be added for it.");
   }
+  // Night deep check 2026-12-09: an unboxing video used to be
+  // recordable at 'reserved' — before the parcel ever shipped —
+  // and it still satisfied the delivery gate later, which only
+  // checks that a verified unboxing video EXISTS. An unboxing must
+  // show the item actually received, so it can only be recorded
+  // once the parcel has shipped. Packing videos (seller) are
+  // unaffected — the seller films before shipping.
+  if (kind === "unboxing" && !["shipped", "delivered"].includes(order.status)) {
+    throw new Error("Record your unboxing video once the parcel has shipped — it must show the item you actually received.");
+  }
   const { count: kindCount, error: kindCountError } = await supabase
     .from("evidence")
     .select("id", { count: "exact", head: true })
@@ -807,14 +817,24 @@ export async function deleteEvidence(id) {
   // needs a verified dispute video and freezes the money — and then
   // delete that video, leaving the team with a frozen order and no
   // proof. Refuse while the order is frozen, while a return is open,
-  // or while a dispute video backs an open report. (Deleting an
-  // unboxing video after delivery stays allowed: the delivery gate
-  // re-checks it at confirm time, so it cannot be used to undo a
-  // delivery.)
+  // or while a dispute video backs an open report.
+  // Night deep check 2026-12-08: the same hole stayed open for
+  // the videos the delivery and shipping gates rest on. A buyer
+  // could delete their verified unboxing video after confirming
+  // delivery, and a seller their verified packing video after
+  // shipping — and if a dispute is filed later (the money is
+  // still held inside the 48h window) the team has no proof of
+  // what arrived or what was sent. A verified unboxing video
+  // stays once the order is delivered, and a verified packing
+  // video once the order has shipped. (The old note here said
+  // deleting an unboxing video after delivery was fine because
+  // the delivery gate re-checks it at confirm time — true for
+  // undoing a delivery, but the video is also the team's
+  // evidence for a later dispute, so it stays.)
   if (row.order_id) {
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, frozen, return_status")
+      .select("id, status, frozen, return_status")
       .eq("id", row.order_id)
       .maybeSingle();
     if (orderError) {
@@ -825,6 +845,35 @@ export async function deleteEvidence(id) {
     }
     if (order?.return_status === "opened") {
       throw new Error("This order has an open return — its evidence stays until the return is resolved.");
+    }
+    if (
+      row.verified &&
+      row.kind === "unboxing" &&
+      ["delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error("This unboxing video is the proof the delivery was confirmed with — it stays on the order.");
+    }
+    if (
+      row.verified &&
+      row.kind === "packing" &&
+      ["shipped", "delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error("This packing video is the proof the parcel shipped as shown — it stays on the order.");
+    }
+    // Morning deep check 2026-12-10: the waybill and receipt photos
+    // are the shipping proof, like the packing video above — once
+    // the parcel has shipped they stay on the order. Before this
+    // the seller could delete them after shipping (the order-row
+    // copies survive, so this is copy-loss only, not proof-loss).
+    if (
+      (row.kind === "waybill" || row.kind === "receipt") &&
+      ["shipped", "delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error(
+        row.kind === "waybill"
+          ? "This waybill photo is the proof the parcel shipped — it stays on the order."
+          : "This receipt photo is the proof the parcel shipped — it stays on the order."
+      );
     }
     if (row.kind === "dispute") {
       // Morning deep check 2026-12-05: the check used to cover
@@ -847,6 +896,14 @@ export async function deleteEvidence(id) {
       if (anyDispute) {
         throw new Error("This video backs a dispute on this order — it stays as the record of what was reported, even after the team resolves it.");
       }
+    }
+    if (row.kind === "return" && order?.return_status) {
+      // Morning deep check 2026-12-09: same as the dispute rule
+      // above — the photos behind a resolved or rejected return
+      // are the record of what was reported. (While the return is
+      // open the check above already refuses; before any return
+      // is opened, deleting stays allowed.)
+      throw new Error("These photos back a return on this order — they stay as the record of what was reported, even after the return is resolved.");
     }
   }
   // Delete the ROW first, then the file. The old order deleted the

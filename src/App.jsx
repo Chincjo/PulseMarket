@@ -60,6 +60,11 @@ function applyAppearance(s) {
   const dark = s.theme === "dark" || (s.theme === "system" && prefersDark) || s.background === "black";
   root.classList.toggle("dark", dark);
   root.setAttribute("data-bg", s.background);
+  // Night deep check 2026-12-09: theme-color was hard-coded dark
+  // in index.html, so in light mode the browser chrome stayed
+  // near-black while the page was white. Match it to the mode.
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#111111" : "#ffffff");
 }
 
 // Night deep check 2026-11-29: an unknown URL used to silently
@@ -141,7 +146,19 @@ function Shell() {
   // already a dep of the verification effect, and that effect never
   // bumps it itself, so these triggers cannot loop.
   useEffect(() => {
-    const bump = () => setVerifyNonce((n) => n + 1);
+    // Night deep check 2026-12-09: browsers fire `focus` and
+    // `visibilitychange` together when the tab comes back, so the
+    // re-check ran twice in parallel (two server reads, possibly
+    // two concurrent saveVerificationRow calls). Ignore a bump
+    // within 5s of the previous one — both triggers stay, the
+    // duplicate does not.
+    const lastBumpRef = { at: 0 };
+    const bump = () => {
+      const now = Date.now();
+      if (now - lastBumpRef.at < 5000) return;
+      lastBumpRef.at = now;
+      setVerifyNonce((n) => n + 1);
+    };
     const onVisible = () => {
       if (!document.hidden) bump();
     };
@@ -520,6 +537,15 @@ function Shell() {
             onClick={() => {
               setVerification(deviceCopy);
               setVerifyTimedOut(false);
+              // Morning deep check 2026-12-10: this used to open the
+              // full app on the device copy with no server re-check
+              // until the next focus / 30-minute trigger — a forged
+              // or since-rejected copy stayed open for up to 30
+              // minutes. Bump the nonce so the check re-runs at
+              // once, silently in the background (the first check
+              // already ran, so no loading screen), and corrects
+              // the state if the server disagrees.
+              setVerifyNonce((n) => n + 1);
             }}
             className="rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-200"
           >
@@ -588,7 +614,25 @@ function Shell() {
   // flow was unreachable dead code. The server-checked verification
   // is seeded in so the page never flashes the submit form first.
   // (The owner bypass above applies here too — see branch 2.)
+  // Night deep check 2026-12-09: this branch used to catch every
+  // status that is not 'approved' — a suspended/blocked account
+  // would be told to wait for review instead of being told it is
+  // suspended. Only 'pending review' goes to the Verify screen;
+  // any other status gets a plain message.
   if (!isOwner && verification.status !== "approved") {
+    if (verification.status !== "pending review") {
+      return (
+        <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+          <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
+            <h1 className="text-xl font-bold">Your account is suspended</h1>
+            <p className="mt-2 text-sm text-neutral-500">
+              This account cannot use PulseMarket right now. If you think this is a mistake, email the PulseMarket team.
+            </p>
+            <CopySupportEmail />
+          </main>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
@@ -737,13 +781,16 @@ function Shell() {
 }
 
 export default function App() {
+  // Night deep check 2026-12-09: ErrorBoundary used to sit INSIDE
+  // AuthProvider, so an auth-layer throw whitescreened with no
+  // recovery. It now wraps the provider instead.
   return (
-    <AuthProvider>
-      <ErrorBoundary>
+    <ErrorBoundary>
+      <AuthProvider>
         <Shell />
-      </ErrorBoundary>
+      </AuthProvider>
       <Analytics />
-    </AuthProvider>
+    </ErrorBoundary>
   );
 }
 

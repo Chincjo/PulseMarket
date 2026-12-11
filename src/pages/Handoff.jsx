@@ -47,6 +47,18 @@ function withTimeout(promise, ms = 15000) {
   ]);
 }
 
+// Night deep check 2026-12-09: same shared check Tracking and the
+// Evidence Locker use — accept="image/*" lets an SVG or a renamed
+// non-image through, so refuse those before reading the file.
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"];
+function isImageFile(f) {
+  if (!f) return false;
+  const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".svg")) return false;
+  if (f.type) return f.type.startsWith("image/") && f.type !== "image/svg+xml";
+  return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
 function Check({ done, label }) {
   return (
     <li className="flex items-center gap-2 text-sm">
@@ -191,12 +203,16 @@ export default function Handoff() {
         // order still `reserved`, before the buyer paid. A code lets
         // the handoff complete with no money held, and the banner
         // then promised a release that had nothing to release. For
-        // held payments the money must be in first (paid/held);
+        // held payments the money must be in first — status 'held'
+        // only (morning deep check 2026-12-11: 'paid' is just the
+        // buyer claiming they transferred, and moneyInForHandoff
+        // in lib/handoff.js already counts 'held' only — the page
+        // disagreed and attempted code creation on 'paid' orders);
         // cash is paid face to face at the handoff, so any
         // non-closed status is fine (ensureSellerCode still refuses
         // closed ones).
         const moneyIn =
-          row.payment_method === "cash" || ["paid", "held"].includes(row.status);
+          row.payment_method === "cash" || ["held"].includes(row.status);
         if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen && moneyIn) {
           const fresh = await createSellerCode(row);
           if (fresh) st = fresh;
@@ -290,7 +306,11 @@ export default function Handoff() {
       // may still have landed server-side — re-read the handoff
       // status before the user can retry, and say so, instead of
       // a bare connection error that invites a double apply.
-      if (err?.message === "Timed out") {
+      // Morning deep check 2026-12-11: this branch was dead — it
+      // checked for "Timed out" but withTimeout rejects with
+      // "Network timed out — …" (Admin fixed the same mismatch
+      // on 2026-12-09; Handoff was missed). Accept both wordings.
+      if (err?.message === "Timed out" || String(err?.message || "").startsWith("Network timed out")) {
         try {
           const st = await withTimeout(getHandoffStatus(orderId));
           setStatus(st);
@@ -322,12 +342,20 @@ export default function Handoff() {
       busyRef.current = "";
       return;
     }
+    // Night deep check 2026-12-09: a renamed non-image (SVG/PDF)
+    // passed accept="image/*" and uploaded as a "handover photo"
+    // with a broken preview. Refuse it before reading the file.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
+      busyRef.current = "";
+      return;
+    }
     setError("");
     setNotice("");
     setBusy("photo");
     try {
-      const dataUrl = await fileToDataUrl(file);
-      await uploadHandoffPhoto(orderId, role, dataUrl);
+      const dataUrl = await withTimeout(fileToDataUrl(file), 60000);
+      await withTimeout(uploadHandoffPhoto(orderId, role, dataUrl), 60000);
       // Morning deep check 2026-12-01 (m35): the preview used to be
       // set before the upload, so it stayed on screen after a
       // failed save — set it only once the upload succeeds.
@@ -356,8 +384,15 @@ export default function Handoff() {
       setError("That photo is too big — take a smaller one (under 10MB).");
       return;
     }
+    // Night deep check 2026-12-09: same non-image refusal as the
+    // handover photo above, and a 60s ceiling so a hung read does
+    // not stick the page.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
+      return;
+    }
     try {
-      setScanPhoto(await fileToDataUrl(file));
+      setScanPhoto(await withTimeout(fileToDataUrl(file), 60000));
       setNotice("Photo taken — read the code on the seller's phone and type it below.");
     } catch {
       setError("Could not read that photo. Type the code instead.");

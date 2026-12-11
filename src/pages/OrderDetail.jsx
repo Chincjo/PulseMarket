@@ -15,6 +15,7 @@ import {
   confirmReceipt,
   fetchOrderChecked,
   markPaid,
+  partialReleased,
   releaseOrder,
 } from "../lib/orders";
 import {
@@ -84,6 +85,15 @@ export default function OrderDetail() {
   // Morning deep check 2026-12-01 (M5): a failed order fetch is
   // not "Order not found" — a network blip used to show that.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Night deep check 2026-12-09: the delivery PIN the buyer types
+  // to confirm a shipped order (confirmDelivery requires it now —
+  // the button used to confirm with no PIN at all).
+  const [pinInput, setPinInput] = useState("");
+  // Night deep check 2026-12-09: the amount that actually arrived
+  // in the bank transfer + its reference, which the team enters
+  // before confirming receipt (confirmReceipt refuses a shortfall).
+  const [receivedAmount, setReceivedAmount] = useState("");
+  const [transferRef, setTransferRef] = useState("");
   // Morning deep check 2026-12-04: ~15s ceiling (ChatThread's
   // pattern) — a hung fetch used to sit on "Loading order…" for
   // ever. Armed only for the first load and the retry tap, never for
@@ -214,7 +224,36 @@ export default function OrderDetail() {
       // next visit. Each action now gets its own notice (amount +
       // new status + next step), and the page re-reads right away.
       const next = updated || order;
-      const amount = next ? formatMoney(next.total, next.currency) : "";
+      // Night deep check 2026-12-10: the released notice used the
+      // full total, but a shipping advance and any partial release
+      // were already paid — the amount that actually released is
+      // less. Morning deep check 2026-12-11: the fix used the
+      // wrong base — the total also holds the service + secure
+      // fees, which stay with PulseMarket and never reach the
+      // seller. The amount that lands is item + shipping, less
+      // advance and partial (the same formula as the release legs
+      // in lib/orders.js). A failed partial read must not print a
+      // wrong number, so the notice says the amount could not be
+      // checked instead of falling back to the full total.
+      let amount = next ? formatMoney(next.total, next.currency) : "";
+      let amountUnknown = false;
+      if (action === "released" && next) {
+        try {
+          const partial = await partialReleased(next.id);
+          const advance = next.shipping_advance_released
+            ? Math.floor((next.shipping_fee || 0) / 2)
+            : 0;
+          amount = formatMoney(
+            Math.max(
+              0,
+              (next.item_price || 0) + (next.shipping_fee || 0) - advance - partial
+            ),
+            next.currency
+          );
+        } catch {
+          amountUnknown = true;
+        }
+      }
       const actionNotice = {
         paid: "Marked as paid — the team will confirm the transfer arrived, then the money is held until delivery is confirmed.",
         delivered:
@@ -222,10 +261,18 @@ export default function OrderDetail() {
             ? "Meetup confirmed — the deal is done. You can rate the seller below."
             : "Delivery confirmed — the money usually releases to the seller within 48 hours unless a return is opened first.",
         held: "Transfer confirmed — the money is now held until the buyer confirms delivery.",
-        released: `Released ${amount} to the seller — the deal is done.`,
+        released: amountUnknown
+          ? "Released to the seller — the deal is done. (The exact amount could not be checked — ask the team if it looks wrong.)"
+          : `Released ${amount} to the seller — the deal is done.`,
         cancelled: "Order cancelled.",
       }[action];
-      setNotice(actionNotice || "Done.");
+      // Night deep check 2026-12-10: confirmDelivery / cancelOrder
+      // flag a failed listing flip on the returned order — say so
+      // plainly instead of showing a clean success.
+      const noticeText = next?.listingFlipFailed
+        ? `${actionNotice || "Done."} Warning: the listing could not be updated — it is still reserved. Ask the PulseMarket team to fix it.`
+        : actionNotice || "Done.";
+      setNotice(noticeText);
       // Night deep check 2026-12-01: a failed re-read after a money
       // action used to leave the success notice over a stale status
       // with no signal. Say so when the refresh fails.
@@ -541,8 +588,10 @@ export default function OrderDetail() {
               would fail on submit — both dead ends. A cash order
               holds no money, so it is excluded too (night deep
               check 2026-12-04): the report form would only fail on
-              submit. */}
-          {isBuyer && order.payment_method !== "cash" && ["paid", "held", "shipped", "delivered"].includes(order.status) && (
+              submit. Morning deep check 2026-12-11: same dead end
+              while a return is open — fileDispute refuses it — so
+              the link hides until the return is resolved. */}
+          {isBuyer && order.payment_method !== "cash" && ["paid", "held", "shipped", "delivered"].includes(order.status) && order.return_status !== "opened" && (
             <Link to={`/dispute/${order.id}`} className="block">
               <GhostButton className="w-full py-3">
                 Report a problem with this order
@@ -604,6 +653,25 @@ export default function OrderDetail() {
                 first), or a meetup whose handoff is not complete.
                 Disable it and say why, instead of a wasted tap and
                 a refused error. */}
+            {/* Night deep check 2026-12-09: a shipping order is
+                confirmed with the 6-digit delivery PIN — the driver
+                says it back at handover (or it is on the Tracking
+                page). Meetup orders have no PIN; the handoff is
+                their proof. */}
+            {order.delivery_method === "shipping" && order.status === "shipped" && (
+              <div>
+                <label className="text-xs font-semibold text-neutral-500" htmlFor="delivery-pin">Delivery PIN</label>
+                <input
+                  id="delivery-pin"
+                  className={`${inputCls} mt-1`}
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter the 6-digit delivery PIN"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                />
+              </div>
+            )}
             <PrimaryButton
               className="w-full py-3"
               disabled={
@@ -623,9 +691,10 @@ export default function OrderDetail() {
                 // instead of a wasted tap and a refused error.
                 order.return_status === "opened" ||
                 (order.delivery_method === "shipping" && order.status === "held") ||
+                (order.delivery_method === "shipping" && order.status === "shipped" && pinInput.length !== 6) ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
-              onClick={() => run("delivered", () => confirmDelivery(order.id, user.id))}
+              onClick={() => run("delivered", () => confirmDelivery(order.id, user.id, pinInput)).then(() => setPinInput(""))}
             >
               {busy === "delivered" ? "Saving…" : "Confirm delivery — I received the item"}
             </PrimaryButton>
@@ -690,13 +759,58 @@ export default function OrderDetail() {
           </>
         )}
         {isOwner && order.status === "paid" && (
-          <PrimaryButton
-            className="w-full py-3"
-            disabled={busy !== "" || order.frozen}
-            onClick={() => run("held", () => confirmReceipt(order.id, user))}
-          >
-            {busy === "held" ? "Saving…" : "Confirm receipt — money now held"}
-          </PrimaryButton>
+          <>
+            {/* Night deep check 2026-12-09: the team confirms with
+                the amount that actually arrived — a short transfer
+                must not be booked as the full total held. */}
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label className="text-xs font-semibold text-neutral-500" htmlFor="received-amount">Amount received ({order.currency || "NGN"})</label>
+                <input
+                  id="received-amount"
+                  className={`${inputCls} mt-1 w-40`}
+                  inputMode="decimal"
+                  placeholder={String(order.total)}
+                  value={receivedAmount}
+                  // Morning deep check 2026-12-10: the old strip
+                  // dropped the decimal point, so typing 5425.50
+                  // became 542550 — and an overpayment was accepted
+                  // then, so it confirmed a wildly wrong amount.
+                  // Keep digits and one decimal point (kobo, max 2
+                  // places); the lib floors it to whole naira.
+                  onChange={(e) =>
+                    setReceivedAmount(
+                      e.target.value
+                        .replace(/[^0-9.]/g, "")
+                        .replace(/(\..*)\./g, "$1")
+                        .replace(/(\.\d{2})\d+/, "$1")
+                        .slice(0, 12)
+                    )
+                  }
+                />
+              </div>
+              <div className="min-w-40 flex-1">
+                <label className="text-xs font-semibold text-neutral-500" htmlFor="transfer-ref">Transfer reference (optional)</label>
+                <input
+                  id="transfer-ref"
+                  className={`${inputCls} mt-1`}
+                  value={transferRef}
+                  onChange={(e) => setTransferRef(e.target.value.slice(0, 120))}
+                  placeholder="Bank transfer reference"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-neutral-500">
+              Confirm only the amount that actually landed — the order needs {formatMoney(order.total, order.currency)} held.
+            </p>
+            <PrimaryButton
+              className="w-full py-3"
+              disabled={busy !== "" || order.frozen || !receivedAmount}
+              onClick={() => run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then(() => { setReceivedAmount(""); setTransferRef(""); })}
+            >
+              {busy === "held" ? "Saving…" : "Confirm receipt — money now held"}
+            </PrimaryButton>
+          </>
         )}
         {/* Milestone 17: release opens only after delivery is
             confirmed — a held order shows this note instead of the
@@ -728,7 +842,42 @@ export default function OrderDetail() {
                 busy !== "" ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
-              onClick={() => run("released", () => releaseOrder(order.id, user))}
+              onClick={async () => {
+                // Morning deep check 2026-12-11: release is
+                // irreversible and moves the whole held balance —
+                // every other irreversible money action asks first.
+                // Name the order and the amount the seller will
+                // receive (item + shipping, less any advance and
+                // partial already paid — the release-leg formula).
+                let amountText = "the held money";
+                try {
+                  const partial = await partialReleased(order.id);
+                  const advance = order.shipping_advance_released
+                    ? Math.floor((order.shipping_fee || 0) / 2)
+                    : 0;
+                  amountText = formatMoney(
+                    Math.max(
+                      0,
+                      (order.item_price || 0) +
+                        (order.shipping_fee || 0) -
+                        advance -
+                        partial
+                    ),
+                    order.currency
+                  );
+                } catch {
+                  // Keep the plain wording — the release itself
+                  // still re-checks everything server-side.
+                }
+                if (
+                  !window.confirm(
+                    `Release ${amountText} for order ${order.code} to the seller? This cannot be undone.`
+                  )
+                ) {
+                  return;
+                }
+                run("released", () => releaseOrder(order.id, user));
+              }}
             >
               {busy === "released" ? "Saving…" : "Release to seller"}
             </PrimaryButton>

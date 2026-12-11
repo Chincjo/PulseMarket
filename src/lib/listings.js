@@ -1007,6 +1007,55 @@ export async function reviewVerification(userId, status, reason = null, note = n
   return true;
 }
 
+// Milestone 51 — pause / unpause a seller's account. The team
+// withholds the account when the seller does not cooperate with a
+// dispute: send their evidence, answer within 48 hours, accept the
+// return. A flagged student cannot start new chats (M19) or post
+// new listings (M25) until the matter is settled. The SECURITY
+// DEFINER RPC (milestone-51.sql §6) is the only thing that may
+// change verifications.flagged — the app never updates it directly.
+// The student is told, like a verification decision.
+export async function setVerificationFlagged(userId, flagged, reason = null) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!userId) throw new Error("Missing student.");
+  const cleanReason = reason == null ? null : String(reason).trim();
+  if (cleanReason !== null && cleanReason.length > 280) {
+    throw new Error("Keep the reason under 280 characters.");
+  }
+  await requireOwner();
+  const { error } = await supabase.rpc("set_verification_flagged", {
+    p_user_id: userId,
+    p_flagged: flagged === true,
+    p_reason: cleanReason,
+  });
+  if (error) throw error;
+  notifyUser(userId, {
+    kind: "system",
+    title: flagged === true ? "Your account is paused" : "Your account is active again",
+    body:
+      flagged === true
+        ? `Your account is paused while the PulseMarket team settles a dispute${cleanReason ? ` (${cleanReason})` : ""}. You cannot sell or list until it is settled.`
+        : "Your account is active again — you can sell and list.",
+    link: "/dashboard",
+  });
+  return true;
+}
+
+// Milestone 51 — whether a student's account is paused, for the
+// /admin dispute detail. Team only; a missing verification row
+// reads as not paused.
+export async function fetchVerificationFlagged(userId) {
+  if (!supabase || !userId) return false;
+  await requireOwner();
+  const { data, error } = await supabase
+    .from("verifications")
+    .select("flagged")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.flagged === true;
+}
+
 // Signed URL for one ID photo in the private bucket. Team only —
 // the only caller is the /admin photo viewer. Storage RLS also
 // refuses a non-team caller, but never mint a signed URL for a
@@ -1511,6 +1560,25 @@ export async function updateListing(id, patch, opts = {}) {
     const isOwner = isOwnerEmail(caller?.email);
     if (caller && (isOwner || caller.id === listing.seller_id)) {
       // Seller / team: any status move the trigger allows.
+      // Night deep check 2026-12-08: the seller half of that
+      // had no app-side open-order check — the pages
+      // (ListingDetail / Dashboard setStatus) refuse a manual
+      // 'sold' / 'reserved' / 'active' move while an order is
+      // open, but a direct call to this helper skipped it. Refuse
+      // the same moves here. The order flows pass { system: true }
+      // (createOrder flips to 'reserved', delivery / release flip
+      // to 'sold', cancel / refund flip back to 'active') — those
+      // are the status moving with the order, not by hand. The
+      // team stays exempt: they fix listings by hand.
+      if (
+        !isOwner &&
+        caller.id === listing.seller_id &&
+        !opts.system &&
+        ["sold", "reserved", "active"].includes(clean.status) &&
+        (await fetchOpenOrderCount(id)) > 0
+      ) {
+        throw new Error("This item has an open order on it — its status moves with the order, not by hand.");
+      }
     } else {
       if (!caller) throw new Error("Sign in first to change a listing.");
       const allowed = await statusMoveAllowedForParticipant(id, caller.id, clean.status);
@@ -1542,6 +1610,15 @@ export async function updateListing(id, patch, opts = {}) {
     if (keys.some((k) => dealKeys.includes(k))) {
       if ((await fetchOpenOrderCount(id)) > 0) {
         throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
+      }
+      // Night deep check 2026-12-09: a sold listing's order is no
+      // longer "open", so the check above let the seller rewrite
+      // the price and title AFTER the sale — the public record of
+      // what the buyer bought no longer matched the order. A sold
+      // listing's deal fields are frozen; the team stays exempt
+      // (they fix listings by hand).
+      if (listing.status === "sold" && !isOwner) {
+        throw new Error("This item is sold — its price, photos, title and delivery details can no longer be changed.");
       }
     }
   }
@@ -1609,17 +1686,18 @@ export async function deleteListing(id) {
   }
   // Deleting a listing cascades in the database: every order for it
   // (and their handoff, checkpoints and evidence) is deleted too.
-  // Refuse while any live order history exists — a seller with an
-  // order on the listing marks it sold instead. Only a listing whose
-  // orders were all cancelled may be deleted. Count, don't fetch:
-  // the old code fetched the first 100 orders, so a listing with
-  // more than 100 orders could be deleted while a live order sat
-  // past the first page.
+  // Refuse while ANY order history exists — a seller with an order
+  // on the listing marks it sold instead. A listing whose orders
+  // were all cancelled used to be deletable, and the cancelled
+  // orders (plus their handoff, checkpoint and evidence rows)
+  // vanished with it — cancelled history is still history. Count,
+  // don't fetch: the old code fetched the first 100 orders, so a
+  // listing with more than 100 orders could be deleted while a live
+  // order sat past the first page.
   const { count, error: ordersError } = await supabase
     .from("orders")
     .select("id", { count: "exact", head: true })
-    .eq("listing_id", id)
-    .neq("status", "cancelled");
+    .eq("listing_id", id);
   if (ordersError) throw ordersError;
   if ((count || 0) > 0) {
     throw new Error(

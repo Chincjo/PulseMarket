@@ -23,7 +23,7 @@ import {
   uploadEvidence,
   useSignedEvidenceUrls,
 } from "../lib/evidence";
-import { DISPUTE_CATEGORIES, fetchDisputeVideoReady, fetchMyOpenDisputeForOrder, fileDispute } from "../lib/disputes";
+import { DISPUTE_AGREEMENT, DISPUTE_CATEGORIES, disputeWindowEndsAt, disputeWindowOpen, fetchDisputeVideoReady, fetchMyOpenDisputeForOrder, fileDispute } from "../lib/disputes";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
 const DISPUTE_RULE = EVIDENCE_RULES.dispute;
@@ -80,6 +80,10 @@ export default function Dispute() {
   const [category, setCategory] = useState(DISPUTE_CATEGORIES[0]);
   const [explanation, setExplanation] = useState("");
   const [email, setEmail] = useState("");
+  // Milestone 51 — the dispute agreement: the buyer must read it
+  // and tap "I agree" before the report form opens at all.
+  // "I don't agree" opens nothing (agreed === false).
+  const [agreed, setAgreed] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -330,6 +334,7 @@ export default function Dispute() {
           category,
           explanation,
           email,
+          agreed: true,
         })
       );
       setSentTicket(ticketId);
@@ -357,6 +362,14 @@ export default function Dispute() {
         <p className="mt-2 text-sm text-neutral-500">
           The PulseMarket team will review it.
         </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link to={`/order/${orderId}`} className="font-semibold text-brown underline">
+            Back to order
+          </Link>
+          <Link to="/dashboard" className="font-semibold text-brown underline">
+            My orders
+          </Link>
+        </div>
       </div>
     );
   }
@@ -493,6 +506,43 @@ export default function Dispute() {
       : null,
   ].filter(Boolean);
 
+  // Milestone 51 — the agreement page comes first: the buyer reads
+  // the written dispute agreement and taps "I agree" before the
+  // report form opens. "I don't agree" opens no report at all.
+  if (agreed !== true) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-6">
+        <h1 className="text-xl font-bold">Before you report a problem</h1>
+        <p className="mt-1 text-sm text-neutral-500">
+          Order {order.code} · Read this agreement first — it is how disputes are settled on PulseMarket.
+        </p>
+        <div className="mt-4 space-y-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          {DISPUTE_AGREEMENT.map((line, i) => (
+            <p key={i} className="text-sm">
+              {line}
+            </p>
+          ))}
+        </div>
+        {agreed === false ? (
+          <p className="mt-4 text-sm text-neutral-500">
+            No report was opened. If you change your mind, tap "I agree" below — or go back to the order.
+          </p>
+        ) : null}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <PrimaryButton type="button" onClick={() => setAgreed(true)}>
+            I agree
+          </PrimaryButton>
+          <GhostButton type="button" onClick={() => setAgreed(false)}>
+            I don't agree
+          </GhostButton>
+          <Link to={`/order/${order.id}`}>
+            <GhostButton>Back to order</GhostButton>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-6">
       <h1 className="text-xl font-bold">Report a problem</h1>
@@ -500,6 +550,16 @@ export default function Dispute() {
         Order {order.code} · {order.status}
         {order.frozen ? " · Money is frozen while a report is open" : ""}
       </p>
+      {/* Milestone 51 — the 48-hour receive-and-inspect window,
+          counted from delivery. A late report is still filed; the
+          team weighs the lateness when they decide. */}
+      {order.status === "delivered" && disputeWindowEndsAt(order) ? (
+        <p className="mt-1 text-sm text-neutral-500">
+          {disputeWindowOpen(order)
+            ? `Check the goods within 48 hours of delivery — by ${disputeWindowEndsAt(order).toLocaleString("en-NG")}.`
+            : `The 48-hour check window ended ${disputeWindowEndsAt(order).toLocaleString("en-NG")} — the team will still look at your report.`}
+        </p>
+      ) : null}
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-5">
         <div>
@@ -566,6 +626,12 @@ export default function Dispute() {
           <p className="mt-1 text-xs text-neutral-500">
             A report needs at least one piece of evidence recorded in the app.{" "}
             {DISPUTE_RULE.ruleText}
+          </p>
+          {/* Milestone 51 — evidence comes from BOTH sides: the
+              seller also sends videos and pictures of what they
+              sent, and the team looks at both sides before deciding. */}
+          <p className="mt-1 text-xs text-neutral-500">
+            The seller also sends videos and pictures of what they sent — the team looks at both sides before deciding.
           </p>
           {hasVerifiedDisputeVideo ? (
             <p className="mt-2 text-sm font-semibold text-brown-dark">

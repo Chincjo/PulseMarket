@@ -633,8 +633,9 @@ export default function ListingDetail() {
           </p>
         ) : null}
         <p className="mt-2 text-neutral-500">
-          Shipping estimate: {shippingEstimate}. Exact shipping is
-          confirmed at checkout.
+          Rough shipping estimate: {shippingEstimate}. The real price
+          depends on weight and distance — the team confirms the exact
+          shipping before you pay.
         </p>
       </div>
 

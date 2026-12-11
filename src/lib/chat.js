@@ -970,7 +970,15 @@ export async function sendOffer(conversationId, amount, { bargain = false } = {}
       notifyUser(otherId, {
         kind: "message",
         title: bargain ? "Bargain price" : "New offer",
-        body: offerLabel,
+        // Morning deep check 2026-12-11: the notification used to
+        // read "Bargain completed at ₦X" the moment the bargain
+        // was PROPOSED — a quick glance reads as a done deal.
+        // The chat message body stays "Bargain completed at …"
+        // (ChatThread marks the card from that prefix), but the
+        // notification says proposed until the other side confirms.
+        body: bargain
+          ? `Bargain proposed at ${formatMoney(n, listingCurrency)} — confirm it in chat`
+          : offerLabel,
         link: `/chat/${conversationId}`,
         conversationId,
       });

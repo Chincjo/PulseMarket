@@ -84,6 +84,16 @@ function withTimeout(promise, ms = 15000) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// Night deep check 2026-12-09: the timeout-recovery checks below
+// used to test `err?.message === "Timed out"`, but withTimeout
+// rejects with "Network timed out" — so a timed-out submit never
+// matched, and the code deleted photos the server row may now
+// reference. One helper, both wordings.
+function isTimeoutError(err) {
+  const m = String(err?.message || "");
+  return m === "Timed out" || m.startsWith("Network timed out");
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FILE_MB = 10;
 
@@ -635,7 +645,7 @@ export default function Verify({ onVerified, initialVerification }) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
           // before removing the photos it may now reference.
-          if (err?.message === "Timed out") {
+          if (isTimeoutError(err)) {
             const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
             if (!check.failed && check.row?.status === "pending review") {
               saveVerification(rec);
@@ -670,7 +680,7 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
       } catch (err) {
         savedToServer = false;
-        saveTimedOut = err?.message === "Timed out";
+        saveTimedOut = isTimeoutError(err);
       }
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
@@ -910,7 +920,7 @@ export default function Verify({ onVerified, initialVerification }) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
           // before removing the photos it may now reference.
-          if (err?.message === "Timed out") {
+          if (isTimeoutError(err)) {
             const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
             if (!check.failed && check.row?.status === "pending review") {
               saveVerification(rec);
@@ -951,7 +961,7 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
       } catch (err) {
         savedToServer = false;
-        saveTimedOut = err?.message === "Timed out";
+        saveTimedOut = isTimeoutError(err);
       }
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
@@ -1117,10 +1127,13 @@ export default function Verify({ onVerified, initialVerification }) {
         );
         return;
       }
-      const photoPaths = await replaceVerificationPhotos(
-        user.id,
-        replaceFrontFile,
-        replaceBackFile
+      const photoPaths = await withTimeout(
+        replaceVerificationPhotos(
+          user.id,
+          replaceFrontFile,
+          replaceBackFile
+        ),
+        60000
       );
       const rec = {
         ...saved,
@@ -1221,10 +1234,13 @@ export default function Verify({ onVerified, initialVerification }) {
         );
         return;
       }
-      const photoPaths = await replaceFaceVerificationPhotos(
-        user.id,
-        replaceSelfieFile,
-        replaceGovIdFile
+      const photoPaths = await withTimeout(
+        replaceFaceVerificationPhotos(
+          user.id,
+          replaceSelfieFile,
+          replaceGovIdFile
+        ),
+        60000
       );
       const rec = {
         ...saved,
@@ -1475,6 +1491,25 @@ export default function Verify({ onVerified, initialVerification }) {
   // again): the verification form.
   if (user) {
     const isResubmitForm = savedForUser?.status === "rejected";
+    // Morning deep check 2026-12-10: the locked fields below are
+    // still validated on submit — a saved value that no longer
+    // passes (a university renamed off the 20-name list, a country
+    // renamed, an old record with a short student ID or a mistyped
+    // email from before the format check) dead-ended the re-submit
+    // with a disabled field the student could not change. Only lock
+    // a field when its saved value still passes validation.
+    const uniLocked = isResubmitForm && UNIVERSITY_NAMES.includes(university);
+    const studentIdLocked =
+      isResubmitForm && studentId.trim().length >= 2 && studentId.trim().length <= 50;
+    const studentEmailLocked =
+      isResubmitForm &&
+      (!studentEmail.trim() ||
+        (EMAIL_RE.test(studentEmail.trim()) && studentEmail.trim().length <= 120));
+    const nameLocked =
+      isResubmitForm && fullName.trim().length >= 2 && fullName.trim().length <= 100;
+    const countryLocked =
+      isResubmitForm &&
+      COUNTRIES.some((c) => c.name.toLowerCase() === country.trim().toLowerCase());
     // Milestone 25: pick the account type first (unless this is a
     // re-submit, which keeps the type from the first submit).
     if (!isResubmitForm && !accountType) {
@@ -1560,7 +1595,7 @@ export default function Verify({ onVerified, initialVerification }) {
               onChange={(e) => setFullName(e.target.value)}
               maxLength={100}
               placeholder="e.g. Adaeze Okafor"
-              disabled={isResubmitForm}
+              disabled={nameLocked}
               className={`${inputCls} mt-1`}
             />
           </label>
@@ -1587,7 +1622,7 @@ export default function Verify({ onVerified, initialVerification }) {
               }}
               list="country-list"
               placeholder="Start typing your country…"
-              disabled={isResubmitForm}
+              disabled={countryLocked}
               className={`${inputCls} mt-1`}
             />
             <datalist id="country-list">
@@ -1704,18 +1739,18 @@ export default function Verify({ onVerified, initialVerification }) {
 
         <label className="block text-sm font-semibold">
           University
-          <select value={university} onChange={(e) => setUniversity(e.target.value)} disabled={isResubmitForm} className={`${inputCls} mt-1`}>
+          <select value={university} onChange={(e) => setUniversity(e.target.value)} disabled={uniLocked} className={`${inputCls} mt-1`}>
             <option value="">Choose your university…</option>
             {UNIVERSITY_NAMES.map((u) => <option key={u}>{u}</option>)}
           </select>
         </label>
         <label className="block text-sm font-semibold">
           Student email (optional)
-          <input value={studentEmail} onChange={(e) => setStudentEmail(e.target.value)} type="email" placeholder="you@university.edu.ng" disabled={isResubmitForm} className={`${inputCls} mt-1`} />
+          <input value={studentEmail} onChange={(e) => setStudentEmail(e.target.value)} type="email" placeholder="you@university.edu.ng" disabled={studentEmailLocked} className={`${inputCls} mt-1`} />
         </label>
         <label className="block text-sm font-semibold">
           Student ID / matric number
-          <input value={studentId} onChange={(e) => setStudentId(e.target.value)} maxLength={50} placeholder="e.g. U2026/04115" disabled={isResubmitForm} className={`${inputCls} mt-1`} />
+          <input value={studentId} onChange={(e) => setStudentId(e.target.value)} maxLength={50} placeholder="e.g. U2026/04115" disabled={studentIdLocked} className={`${inputCls} mt-1`} />
         </label>
         <label className="block text-sm font-semibold">
           Invite code (optional) — if a friend invited you

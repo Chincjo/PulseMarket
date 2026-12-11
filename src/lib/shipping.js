@@ -169,6 +169,26 @@ async function advanceAlreadyReleased(orderId) {
   return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 }
 
+// Milestone 51: part of the held money already sent to the seller
+// while a dispute was open (kind 'partial_release' in the seller's
+// available bucket). A return refund subtracts it so the seller is
+// never paid the same money twice. Same fail-closed read as
+// advanceAlreadyReleased above.
+async function partialAlreadyReleased(orderId) {
+  if (!supabase || !orderId) return 0;
+  const { data, error } = await supabase
+    .from("wallet_ledger")
+    .select("amount")
+    .eq("order_id", orderId)
+    .eq("kind", "partial_release")
+    .eq("bucket", "available");
+  if (error) {
+    dbError(error, "read partial release");
+    throw new Error("Could not check the money already sent to the seller — check your connection and try again.");
+  }
+  return (data || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+}
+
 // Morning deep check 2026-11-28: the summed amount of one ledger
 // leg (kind + bucket) for an order, or null when no such leg exists
 // — same helper as orders.js ledgerMoveAmount. The paired-leg
@@ -793,7 +813,16 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
   }
-  if (!["shipped", "delivered"].includes(order.status)) {
+  // Morning deep check 2026-12-10: checkpoints used to be allowed
+  // on a delivered order — a seller could add 'ready_for_pickup'
+  // after the buyer already confirmed delivery, firing a "Parcel
+  // update" notice to a buyer who already has the item. The
+  // trigger guard for this is milestone-53.sql, unrun; until then
+  // this app check is the only guard.
+  if (order.status === "delivered") {
+    throw new Error("This order is already delivered — no more parcel updates.");
+  }
+  if (order.status !== "shipped") {
     throw new Error(
       `This order is ${order.status} — checkpoints start once the parcel has shipped.`
     );
@@ -801,21 +830,60 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (!CHECKPOINT_LABELS[status]) {
     throw new Error("Choose a checkpoint status.");
   }
+  // Night deep check 2026-12-08: a seller could add a 'delivered'
+  // checkpoint on a merely shipped order, and the Tracking page
+  // shows the parcel delivered ("Last stop: Delivered") while it
+  // is still on the road. Delivery is confirmed only via the
+  // delivery PIN + unboxing video — never by a checkpoint — so
+  // refuse the status outright here. (The rank + repeated-
+  // 'delivered' refusal in the database trigger is restored in
+  // milestone-49.sql, unrun; until then this app check is the
+  // only guard.)
+  if (status === "delivered") {
+    throw new Error("Delivery is confirmed with the delivery PIN, not a checkpoint — add the stop before it instead.");
+  }
   if (location && String(location).trim().length > 120) {
     throw new Error("Keep the location under 120 characters.");
   }
   if (note && String(note).trim().length > 280) {
     throw new Error("Keep the note under 280 characters.");
   }
-  // Night deep check 2026-11-27: the database refuses backwards
-  // checkpoints and a repeated 'delivered', but it allows equal-rank
-  // repeats — a seller could spam the same stop and fire a buyer
-  // notification each time. Refuse an exact repeat of the latest
-  // update, and the same status again within a minute.
+  // Night deep check 2026-11-27: the database used to refuse
+  // backwards checkpoints and a repeated 'delivered', but that
+  // rank check was dropped in a later carried-forward rewrite
+  // (night deep check 2026-12-08) — it is restored in
+  // milestone-49.sql, unrun. Until then the app is the guard:
+  // refuse an exact repeat of the latest update, and the same
+  // status again within a minute. 'delivered' checkpoints are
+  // refused outright above.
   // Morning deep check 2026-12-02: a failed latest-read used to fail
   // open here (the error was destructured away), letting an exact
   // duplicate through with a duplicate buyer notification. A failed
   // duplicate check blocks the tap instead of guessing.
+  // Night deep check 2026-12-09: the latest-only duplicate check
+  // let checkpoints go backwards (picked_up again after
+  // left_origin, or out_for_delivery back to arrived_terminal) —
+  // the rank check that stops this was dropped from the database
+  // trigger and is only restored in milestone-49.sql, unrun. Until
+  // then the app is the guard: a new stop must not rank behind any
+  // stop already on the page (picked_up 1 → delivered 7, in
+  // CHECKPOINT_STATUSES order), so backwards moves are refused
+  // outright. A same-status stop with a new location or note is a
+  // real second stop (two terminals, two stops) — the exact-repeat
+  // + 60s guards below still stop spam. 'delivered' checkpoints
+  // are refused above.
+  const { data: allCheckpoints, error: checkpointsError } = await supabase
+    .from("shipping_checkpoints")
+    .select("status")
+    .eq("order_id", order.id);
+  if (checkpointsError) {
+    throw new Error("Could not check the parcel's updates — check your connection and try again.");
+  }
+  const rankOf = (s) => CHECKPOINT_STATUSES.findIndex((c) => c.value === s) + 1;
+  const maxRank = (allCheckpoints || []).reduce((m, c) => Math.max(m, rankOf(c.status)), 0);
+  if (rankOf(status) < maxRank) {
+    throw new Error("That stop is behind the parcel's latest update — checkpoints must move forward, not backwards.");
+  }
   const { data: latest, error: latestError } = await supabase
     .from("shipping_checkpoints")
     .select("status, location, note, created_at")
@@ -1062,7 +1130,7 @@ export async function confirmDeliveryWithPin(orderId, pin, userId) {
   if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
     throw new Error("That PIN does not match. Check the PIN on this page and try again — nothing has been marked as delivered.");
   }
-  return confirmDelivery(orderId, user.id);
+  return confirmDelivery(orderId, user.id, pin);
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,6 +1339,17 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   const itemPrice = Number(order.item_price) || 0;
   const shippingFee = Number(order.shipping_fee) || 0;
   const advance = await advanceAlreadyReleased(order.id);
+  // Milestone 51: a partial release already paid to the seller
+  // comes out of every refund amount below — the same money cannot
+  // be paid twice. Seller fault pays the full total less the
+  // partial; buyer fault pays the item price less the part of the
+  // partial that already ate into it (partial + advance − shipping).
+  const partial = await partialAlreadyReleased(order.id);
+  const sellerFaultRefund = Math.max(0, total - partial);
+  const buyerFaultRefund = Math.max(
+    0,
+    itemPrice - Math.max(0, partial + advance - shippingFee)
+  );
   // Double-resolve guard: the refund must move exactly once. The
   // database refuses a second refund pair too (unique indexes in
   // supabase/milestone-14.sql); this check gives the plain error.
@@ -1324,9 +1403,18 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       // seller fault pays the full total, buyer fault pays the item
       // price only — before closing out. Otherwise say plainly that
       // the refund is only half recorded and the team must check it.
-      const expectedRefund = refundWasSellerFault ? total : itemPrice;
+      // Night deep check 2026-12-10: the "right amount" was
+      // recomputed from today's partial — a partial release that
+      // landed after the refund (buyer fault refunds the item price
+      // only, so held money is left for a later partial) shrank it
+      // below what was actually paid, and every retry threw "only
+      // half recorded". The refund pair itself is the proof: the
+      // held leg is the amount the refund was priced for, so the
+      // available leg must equal it exactly. (The pricing itself is
+      // enforced at insert time by the database trigger.)
+      const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const refundPaid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (refundPaid === null || refundPaid !== expectedRefund) {
+      if (refundPaid === null || refundHeld === null || refundPaid !== -refundHeld) {
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );
@@ -1376,10 +1464,14 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       });
       // Milestone 20 (APP-14): same reactivation as the main path
       // below — the item comes back to the seller even when this
-      // call only closes out an already-moved refund.
+      // call only closes out an already-moved refund. A failed
+      // reactivation is part of the note now, not just a console
+      // line — the team has to put the listing back by hand.
+      let listingBack = true;
       try {
-        await reactivateListingAfterRefund(order.listing_id);
+        listingBack = await reactivateListingAfterRefund(order.listing_id);
       } catch (err) {
+        listingBack = false;
         console.error(
           "[PulseMarket] resolve return: could not put listing back to active:",
           err?.message || err
@@ -1387,7 +1479,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       }
       return {
         order: closed,
-        note: "This return was already resolved — the refund moved once, so this just closes the order out.",
+        note:
+          "This return was already resolved — the refund moved once, so this just closes the order out." +
+          (listingBack ? "" : " The listing could not be put back on sale — put it back by hand."),
       };
     }
   }
@@ -1398,8 +1492,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // priced from it.
   await correctFaultLabel();
   // Money still sitting in the seller's held bucket for this order:
-  // the full total, minus any advance already released.
-  const remainingHeld = Math.max(0, total - advance);
+  // the full total, minus any advance already released and any
+  // partial release already paid to the seller.
+  const remainingHeld = Math.max(0, total - advance - partial);
   let note;
 
   if (fault === "seller") {
@@ -1419,7 +1514,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         // back, fees included — NOT item + shipping. The shipping
         // advance the seller already received is clawed back
         // separately as a seller debt below, so the books balance.
-        amount: total,
+        // Milestone 51: less any partial release already paid to
+        // the seller (sellerFaultRefund above).
+        amount: sellerFaultRefund,
         note: `Refund — seller fault return, order ${order.code}`,
       },
     ];
@@ -1434,7 +1531,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         // half recorded and the team must try again. A failed check
         // throws its own (connection) error instead of guessing.
         const paid = await ledgerMoveAmount(order.id, "refund", "available");
-        if (paid === null || paid !== total) {
+        if (paid === null || paid !== sellerFaultRefund) {
           throw new Error(
             "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
           );
@@ -1453,7 +1550,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     note =
       // Night deep check 2026-11-29: the note used to say "naira"
       // with raw amounts even on a USD/GHS order.
-      `Seller fault: the buyer gets ${formatMoney(total, order.currency || "NGN")} back (the full total — item price + shipping + fees). ` +
+      `Seller fault: the buyer gets ${formatMoney(sellerFaultRefund, order.currency || "NGN")} back (the full total — item price + shipping + fees${partial > 0 ? ", less what was already sent to the seller" : ""}). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to seller fault first. `
         : "") +
@@ -1473,11 +1570,13 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         userId: order.buyer_id,
         bucket: "available",
         kind: "refund",
-        amount: itemPrice,
+        // Milestone 51: less any partial release already paid to
+        // the seller (buyerFaultRefund above).
+        amount: buyerFaultRefund,
         note: `Refund — buyer fault return, order ${order.code}`,
       },
     ];
-    const remainingShipping = Math.max(0, shippingFee - advance);
+    const remainingShipping = Math.max(0, shippingFee - advance - partial);
     if (remainingShipping > 0) {
       moves.push({
         userId: order.seller_id,
@@ -1492,11 +1591,16 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     } catch (err) {
       if (err?.code === "23505") {
         // Night deep check 2026-12-06: same as the seller-fault
-        // branch above — verify the buyer's available leg (item
-        // price only for a buyer-fault return) before calling it
-        // resolved; a half-written pair says so plainly instead.
+        // branch above — verify the buyer's available leg before
+        // calling it resolved; a half-written pair says so plainly
+        // instead. Night deep check 2026-12-09: the leg written
+        // above is buyerFaultRefund (item price less the part of a
+        // partial release that already ate into it), NOT the full
+        // item price — comparing against itemPrice wrongly called
+        // a fully recorded refund "only half recorded" whenever a
+        // partial release had pushed past the shipping fee.
         const paid = await ledgerMoveAmount(order.id, "refund", "available");
-        if (paid === null || paid !== itemPrice) {
+        if (paid === null || paid !== buyerFaultRefund) {
           throw new Error(
             "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
           );
@@ -1508,7 +1612,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     note =
       // Night deep check 2026-11-29: the note used to say "naira"
       // with raw amounts even on a USD/GHS order.
-      `Buyer fault: the buyer gets the item price back only (${formatMoney(itemPrice, order.currency || "NGN")}). ` +
+      `Buyer fault: the buyer gets ${formatMoney(buyerFaultRefund, order.currency || "NGN")} back (the item price only${partial > 0 ? ", less what was already sent to the seller" : ""}). ` +
       (labelCorrected
         ? `The return was opened under the other fault label, so the label was corrected to buyer fault first. `
         : "") +
@@ -1529,16 +1633,23 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // the listing goes back to 'active' — a refunded listing used to
   // stay reserved/sold and could never be listed again. Best
   // effort: the refund already moved, so a failed reactivation is
-  // logged, never thrown. Amounts above match the Milestone 20
-  // SQL (D-3/M-1): seller fault pays the buyer the full total,
-  // the advance is clawed back as a seller debt.
+  // logged, never thrown — but it is part of the note now, not
+  // just a console line, so the team puts it back by hand.
+  // Amounts above match the Milestone 20 SQL (D-3/M-1): seller
+  // fault pays the buyer the full total, the advance is clawed
+  // back as a seller debt.
+  let listingBack = true;
   try {
-    await reactivateListingAfterRefund(order.listing_id);
+    listingBack = await reactivateListingAfterRefund(order.listing_id);
   } catch (err) {
+    listingBack = false;
     console.error(
       "[PulseMarket] resolve return: could not put listing back to active:",
       err?.message || err
     );
+  }
+  if (!listingBack) {
+    note += " The listing could not be put back on sale — put it back by hand.";
   }
   // Milestone 10: tell both parties the return is resolved.
   notifyUser(order.buyer_id, {
@@ -1613,13 +1724,30 @@ export async function rejectReturn(orderId) {
 // a status move, and the listing-status trigger allows
 // reserved -> active, so the team (the only caller of
 // resolveReturn) can put the item back on sale.
+// Morning deep check 2026-12-10: the blind update used to flip ANY
+// status to 'active' with no read first, and a failed flip was
+// only a console.error the team never saw. Read first: only
+// 'reserved' / 'sold' go back on sale, an already-'active' listing
+// is done (not an error), and anything else is a failure the
+// caller reports. Returns true when the listing is live (or
+// already was), false when it could not be put back.
 async function reactivateListingAfterRefund(listingId) {
-  if (!supabase || !listingId) return;
+  if (!supabase || !listingId) return false;
+  const { data: listing, error: readError } = await supabase
+    .from("listings")
+    .select("id, status")
+    .eq("id", listingId)
+    .maybeSingle();
+  if (readError) throw readError;
+  if (!listing) return false;
+  if (listing.status === "active") return true;
+  if (!["reserved", "sold"].includes(listing.status)) return false;
   const { error } = await supabase
     .from("listings")
     .update({ status: "active" })
     .eq("id", listingId);
   if (error) throw error;
+  return true;
 }
 
 // Record that a seller owes money back (a negative 'available' entry).

@@ -70,7 +70,13 @@ export default function Home({ user, verification }) {
       // below retries recording it; a failed GRACE read leaves
       // the picker hidden, as before.
       setOfferRow(o.failed ? null : o.row);
-      if (!g.failed && g.row === null && !o.failed && o.row === null) {
+      // Morning deep check 2026-12-09: the ensure used to require
+      // !o.failed, so when the offer read kept failing the picker
+      // showed on every Home visit and no offer row was ever
+      // recorded — the 24h clock never started. ensureGraceOffer
+      // fails soft (returns { error }), so run it whenever no
+      // offer row is known, failed read or not.
+      if (!g.failed && g.row === null && o.row === null) {
         const ensured = await ensureGraceOffer(user.id);
         if (!cancelled && ensured.row) setOfferRow(ensured.row);
       }
@@ -266,8 +272,8 @@ export default function Home({ user, verification }) {
           <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
             <p className="text-sm font-bold">3. Released</p>
             <p className="mt-1 text-sm text-neutral-500">
-              Money releases to the seller after approval — or automatically
-              after 48 hours.
+              Money releases to the seller after the buyer confirms delivery — or automatically
+              48 hours after delivery.
             </p>
           </div>
         </div>

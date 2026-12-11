@@ -166,6 +166,24 @@ export async function logSecurityEvent(orderId, userId, action, detail) {
 // Seller code
 // ---------------------------------------------------------------------------
 
+// Night deep check 2026-12-08: for held payments the money must be
+// in before the handoff starts (order paid/held). Cash is paid face
+// to face at the handoff, so any non-closed status is fine — the
+// callers refuse closed orders themselves. Shared by
+// ensureSellerCode and confirmHandoff so the gate lives in the lib,
+// not only on the Handoff page.
+function moneyInForHandoff(order) {
+  if (!order) return false;
+  // Night deep check 2026-12-09: status 'paid' used to count as
+  // money-in, but 'paid' is only the buyer tapping "I have
+  // transferred" — the team has not confirmed any money arrived
+  // yet (confirmReceipt moves it to 'held'). Letting the handoff
+  // start on 'paid' handed the item over before the transfer was
+  // confirmed. Only 'held' counts now; cash is paid face to face
+  // at the handoff, so any non-closed status is fine.
+  return order.payment_method === "cash" || order.status === "held";
+}
+
 // Generates and stores the seller code the first time the handoff is
 // opened for a meetup order. If a code already exists it is returned
 // unchanged — the code is one-time per deal and must never be re-rolled.
@@ -209,6 +227,19 @@ export async function ensureSellerCode(orderId) {
   // the buyer scan it while the team is still reviewing.
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
+  }
+  // Night deep check 2026-12-08: for held payments the money
+  // must be in first (held) — the Handoff page already
+  // checked this, but the lib did not, so a direct call could
+  // create the code, scan, photograph and dual-confirm a handoff
+  // on a `reserved` held-payment order and the item would change
+  // hands before any money was held. Night deep check 2026-12-09:
+  // 'paid' (buyer-claimed transfer, team not yet confirmed) no
+  // longer counts — see moneyInForHandoff. Cash is paid face to
+  // face at the handoff, so any non-closed status is fine (closed
+  // ones are refused above).
+  if (!moneyInForHandoff(order)) {
+    throw new Error("The money has not been held yet — the handoff code appears once the team confirms the transfer arrived.");
   }
   const { data: existing, error: readError } = await supabase
     .from("handoff_codes")
@@ -447,6 +478,12 @@ export async function confirmHandoff(orderId, role) {
   // The database is the backstop; the app must not even ask.
   if (order.handoff_locked) {
     throw new Error("This handoff is locked — contact support.");
+  }
+  // Night deep check 2026-12-08: same money-in gate as
+  // ensureSellerCode — a held-payment handoff must not confirm
+  // before the buyer has paid (see above).
+  if (!moneyInForHandoff(order)) {
+    throw new Error("The money has not been held yet — the handoff cannot be confirmed until the team confirms the transfer arrived.");
   }
   const userId = await currentUserId();
   if (!userId) throw new Error("Sign in first to confirm the handoff.");
