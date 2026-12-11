@@ -3167,8 +3167,9 @@ grant execute on function public.pm_evidence_object_readable(text) to authentica
 -- §13) M53 §4 — pm_validate_listing_update(), carried forward from
 --   supabase/milestone-53.sql §4 (the latest definition) with ONLY
 --   the (M54) change — see the (M54) mark inside. The companion
---   bump_listing_view() is carried from milestone-20.sql with ONLY
---   the (M54) flag set — see the (M54) mark inside.
+--   bump_listing_view() is carried from the LIVE version (owner
+--   views never count — a rule no repo file has) with ONLY the
+--   (M54) flag set — see the (M54) mark inside.
 -- ===========================================================================
 create or replace function public.pm_validate_listing_update()
 returns trigger
@@ -3472,19 +3473,25 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_seller uuid;
 begin
-  if auth.uid() is null then
-    raise exception 'Sign in first.';
-  end if;
   if p_listing_id is null then
     raise exception 'A view needs a listing.';
   end if;
-  if not exists (select 1 from public.listings where id = p_listing_id) then
-    raise exception 'That listing does not exist.';
+  if auth.uid() is null then
+    raise exception 'Sign in to view a listing.';
   end if;
-  -- One counted view per user per listing per day. ON CONFLICT DO
-  -- NOTHING leaves FOUND false when the row already exists, so the
-  -- bump below runs exactly once per day per viewer.
+  select seller_id into v_seller
+  from public.listings
+  where id = p_listing_id;
+  if not found then
+    raise exception 'Listing not found.';
+  end if;
+  -- The owner's own views never count.
+  if v_seller = auth.uid() then
+    return;
+  end if;
   insert into public.listing_views (listing_id, user_id, viewed_on)
   values (p_listing_id, auth.uid(), current_date)
   on conflict (listing_id, user_id, viewed_on) do nothing;
@@ -3494,8 +3501,8 @@ begin
     -- local, dies with the transaction, cannot be set via the API.
     perform set_config('pulsemarket.view_bump', 'true', true);
     update public.listings
-      set views = views + 1
-      where id = p_listing_id;
+    set views = views + 1
+    where id = p_listing_id;
   end if;
 end;
 $$;
