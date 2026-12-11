@@ -860,6 +860,21 @@ export async function deleteEvidence(id) {
     ) {
       throw new Error("This packing video is the proof the parcel shipped as shown — it stays on the order.");
     }
+    // Morning deep check 2026-12-10: the waybill and receipt photos
+    // are the shipping proof, like the packing video above — once
+    // the parcel has shipped they stay on the order. Before this
+    // the seller could delete them after shipping (the order-row
+    // copies survive, so this is copy-loss only, not proof-loss).
+    if (
+      (row.kind === "waybill" || row.kind === "receipt") &&
+      ["shipped", "delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error(
+        row.kind === "waybill"
+          ? "This waybill photo is the proof the parcel shipped — it stays on the order."
+          : "This receipt photo is the proof the parcel shipped — it stays on the order."
+      );
+    }
     if (row.kind === "dispute") {
       // Morning deep check 2026-12-05: the check used to cover
       // only OPEN disputes — once the team resolved one, the buyer

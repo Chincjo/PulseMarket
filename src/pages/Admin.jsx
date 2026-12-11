@@ -507,6 +507,27 @@ export default function Admin() {
       setError("Write a short note saying how this was resolved (at least 5 characters).");
       return;
     }
+    // Morning deep check 2026-12-10: a partial release needs an
+    // OPEN dispute (partial_release_order refuses without one), so
+    // resolving 'release_part' before sending the part strands it
+    // — the view closes and the RPC would refuse, leaving only a
+    // full manual release. The part goes first; resolve after.
+    // Re-check the sum fresh here: the loaded value is display
+    // only and its read is best-effort, so a failed read must not
+    // block a real resolve with a plain wrong reason.
+    if (resolutionOutcome === "release_part") {
+      const sent = await partialReleased(selectedOrder?.id).catch(() => null);
+      if (sent === null) {
+        actionRef.current = "";
+        setError("Could not check how much of the money was already sent — check your connection and try again.");
+        return;
+      }
+      if (!(sent > 0)) {
+        actionRef.current = "";
+        setError("Send the seller's part first (above) — a partial release needs an open dispute, and resolving closes it.");
+        return;
+      }
+    }
     setError("");
     setNotice("");
     setResolving(true);
@@ -994,6 +1015,16 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
+    // Morning deep check 2026-12-10: the guard used to be set only
+    // AFTER the re-read + confirm below, so a fast double-tap
+    // during the slow re-read started two flows, two confirms and
+    // two approve RPCs (two "approved" notices). Set it now,
+    // before the re-read, and clear it on every early return below
+    // as well as in the finally.
+    actionRef.current = `approved-${row.user_id}`;
+    setError("");
+    setNotice("");
+    setBusyAction(`approved-${row.user_id}`);
     // Morning deep check 2026-12-09: the pending list loads once
     // on mount, so the row in hand can be stale — a student may
     // replace their ID photos / selfie while pending, and Approve
@@ -1006,10 +1037,14 @@ export default function Admin() {
       const pending = await withTimeout(fetchPendingVerifications());
       fresh = (pending || []).find((p) => p.user_id === row.user_id) || null;
     } catch {
+      actionRef.current = "";
+      setBusyAction("");
       setError("Could not re-check this verification — try again.");
       return;
     }
     if (!fresh) {
+      actionRef.current = "";
+      setBusyAction("");
       setError(
         "This verification is no longer pending — the list has been refreshed. Check it before trying again."
       );
@@ -1027,6 +1062,8 @@ export default function Admin() {
       freshPaths.back !== viewedPaths.back ||
       !photosAreCurrent(photoUrls[row.user_id], fresh)
     ) {
+      actionRef.current = "";
+      setBusyAction("");
       setError(
         "This student's photos changed since you opened them — open the new photos before approving."
       );
@@ -1042,15 +1079,10 @@ export default function Admin() {
         `Approve verification for ${who}? They will be able to post and chat at once.`
       )
     ) {
+      actionRef.current = "";
+      setBusyAction("");
       return;
     }
-    // Morning deep check 2026-12-01 (M2): synchronous actionRef
-    // guard — this handler had no entry guard at all, so a fast
-    // double-tap approved twice.
-    actionRef.current = `approved-${row.user_id}`;
-    setError("");
-    setNotice("");
-    setBusyAction(`approved-${row.user_id}`);
     try {
       await withTimeout(reviewVerification(row.user_id, "approved"));
       setNotice(`Verification approved for ${who}. They can now post and chat.`);
@@ -1383,8 +1415,14 @@ export default function Admin() {
       // with no explanation. Tell them now. Fire-and-forget: the
       // payout is already recorded, and a failed notice must not
       // report the payout as failed. notifyUser never throws.
+      // Morning deep check 2026-12-10: this used to send kind
+      // 'order' with no order at all — and kind 'order' now
+      // requires an order id server-side (milestone-53.sql), so
+      // the notice would be refused. A payout has no order; as a
+      // team 'system' notice it always lands (system notices from
+      // the team bypass the recipient's prefs).
       notifyUser(sellerId, {
-        kind: "order",
+        kind: "system",
         title: "Withdrawal payout recorded",
         body: `The PulseMarket team recorded a ${formatMoney(amount, currency)} payout to you — your available balance is now reduced by that amount.`,
         link: "/wallet",
@@ -2143,7 +2181,8 @@ export default function Admin() {
             <p className="mt-1 text-xs text-neutral-500">
               Orders where the ledger and the status disagree — a hold, refund
               or release was written but the order still says paid, held or
-              delivered. Reconciling finishes the half-written move. A paid
+              delivered — plus released orders whose listing was never marked
+              sold. Reconciling finishes the half-written move. A paid
               order that was cancelled also lists here as a manual return
               owed — return the transfer to the buyer by hand.
             </p>

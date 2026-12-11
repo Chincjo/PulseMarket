@@ -813,7 +813,16 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
   }
-  if (!["shipped", "delivered"].includes(order.status)) {
+  // Morning deep check 2026-12-10: checkpoints used to be allowed
+  // on a delivered order — a seller could add 'ready_for_pickup'
+  // after the buyer already confirmed delivery, firing a "Parcel
+  // update" notice to a buyer who already has the item. The
+  // trigger guard for this is milestone-53.sql, unrun; until then
+  // this app check is the only guard.
+  if (order.status === "delivered") {
+    throw new Error("This order is already delivered — no more parcel updates.");
+  }
+  if (order.status !== "shipped") {
     throw new Error(
       `This order is ${order.status} — checkpoints start once the parcel has shipped.`
     );
@@ -872,7 +881,7 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   }
   const rankOf = (s) => CHECKPOINT_STATUSES.findIndex((c) => c.value === s) + 1;
   const maxRank = (allCheckpoints || []).reduce((m, c) => Math.max(m, rankOf(c.status)), 0);
-  if (rankOf(status) <= maxRank) {
+  if (rankOf(status) < maxRank) {
     throw new Error("That stop is behind the parcel's latest update — checkpoints must move forward, not backwards.");
   }
   const { data: latest, error: latestError } = await supabase
@@ -1446,10 +1455,14 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       });
       // Milestone 20 (APP-14): same reactivation as the main path
       // below — the item comes back to the seller even when this
-      // call only closes out an already-moved refund.
+      // call only closes out an already-moved refund. A failed
+      // reactivation is part of the note now, not just a console
+      // line — the team has to put the listing back by hand.
+      let listingBack = true;
       try {
-        await reactivateListingAfterRefund(order.listing_id);
+        listingBack = await reactivateListingAfterRefund(order.listing_id);
       } catch (err) {
+        listingBack = false;
         console.error(
           "[PulseMarket] resolve return: could not put listing back to active:",
           err?.message || err
@@ -1457,7 +1470,9 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       }
       return {
         order: closed,
-        note: "This return was already resolved — the refund moved once, so this just closes the order out.",
+        note:
+          "This return was already resolved — the refund moved once, so this just closes the order out." +
+          (listingBack ? "" : " The listing could not be put back on sale — put it back by hand."),
       };
     }
   }
@@ -1609,16 +1624,23 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // the listing goes back to 'active' — a refunded listing used to
   // stay reserved/sold and could never be listed again. Best
   // effort: the refund already moved, so a failed reactivation is
-  // logged, never thrown. Amounts above match the Milestone 20
-  // SQL (D-3/M-1): seller fault pays the buyer the full total,
-  // the advance is clawed back as a seller debt.
+  // logged, never thrown — but it is part of the note now, not
+  // just a console line, so the team puts it back by hand.
+  // Amounts above match the Milestone 20 SQL (D-3/M-1): seller
+  // fault pays the buyer the full total, the advance is clawed
+  // back as a seller debt.
+  let listingBack = true;
   try {
-    await reactivateListingAfterRefund(order.listing_id);
+    listingBack = await reactivateListingAfterRefund(order.listing_id);
   } catch (err) {
+    listingBack = false;
     console.error(
       "[PulseMarket] resolve return: could not put listing back to active:",
       err?.message || err
     );
+  }
+  if (!listingBack) {
+    note += " The listing could not be put back on sale — put it back by hand.";
   }
   // Milestone 10: tell both parties the return is resolved.
   notifyUser(order.buyer_id, {
@@ -1693,13 +1715,30 @@ export async function rejectReturn(orderId) {
 // a status move, and the listing-status trigger allows
 // reserved -> active, so the team (the only caller of
 // resolveReturn) can put the item back on sale.
+// Morning deep check 2026-12-10: the blind update used to flip ANY
+// status to 'active' with no read first, and a failed flip was
+// only a console.error the team never saw. Read first: only
+// 'reserved' / 'sold' go back on sale, an already-'active' listing
+// is done (not an error), and anything else is a failure the
+// caller reports. Returns true when the listing is live (or
+// already was), false when it could not be put back.
 async function reactivateListingAfterRefund(listingId) {
-  if (!supabase || !listingId) return;
+  if (!supabase || !listingId) return false;
+  const { data: listing, error: readError } = await supabase
+    .from("listings")
+    .select("id, status")
+    .eq("id", listingId)
+    .maybeSingle();
+  if (readError) throw readError;
+  if (!listing) return false;
+  if (listing.status === "active") return true;
+  if (!["reserved", "sold"].includes(listing.status)) return false;
   const { error } = await supabase
     .from("listings")
     .update({ status: "active" })
     .eq("id", listingId);
   if (error) throw error;
+  return true;
 }
 
 // Record that a seller owes money back (a negative 'available' entry).

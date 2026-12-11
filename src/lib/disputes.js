@@ -1211,13 +1211,27 @@ export async function markReturnSharePaid(orderId, side) {
   await requireOwner();
   if (side !== "buyer" && side !== "seller") throw new Error("Choose buyer or seller.");
   const col = side === "buyer" ? "buyer_paid_at" : "seller_paid_at";
+  // Morning deep check 2026-12-10: the stamp used to be
+  // overwritten on every call — a double-tap race or direct call
+  // re-stamped the payment time. Marking a paid share again is a
+  // no-op, and the update only touches an unstamped row.
+  const existing = await fetchReturnShipping(orderId);
+  if (!existing) throw new Error("Save the return shipping split first.");
+  if (existing[col]) return existing;
   const { data, error } = await supabase
     .from("return_shipping")
     .update({ [col]: new Date().toISOString() })
     .eq("order_id", orderId)
+    .is(col, null)
     .select()
     .single();
-  if (error) throw error;
+  if (error) {
+    // Lost a race with another team member marking the same share
+    // — the stamp is already there, so this is done, not an error.
+    const again = await fetchReturnShipping(orderId);
+    if (again?.[col]) return again;
+    throw error;
+  }
   // Audit trail (milestone-51.sql §3 whitelisted this action).
   const me = await currentUser();
   await logSecurityEvent(

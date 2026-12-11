@@ -537,6 +537,15 @@ function Shell() {
             onClick={() => {
               setVerification(deviceCopy);
               setVerifyTimedOut(false);
+              // Morning deep check 2026-12-10: this used to open the
+              // full app on the device copy with no server re-check
+              // until the next focus / 30-minute trigger — a forged
+              // or since-rejected copy stayed open for up to 30
+              // minutes. Bump the nonce so the check re-runs at
+              // once, silently in the background (the first check
+              // already ran, so no loading screen), and corrects
+              // the state if the server disagrees.
+              setVerifyNonce((n) => n + 1);
             }}
             className="rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-200"
           >

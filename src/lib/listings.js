@@ -1686,17 +1686,18 @@ export async function deleteListing(id) {
   }
   // Deleting a listing cascades in the database: every order for it
   // (and their handoff, checkpoints and evidence) is deleted too.
-  // Refuse while any live order history exists — a seller with an
-  // order on the listing marks it sold instead. Only a listing whose
-  // orders were all cancelled may be deleted. Count, don't fetch:
-  // the old code fetched the first 100 orders, so a listing with
-  // more than 100 orders could be deleted while a live order sat
-  // past the first page.
+  // Refuse while ANY order history exists — a seller with an order
+  // on the listing marks it sold instead. A listing whose orders
+  // were all cancelled used to be deletable, and the cancelled
+  // orders (plus their handoff, checkpoint and evidence rows)
+  // vanished with it — cancelled history is still history. Count,
+  // don't fetch: the old code fetched the first 100 orders, so a
+  // listing with more than 100 orders could be deleted while a live
+  // order sat past the first page.
   const { count, error: ordersError } = await supabase
     .from("orders")
     .select("id", { count: "exact", head: true })
-    .eq("listing_id", id)
-    .neq("status", "cancelled");
+    .eq("listing_id", id);
   if (ordersError) throw ordersError;
   if ((count || 0) > 0) {
     throw new Error(
