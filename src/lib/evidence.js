@@ -872,6 +872,14 @@ export async function deleteEvidence(id) {
         throw new Error("This video backs a dispute on this order — it stays as the record of what was reported, even after the team resolves it.");
       }
     }
+    if (row.kind === "return" && order?.return_status) {
+      // Morning deep check 2026-12-09: same as the dispute rule
+      // above — the photos behind a resolved or rejected return
+      // are the record of what was reported. (While the return is
+      // open the check above already refuses; before any return
+      // is opened, deleting stays allowed.)
+      throw new Error("These photos back a return on this order — they stay as the record of what was reported, even after the return is resolved.");
+    }
   }
   // Delete the ROW first, then the file. The old order deleted the
   // file first — if the row delete then failed, the row survived

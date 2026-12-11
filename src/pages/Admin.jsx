@@ -403,11 +403,20 @@ export default function Admin() {
   // when the error was a timeout (the caller then skips its own
   // error). Callers with a different truth to check pass their
   // own message.
+  // Morning deep check 2026-12-09: Admin's withTimeout rejects
+  // with "Network timed out — …", not "Timed out" like the other
+  // pages' helpers — the old check never matched, so a timeout
+  // during a team money action showed the raw network error and
+  // never re-read the page. Accept both wordings.
   async function timedOut(
     err,
     message = "The connection timed out — the page refreshed to the latest status. Check it before trying again."
   ) {
-    if (err?.message !== "Timed out") return false;
+    if (
+      err?.message !== "Timed out" &&
+      !String(err?.message || "").startsWith("Network timed out")
+    )
+      return false;
     try {
       await load(true);
     } catch {
@@ -744,6 +753,49 @@ export default function Admin() {
     // silently does nothing looks like a dead button.
     if (actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    // Morning deep check 2026-12-09: the pending list loads once
+    // on mount, so the row in hand can be stale — a student may
+    // replace their ID photos / selfie while pending, and Approve
+    // would then run on photos nobody saw (the button guard only
+    // checks the cached URLs against the stale row). Re-read the
+    // pending list first and refuse when this student is no longer
+    // pending or their photos changed since they were opened.
+    let fresh = null;
+    try {
+      const pending = await withTimeout(fetchPendingVerifications());
+      fresh = (pending || []).find((p) => p.user_id === row.user_id) || null;
+    } catch {
+      setError("Could not re-check this verification — try again.");
+      return;
+    }
+    if (!fresh) {
+      setError(
+        "This verification is no longer pending — the list has been refreshed. Check it before trying again."
+      );
+      try {
+        await load(true);
+      } catch {
+        // The message above already says to check.
+      }
+      return;
+    }
+    const freshPaths = verificationPhotoPaths(fresh);
+    const viewedPaths = verificationPhotoPaths(row);
+    if (
+      freshPaths.front !== viewedPaths.front ||
+      freshPaths.back !== viewedPaths.back ||
+      !photosAreCurrent(photoUrls[row.user_id], fresh)
+    ) {
+      setError(
+        "This student's photos changed since you opened them — open the new photos before approving."
+      );
+      try {
+        await load(true);
+      } catch {
+        // The message above already says to check.
+      }
       return;
     }
     if (
