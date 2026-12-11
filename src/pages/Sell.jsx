@@ -547,7 +547,7 @@ export default function Sell({ verification }) {
                   value={region}
                   onChange={(e) => setRegion(e.target.value)}
                   maxLength={120}
-                  placeholder="Your state or region"
+                  placeholder={country}
                   className={`${inputCls} mt-1`}
                 />
               </label>

@@ -7,13 +7,9 @@
 //
 // For the team it shows:
 //   (a) open disputes, with a detail view (explanation, evidence
-//       links labelled by side, order summary, 48h window) and a
-//       Resolve action that records the outcome. Resolving records
+//       links, order summary) and a Resolve action. Resolving records
 //       the outcome only — it does NOT move any money. Money moves
 //       only through the existing manual release / refund steps.
-//       The detail also holds the return-shipping split, the
-//       partial release to the seller, and the seller pause button
-//       (Milestone 51).
 //   (b) the security log (latest 100 rows, newest first).
 //   (c) currently frozen orders (orders where frozen = true).
 //
@@ -29,11 +25,8 @@ import {
   fetchPaidOrders,
   fetchStaleShippedOrders,
   fetchStuckMoneyOrders,
-  fetchStuckReservedListings,
-  partialReleased,
   reconcileOrder,
   refundHeldOrder,
-  setConfirmedShippingFee,
 } from "../lib/orders";
 import { checkSellerDebtForPayout, formatDebtByCurrency } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
@@ -41,19 +34,10 @@ import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
 import {
-  DISPUTE_OUTCOMES,
-  DISPUTE_OUTCOME_LABELS,
-  disputeWindowEndsAt,
-  disputeWindowOpen,
   fetchAllDisputes,
   fetchFrozenOrders,
-  fetchReturnShipping,
   fetchSecurityLog,
   isOwnerUser,
-  markReturnBooked,
-  markReturnSharePaid,
-  partialReleaseToSeller,
-  recordReturnShipping,
   resolveDispute,
 } from "../lib/disputes";
 import {
@@ -61,10 +45,7 @@ import {
   confirmBoostPurchase,
   fetchBoostRequests,
   fetchPendingVerifications,
-  fetchVerificationFlagged,
-  reactivateListing,
   reviewVerification,
-  setVerificationFlagged,
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
@@ -162,11 +143,6 @@ export default function Admin() {
   const [staleError, setStaleError] = useState("");
   const [stuckMoney, setStuckMoney] = useState([]);
   const [stuckError, setStuckError] = useState("");
-  // Night deep check 2026-12-10: listings stuck 'reserved' with no
-  // open order (a failed listing flip after delivery / refund /
-  // cancel) — same pattern as stuck money above.
-  const [stuckListings, setStuckListings] = useState([]);
-  const [stuckListingsError, setStuckListingsError] = useState("");
   // Milestone 19 — Decision 3 reject picker (row being rejected,
   // chosen reason, optional note).
   const [rejectFor, setRejectFor] = useState(null);
@@ -224,21 +200,6 @@ export default function Admin() {
   });
   const [resolutionNote, setResolutionNote] = useState("");
   const [resolving, setResolving] = useState(false);
-  // Milestone 51 — dispute detail: the outcome the team picks, the
-  // return-shipping split, the partial release to the seller, and
-  // the seller's paused state.
-  const [resolutionOutcome, setResolutionOutcome] = useState("refund_return");
-  const [returnShipping, setReturnShipping] = useState(null);
-  const [returnCost, setReturnCost] = useState("");
-  const [returnDiscount, setReturnDiscount] = useState("");
-  const [bookingRef, setBookingRef] = useState("");
-  const [partialAmount, setPartialAmount] = useState("");
-  const [partialReason, setPartialReason] = useState("");
-  const [shippingFeeAmount, setShippingFeeAmount] = useState("");
-  const [partialRemaining, setPartialRemaining] = useState(null);
-  const [partialSent, setPartialSent] = useState(0);
-  const [sellerFlagged, setSellerFlagged] = useState(null);
-  const [flagReason, setFlagReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // Night deep check 2026-12-07: the secondary lists (pending
@@ -368,14 +329,6 @@ export default function Admin() {
     } catch (err) {
       setStuckError(err?.message || "Could not load stuck money orders.");
     }
-    // Night deep check 2026-12-10: stuck listings, same pattern.
-    try {
-      const stuck = await withTimeout(fetchStuckReservedListings(user));
-      setStuckListings(stuck || []);
-      setStuckListingsError("");
-    } catch (err) {
-      setStuckListingsError(err?.message || "Could not load stuck listings.");
-    }
     // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
     // pattern — a problem here must not blank the rest of the panel.
     try {
@@ -421,46 +374,17 @@ export default function Admin() {
     setSelectedOrder(null);
     setSelectedEvidence([]);
     setResolutionNote("");
-    setResolutionOutcome("refund_return");
-    setReturnShipping(null);
-    setReturnCost("");
-    setReturnDiscount("");
-    setPartialAmount("");
-    setPartialReason("");
-    setPartialRemaining(null);
-    setPartialSent(0);
-    setSellerFlagged(null);
-    setFlagReason("");
     setNotice("");
     setError("");
     setLoadingDispute(true);
     try {
-      const [order, rows, ship, sent] = await Promise.all([
+      const [order, rows] = await Promise.all([
         fetchOrder(dispute.order_id),
         fetchEvidenceForOrder(dispute.order_id),
-        fetchReturnShipping(dispute.order_id),
-        // Milestone 51: auxiliary reads — a failed one must not
-        // brick the dispute review. The partial sum is display
-        // only (the RPC enforces the cap); a failed flag read
-        // leaves the state unknown and the buttons still work.
-        partialReleased(dispute.order_id).catch(() => 0),
       ]);
       if (request !== disputeRequest.current) return;
       setSelectedOrder(order);
       setSelectedEvidence(rows || []);
-      setReturnShipping(ship);
-      if (ship) {
-        setReturnCost(String(ship.cost));
-        setReturnDiscount(String(ship.gig_discount || 0));
-      }
-      setPartialSent(sent || 0);
-      // The seller id is known only once the order loads — the
-      // flag read runs after, with the same token check.
-      if (order?.seller_id) {
-        const flagged = await fetchVerificationFlagged(order.seller_id).catch(() => null);
-        if (request !== disputeRequest.current) return;
-        setSellerFlagged(flagged);
-      }
     } catch (err) {
       if (request !== disputeRequest.current) return;
       setError(err?.message || "Could not load this dispute.");
@@ -479,20 +403,11 @@ export default function Admin() {
   // when the error was a timeout (the caller then skips its own
   // error). Callers with a different truth to check pass their
   // own message.
-  // Morning deep check 2026-12-09: Admin's withTimeout rejects
-  // with "Network timed out — …", not "Timed out" like the other
-  // pages' helpers — the old check never matched, so a timeout
-  // during a team money action showed the raw network error and
-  // never re-read the page. Accept both wordings.
   async function timedOut(
     err,
     message = "The connection timed out — the page refreshed to the latest status. Check it before trying again."
   ) {
-    if (
-      err?.message !== "Timed out" &&
-      !String(err?.message || "").startsWith("Network timed out")
-    )
-      return false;
+    if (err?.message !== "Timed out") return false;
     try {
       await load(true);
     } catch {
@@ -524,290 +439,22 @@ export default function Admin() {
       setError("Write a short note saying how this was resolved (at least 5 characters).");
       return;
     }
-    // Morning deep check 2026-12-10: a partial release needs an
-    // OPEN dispute (partial_release_order refuses without one), so
-    // resolving 'release_part' before sending the part strands it
-    // — the view closes and the RPC would refuse, leaving only a
-    // full manual release. The part goes first; resolve after.
-    // Re-check the sum fresh here: the loaded value is display
-    // only and its read is best-effort, so a failed read must not
-    // block a real resolve with a plain wrong reason.
-    if (resolutionOutcome === "release_part") {
-      const sent = await partialReleased(selectedOrder?.id).catch(() => null);
-      if (sent === null) {
-        actionRef.current = "";
-        setError("Could not check how much of the money was already sent — check your connection and try again.");
-        return;
-      }
-      if (!(sent > 0)) {
-        actionRef.current = "";
-        setError("Send the seller's part first (above) — a partial release needs an open dispute, and resolving closes it.");
-        return;
-      }
-    }
     setError("");
     setNotice("");
     setResolving(true);
     try {
-      await withTimeout(resolveDispute(selectedId, { resolutionNote, outcome: resolutionOutcome }));
-      // Milestone 51: resolving 'refund and return' does NOT block
-      // a release by itself — that is the open HIGH decision. Say
-      // so here, at the exact moment it matters: the team must
-      // send the refund by hand now, before anyone releases.
-      setNotice(
-        resolutionOutcome === "refund_return"
-          ? "Dispute marked resolved — refund and return. Send the refund by hand NOW, before anyone releases the money: resolving does not block a release yet."
-          : "Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move."
-      );
+      await withTimeout(resolveDispute(selectedId, { resolutionNote }));
+      setNotice("Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move.");
       setSelectedId(null);
       setSelectedOrder(null);
       setSelectedEvidence([]);
       setResolutionNote("");
-      setResolutionOutcome("refund_return");
-      setReturnShipping(null);
-      setPartialRemaining(null);
       await load(true);
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not resolve this dispute.");
     } finally {
       actionRef.current = "";
       setResolving(false);
-    }
-  }
-
-  // Milestone 51 — record the return-shipping split for this
-  // dispute: the cost of sending the parcel back, split equally
-  // between buyer and seller after any GIG discount. The shares go
-  // to a PulseMarket account by hand (Moniepoint bridge) — this
-  // only records the split, never moves money.
-  async function handleSaveReturnSplit(e) {
-    e.preventDefault();
-    if (!selectedOrder) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `return-split-${selectedOrder.id}`;
-    setBusyAction(`return-split-${selectedOrder.id}`);
-    try {
-      const row = await withTimeout(
-        recordReturnShipping(selectedOrder.id, {
-          cost: Number(returnCost),
-          gigDiscount: Number(returnDiscount) || 0,
-          disputeId: selectedId,
-        })
-      );
-      setReturnShipping(row);
-      setNotice(
-        `Return shipping saved — ${formatMoney(row.cost, selectedOrder.currency)} cost, ${formatMoney(row.gig_discount, selectedOrder.currency)} GIG discount, buyer pays ${formatMoney(row.buyer_share, selectedOrder.currency)}, seller pays ${formatMoney(row.seller_share, selectedOrder.currency)}. Each side sends their share to the PulseMarket account by hand.`
-      );
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not save the return shipping split.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  async function handleMarkSharePaid(side) {
-    if (!selectedOrder) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `return-paid-${side}-${selectedOrder.id}`;
-    setBusyAction(`return-paid-${side}-${selectedOrder.id}`);
-    try {
-      const row = await withTimeout(markReturnSharePaid(selectedOrder.id, side));
-      setReturnShipping(row);
-      setNotice(`Marked the ${side}'s return-shipping share as paid.`);
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not mark the share as paid.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  // Night deep check 2026-12-09: the "book the return" step had no
-  // app function behind it — both shares must be in first.
-  async function handleBookReturn(e) {
-    e.preventDefault();
-    if (!selectedOrder) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `return-book-${selectedOrder.id}`;
-    setBusyAction(`return-book-${selectedOrder.id}`);
-    try {
-      const row = await withTimeout(markReturnBooked(selectedOrder.id, bookingRef));
-      setReturnShipping(row);
-      setBookingRef("");
-      setNotice(`Return booked (ref ${row.booking_ref}). The split is now locked.`);
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not book the return.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  // Milestone 51 — send part of the held money to the seller while
-  // the dispute is open (the buyer is not cooperating). The server
-  // caps it at what the seller is still owed and returns the
-  // remainder.
-  async function handlePartialRelease(e) {
-    e.preventDefault();
-    if (!selectedOrder) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    const amount = Number(partialAmount) || 0;
-    // Night deep check 2026-12-09: an empty/0 amount used to reach
-    // the confirm ("Send ₦0 … This cannot be undone") and only fail
-    // after confirming. Refuse it before the confirm.
-    if (amount <= 0) {
-      setError("Enter an amount over 0 to send to the seller.");
-      return;
-    }
-    if (
-      !window.confirm(
-        `Send ${formatMoney(amount, selectedOrder.currency)} of the held money to the seller now? This cannot be undone — the money leaves the hold.`
-      )
-    ) {
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `partial-${selectedOrder.id}`;
-    setBusyAction(`partial-${selectedOrder.id}`);
-    try {
-      const remaining = await withTimeout(
-        partialReleaseToSeller(selectedOrder.id, amount, partialReason)
-      );
-      setPartialRemaining(remaining);
-      // Morning deep check 2026-12-11: the sent total was added
-      // optimistically — if the call timed out after landing
-      // server-side, the shown total stayed stale until reload.
-      // Re-read the real total instead (the RPC already refuses
-      // over-remainder amounts, so no double-send follows either
-      // way).
-      const sent = await partialReleased(selectedOrder.id).catch(() => null);
-      if (sent !== null) setPartialSent(sent);
-      setPartialAmount("");
-      setPartialReason("");
-      setNotice(
-        `Sent ${formatMoney(amount, selectedOrder.currency)} to the seller. The seller is still owed ${formatMoney(remaining, selectedOrder.currency)} on this order.`
-      );
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not send part of the held money.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  // Morning deep check 2026-12-11 (M55 M2): set the confirmed
-  // shipping fee on an international order (no fee shown at
-  // checkout) or a domestic "far" estimate, before the money is
-  // held. The RPC re-prices the total; the buyer is notified to
-  // top up the difference, and the team confirms the NEW total
-  // in confirmReceipt.
-  async function handleSetShippingFee(e) {
-    e.preventDefault();
-    if (!selectedOrder) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    const fee = Math.floor(Number(shippingFeeAmount) || 0);
-    if (fee <= 0) {
-      setError("Enter a shipping fee over 0.");
-      return;
-    }
-    const oldFee = selectedOrder.shipping_fee || 0;
-    if (fee === oldFee) {
-      setError("That is already the shipping fee on this order.");
-      return;
-    }
-    const newTotal = (selectedOrder.total || 0) - oldFee + fee;
-    if (
-      !window.confirm(
-        `Set the shipping fee for order ${selectedOrder.code} to ${formatMoney(fee, selectedOrder.currency)}? The total becomes ${formatMoney(newTotal, selectedOrder.currency)} — the buyer tops up ${formatMoney(fee - oldFee, selectedOrder.currency)} before the money is held. This cannot be undone.`
-      )
-    ) {
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `shipfee-${selectedOrder.id}`;
-    setBusyAction(`shipfee-${selectedOrder.id}`);
-    try {
-      const returnedTotal = await withTimeout(
-        setConfirmedShippingFee(selectedOrder.id, fee, user)
-      );
-      notifyUser(selectedOrder.buyer_id, {
-        kind: "order",
-        title: "Shipping fee confirmed",
-        body: `The shipping fee for order ${selectedOrder.code} is ${formatMoney(fee, selectedOrder.currency)} — the new total is ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. Top up the difference so the team can book the parcel.`,
-        link: `/order/${selectedOrder.id}`,
-        orderId: selectedOrder.id,
-      });
-      setShippingFeeAmount("");
-      const fresh = await fetchOrder(selectedOrder.id).catch(() => null);
-      if (fresh) setSelectedOrder(fresh);
-      setNotice(
-        `Shipping fee set to ${formatMoney(fee, selectedOrder.currency)} — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was told to top up the difference.`
-      );
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not set the shipping fee.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  // Milestone 51 — pause / unpause the seller's account. The seller
-  // must cooperate with the dispute — send their evidence, answer
-  // within 48 hours, accept the return — or the team withholds
-  // their money and pauses the account until settled.
-  async function handleFlagSeller(flag) {
-    if (!selectedOrder?.seller_id) return;
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    if (
-      !window.confirm(
-        flag
-          ? "Pause this seller's account? They cannot sell or list until the matter is settled."
-          : "Unpause this seller's account? They can sell and list again."
-      )
-    ) {
-      return;
-    }
-    setError("");
-    setNotice("");
-    actionRef.current = `flag-${selectedOrder.seller_id}`;
-    setBusyAction(`flag-${selectedOrder.seller_id}`);
-    try {
-      await withTimeout(setVerificationFlagged(selectedOrder.seller_id, flag, flagReason));
-      setSellerFlagged(flag);
-      setFlagReason("");
-      setNotice(flag ? "Seller account paused — they cannot sell or list until this is settled." : "Seller account active again.");
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not change the seller's account.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
     }
   }
 
@@ -899,30 +546,15 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
-    // Night deep check 2026-12-10: the confirm used item + shipping,
-    // but a partial release already paid to the seller comes out of
-    // the refund — show what the buyer actually gets back. A failed
-    // read blocks the confirm instead of showing a wrong amount.
-    let refundTotal;
-    try {
-      const partial = await partialReleased(order.id);
-      refundTotal = Math.max(
-        0,
-        (order.item_price || 0) + (order.shipping_fee || 0) - partial
-      );
-    } catch {
-      setError("Could not check the money already sent to the seller — try again.");
-      return;
-    }
     if (
       !window.confirm(
         alreadyShipped
           ? `Refund order ${order.code}? This order already SHIPPED — the parcel may be with the buyer or the transport company. The buyer gets item + shipping back (${formatMoney(
-              refundTotal,
+              (order.item_price || 0) + (order.shipping_fee || 0),
               order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active. Only refund if the parcel cannot still be delivered.`
           : `Refund order ${order.code}? The buyer gets item + shipping back (${formatMoney(
-              refundTotal,
+              (order.item_price || 0) + (order.shipping_fee || 0),
               order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active.`
       )
@@ -985,29 +617,6 @@ export default function Admin() {
   // made from the storage paths on the verification row — never a
   // public link. Fresh links are reused for 50 minutes, then re-minted.
   // A student with no photos on file has nothing to open.
-  // Night deep check 2026-12-08: the storage paths a verification
-  // row points at. The signed-URL cache below is keyed by these
-  // paths, not just the user — if the student replaces their ID
-  // photos / selfie while pending, the old signed URLs must not
-  // be reused and Approve must not stay enabled on photos that
-  // are no longer the ones under review.
-  function verificationPhotoPaths(row) {
-    const isOrdinary = row.account_type === "ordinary";
-    return {
-      front: isOrdinary ? row.face_photo_url : row.id_front_url,
-      back: isOrdinary ? row.gov_id_front_url : row.id_back_url,
-    };
-  }
-
-  // Whether the cached signed URLs are the ones for the photos
-  // this row currently points at (see above). A student who
-  // resubmits makes the old entry stale, even while it is fresh.
-  function photosAreCurrent(cached, row) {
-    if (!cached) return false;
-    const paths = verificationPhotoPaths(row);
-    return cached.frontPath === paths.front && cached.backPath === paths.back;
-  }
-
   async function handleViewPhotos(row) {
     if (viewingPhotos === row.user_id) {
       setViewingPhotos(null);
@@ -1032,18 +641,9 @@ export default function Admin() {
     // Signed URLs live for an hour: reuse a cached one only while
     // it is fresh (50 minutes), otherwise mint a new pair — reusing
     // an expired link used to show a broken image with no way to
-    // refresh it except reloading the whole list. The cache is
-    // also keyed by the photo paths (night deep check 2026-12-08):
-    // a student who replaced their photos while pending must not
-    // be approved off the old ones, so a path mismatch mints fresh.
+    // refresh it except reloading the whole list.
     const cached = photoUrls[row.user_id];
-    const paths = verificationPhotoPaths(row);
-    if (
-      cached &&
-      cached.frontPath === paths.front &&
-      cached.backPath === paths.back &&
-      Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000
-    ) {
+    if (cached && Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000) {
       // The photos this tap wanted are already open — the guard
       // message, if it was about this student, has served its
       // purpose now.
@@ -1080,10 +680,7 @@ export default function Admin() {
           verificationIdPhotoUrl(isOrdinary ? row.gov_id_front_url : row.id_back_url),
         ])
       );
-      // Store the paths alongside the URLs — Approve stays
-      // enabled only while these are the photos on file (see
-      // photosAreCurrent above).
-      setPhotoUrls((prev) => ({ ...prev, [row.user_id]: { front, back, frontPath: paths.front, backPath: paths.back, mintedAt: Date.now() } }));
+      setPhotoUrls((prev) => ({ ...prev, [row.user_id]: { front, back, mintedAt: Date.now() } }));
     } catch (err) {
       if (!(await timedOut(err, "The connection timed out — try opening the photos again."))) {
         setError(err?.message || "Could not open the ID photos. Try again.");
@@ -1117,74 +714,20 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
-    // Morning deep check 2026-12-10: the guard used to be set only
-    // AFTER the re-read + confirm below, so a fast double-tap
-    // during the slow re-read started two flows, two confirms and
-    // two approve RPCs (two "approved" notices). Set it now,
-    // before the re-read, and clear it on every early return below
-    // as well as in the finally.
-    actionRef.current = `approved-${row.user_id}`;
-    setError("");
-    setNotice("");
-    setBusyAction(`approved-${row.user_id}`);
-    // Morning deep check 2026-12-09: the pending list loads once
-    // on mount, so the row in hand can be stale — a student may
-    // replace their ID photos / selfie while pending, and Approve
-    // would then run on photos nobody saw (the button guard only
-    // checks the cached URLs against the stale row). Re-read the
-    // pending list first and refuse when this student is no longer
-    // pending or their photos changed since they were opened.
-    let fresh = null;
-    try {
-      const pending = await withTimeout(fetchPendingVerifications());
-      fresh = (pending || []).find((p) => p.user_id === row.user_id) || null;
-    } catch {
-      actionRef.current = "";
-      setBusyAction("");
-      setError("Could not re-check this verification — try again.");
-      return;
-    }
-    if (!fresh) {
-      actionRef.current = "";
-      setBusyAction("");
-      setError(
-        "This verification is no longer pending — the list has been refreshed. Check it before trying again."
-      );
-      try {
-        await load(true);
-      } catch {
-        // The message above already says to check.
-      }
-      return;
-    }
-    const freshPaths = verificationPhotoPaths(fresh);
-    const viewedPaths = verificationPhotoPaths(row);
-    if (
-      freshPaths.front !== viewedPaths.front ||
-      freshPaths.back !== viewedPaths.back ||
-      !photosAreCurrent(photoUrls[row.user_id], fresh)
-    ) {
-      actionRef.current = "";
-      setBusyAction("");
-      setError(
-        "This student's photos changed since you opened them — open the new photos before approving."
-      );
-      try {
-        await load(true);
-      } catch {
-        // The message above already says to check.
-      }
-      return;
-    }
     if (
       !window.confirm(
         `Approve verification for ${who}? They will be able to post and chat at once.`
       )
     ) {
-      actionRef.current = "";
-      setBusyAction("");
       return;
     }
+    // Morning deep check 2026-12-01 (M2): synchronous actionRef
+    // guard — this handler had no entry guard at all, so a fast
+    // double-tap approved twice.
+    actionRef.current = `approved-${row.user_id}`;
+    setError("");
+    setNotice("");
+    setBusyAction(`approved-${row.user_id}`);
     try {
       await withTimeout(reviewVerification(row.user_id, "approved"));
       setNotice(`Verification approved for ${who}. They can now post and chat.`);
@@ -1346,31 +889,6 @@ export default function Admin() {
       await load(true);
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not reconcile this order.");
-    } finally {
-      actionRef.current = "";
-      setBusyAction("");
-    }
-  }
-
-  // Night deep check 2026-12-10: put a stuck 'reserved' listing
-  // back to active — its latest order is cancelled or refunded (or
-  // it has no orders at all), so nothing is live on it. Mirrors
-  // handleReconcile above.
-  async function handleReactivateListing(listing) {
-    if (actionRef.current) {
-      setError("Another team action is still running — wait a moment, then try again.");
-      return;
-    }
-    actionRef.current = `reactivate-${listing.id}`;
-    setError("");
-    setNotice("");
-    setBusyAction(`reactivate-${listing.id}`);
-    try {
-      await withTimeout(reactivateListing(listing.id));
-      setNotice(`Listing "${listing.title}" is back to active.`);
-      await load(true);
-    } catch (err) {
-      if (!(await timedOut(err))) setError(err?.message || "Could not put the listing back to active.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -1542,14 +1060,8 @@ export default function Admin() {
       // with no explanation. Tell them now. Fire-and-forget: the
       // payout is already recorded, and a failed notice must not
       // report the payout as failed. notifyUser never throws.
-      // Morning deep check 2026-12-10: this used to send kind
-      // 'order' with no order at all — and kind 'order' now
-      // requires an order id server-side (milestone-53.sql), so
-      // the notice would be refused. A payout has no order; as a
-      // team 'system' notice it always lands (system notices from
-      // the team bypass the recipient's prefs).
       notifyUser(sellerId, {
-        kind: "system",
+        kind: "order",
         title: "Withdrawal payout recorded",
         body: `The PulseMarket team recorded a ${formatMoney(amount, currency)} payout to you — your available balance is now reduced by that amount.`,
         link: "/wallet",
@@ -1693,13 +1205,9 @@ export default function Admin() {
                         // student with no photos on file the open
                         // still counts, and the note above says
                         // approve only if you know them.
-                        // Night deep check 2026-12-08: the open only
-                        // counts for the photos currently on file —
-                        // if the student replaced them since, the
-                        // team must open the new ones first.
-                        disabled={busyAction !== "" || !photosAreCurrent(photoUrls[v.user_id], v)}
+                        disabled={busyAction !== "" || !photoUrls[v.user_id]}
                         title={
-                          !photosAreCurrent(photoUrls[v.user_id], v)
+                          !photoUrls[v.user_id]
                             ? "Open the ID photos first — Approve stays off until you have seen them."
                             : undefined
                         }
@@ -1781,7 +1289,7 @@ export default function Admin() {
                         ) : null}
                       </div>
                     ) : null}
-                    {viewingPhotos === v.user_id && photosAreCurrent(photoUrls[v.user_id], v) ? (
+                    {viewingPhotos === v.user_id && photoUrls[v.user_id] ? (
                       <div className="mt-3 grid grid-cols-2 gap-2">
                         <div>
                           <p className="text-xs font-semibold text-neutral-500">
@@ -1856,14 +1364,6 @@ export default function Admin() {
                         ) : (
                           <p className="mt-1 text-sm text-neutral-500">Order could not be loaded.</p>
                         )}
-                        {/* Milestone 51 — the 48-hour receive-and-inspect window, counted from delivery. */}
-                        {!loadingDispute && selectedOrder?.status === "delivered" && disputeWindowEndsAt(selectedOrder) ? (
-                          <p className="mt-1 text-sm text-neutral-500">
-                            {disputeWindowOpen(selectedOrder)
-                              ? `48-hour check window open — the buyer must check by ${disputeWindowEndsAt(selectedOrder).toLocaleString("en-NG")}.`
-                              : `48-hour check window ended ${disputeWindowEndsAt(selectedOrder).toLocaleString("en-NG")} — weigh the lateness when deciding.`}
-                          </p>
-                        ) : null}
 
                         <p className="mt-3 text-xs font-semibold text-neutral-500">Evidence</p>
                         {loadingDispute ? (
@@ -1884,9 +1384,6 @@ export default function Admin() {
                               // shows an error instead of a dead link.
                               const signedUrl = signedEvidenceUrls.get(item.url);
                               const mintFailed = signedUrl != null && signedUrl === item.url;
-                              // Milestone 51 — evidence comes from BOTH sides: label each row by who recorded it.
-                              const side = item.user_id === selectedOrder?.buyer_id ? "Buyer" : item.user_id === selectedOrder?.seller_id ? "Seller" : "Other";
-                              const kindLabel = `${side} · ${item.kind}`;
                               return (
                               <li key={item.id} className="text-sm">
                                 {signedUrl && !mintFailed ? (
@@ -1896,16 +1393,16 @@ export default function Admin() {
                                     rel="noreferrer"
                                     className="font-semibold text-brown-dark underline"
                                   >
-                                    {kindLabel} — {item.media_type}
+                                    {item.kind} — {item.media_type}
                                     {item.media_type === "video" ? ` · ${item.duration_seconds ?? "?"}s` : ""}
                                   </a>
                                 ) : mintFailed ? (
                                   <span className="font-semibold text-red-600">
-                                    {kindLabel} — {item.media_type} · link could not be made — reopen this dispute to try again
+                                    {item.kind} — {item.media_type} · link could not be made — reopen this dispute to try again
                                   </span>
                                 ) : (
                                   <span className="font-semibold text-neutral-500">
-                                    {kindLabel} — {item.media_type} · preparing a secure link…
+                                    {item.kind} — {item.media_type} · preparing a secure link…
                                   </span>
                                 )}{" "}
                                 <span className="text-xs text-neutral-500">
@@ -1919,133 +1416,8 @@ export default function Admin() {
                           </ul>
                         )}
 
-                        {/* Milestone 51 — return shipping, partial release, seller account */}
-                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-                          <p className="text-xs font-semibold text-neutral-500">Return shipping (dispute outcome)</p>
-                          <p className="mt-1 text-xs text-neutral-500">
-                            Split equally between buyer and seller after any GIG discount. Each side sends their share to the PulseMarket account by hand — this only records the split.
-                          </p>
-                          {returnShipping ? (
-                            <p className="mt-2 text-sm">
-                              Cost {formatMoney(returnShipping.cost, selectedOrder?.currency)} · GIG discount {formatMoney(returnShipping.gig_discount, selectedOrder?.currency)} · Buyer {formatMoney(returnShipping.buyer_share, selectedOrder?.currency)}{returnShipping.buyer_paid_at ? " — paid ✓" : " — not paid"} · Seller {formatMoney(returnShipping.seller_share, selectedOrder?.currency)}{returnShipping.seller_paid_at ? " — paid ✓" : " — not paid"}{returnShipping.booked_at ? ` · Booked ${returnShipping.booking_ref ? `(${returnShipping.booking_ref})` : ""} ✓` : ""}
-                            </p>
-                          ) : (
-                            <p className="mt-2 text-sm text-neutral-500">No return shipping recorded yet.</p>
-                          )}
-                          <form onSubmit={handleSaveReturnSplit} className="mt-2 flex flex-wrap items-end gap-2">
-                            <div>
-                              <label className="text-xs font-semibold text-neutral-500" htmlFor="return-cost">Return cost</label>
-                              <input id="return-cost" type="number" min="0" className={`${inputCls} mt-1 w-32`} value={returnCost} onChange={(e) => setReturnCost(e.target.value)} placeholder="7000" />
-                            </div>
-                            <div>
-                              <label className="text-xs font-semibold text-neutral-500" htmlFor="return-discount">GIG discount</label>
-                              <input id="return-discount" type="number" min="0" className={`${inputCls} mt-1 w-32`} value={returnDiscount} onChange={(e) => setReturnDiscount(e.target.value)} placeholder="0" />
-                            </div>
-                            <PrimaryButton type="submit" disabled={busyAction !== ""}>Save split</PrimaryButton>
-                          </form>
-                          {returnShipping ? (
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              <GhostButton type="button" onClick={() => handleMarkSharePaid("buyer")} disabled={busyAction !== "" || !!returnShipping.buyer_paid_at}>
-                                {returnShipping.buyer_paid_at ? "Buyer paid ✓" : "Mark buyer paid"}
-                              </GhostButton>
-                              <GhostButton type="button" onClick={() => handleMarkSharePaid("seller")} disabled={busyAction !== "" || !!returnShipping.seller_paid_at}>
-                                {returnShipping.seller_paid_at ? "Seller paid ✓" : "Mark seller paid"}
-                              </GhostButton>
-                            </div>
-                          ) : null}
-                          {returnShipping && !returnShipping.booked_at ? (
-                            <form onSubmit={handleBookReturn} className="mt-2 flex flex-wrap items-end gap-2">
-                              <div className="min-w-40 flex-1">
-                                <label className="text-xs font-semibold text-neutral-500" htmlFor="booking-ref">Booking reference</label>
-                                <input id="booking-ref" type="text" className={`${inputCls} mt-1`} value={bookingRef} onChange={(e) => setBookingRef(e.target.value.slice(0, 120))} placeholder="GIG booking ref" />
-                              </div>
-                              <PrimaryButton type="submit" disabled={busyAction !== "" || !returnShipping.buyer_paid_at || !returnShipping.seller_paid_at}>Book return</PrimaryButton>
-                            </form>
-                          ) : null}
-                        </div>
-
-                        {/* Morning deep check 2026-12-11 (M55 M2):
-                            international orders show no shipping fee
-                            at checkout and "far" estimates are only
-                            rough — the team sets the confirmed fee
-                            here before the money is held, and the
-                            total grows by the fee so the buyer tops
-                            up the difference. */}
-                        {selectedOrder.delivery_method === "shipping" && selectedOrder.payment_method !== "cash" && ["reserved", "paid"].includes(selectedOrder.status) && (
-                          <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-                            <p className="text-xs font-semibold text-neutral-500">Confirm the shipping fee</p>
-                            <p className="mt-1 text-xs text-neutral-500">
-                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Setting the fee re-prices the total — the buyer is told to top up the difference before the money is held.
-                            </p>
-                            <form onSubmit={handleSetShippingFee} className="mt-2 flex flex-wrap items-end gap-2">
-                              <div>
-                                <label className="text-xs font-semibold text-neutral-500" htmlFor="shipping-fee-amount">Confirmed shipping fee</label>
-                                <input id="shipping-fee-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmount} onChange={(e) => setShippingFeeAmount(e.target.value)} placeholder="7500" />
-                              </div>
-                              <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmount}>Set shipping fee</PrimaryButton>
-                            </form>
-                          </div>
-                        )}
-
-                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-                          <p className="text-xs font-semibold text-neutral-500">Send part of the held money to the seller</p>
-                          <p className="mt-1 text-xs text-neutral-500">
-                            For a buyer who does not cooperate within the 48 hours. The team decides the amount case by case. Send the part BEFORE marking the dispute resolved — a partial release needs an open dispute. Already sent: {formatMoney(partialSent, selectedOrder?.currency)}
-                            {partialRemaining !== null ? ` · Still owed: ${formatMoney(partialRemaining, selectedOrder?.currency)}` : ""}.
-                          </p>
-                          <form onSubmit={handlePartialRelease} className="mt-2 flex flex-wrap items-end gap-2">
-                            <div>
-                              <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-amount">Amount</label>
-                              <input id="partial-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={partialAmount} onChange={(e) => setPartialAmount(e.target.value)} placeholder="2000" />
-                            </div>
-                            <div className="min-w-40 flex-1">
-                              <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-reason">Reason</label>
-                              <input id="partial-reason" type="text" className={`${inputCls} mt-1`} value={partialReason} onChange={(e) => setPartialReason(e.target.value.slice(0, 280))} placeholder="Buyer not cooperating" />
-                            </div>
-                            <PrimaryButton type="submit" disabled={busyAction !== "" || !partialAmount}>Send to seller</PrimaryButton>
-                          </form>
-                        </div>
-
-                        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-                          <p className="text-xs font-semibold text-neutral-500">Seller account</p>
-                          <p className="mt-1 text-xs text-neutral-500">
-                            {sellerFlagged === null
-                              ? "Loading the seller's account state…"
-                              : sellerFlagged
-                                ? "Paused — the seller cannot sell or list until this is settled."
-                                : "Active — the seller can sell and list."}
-                          </p>
-                          <div className="mt-2 flex flex-wrap items-end gap-2">
-                            <div className="min-w-40 flex-1">
-                              <label className="text-xs font-semibold text-neutral-500" htmlFor="flag-reason">Reason</label>
-                              <input id="flag-reason" type="text" className={`${inputCls} mt-1`} value={flagReason} onChange={(e) => setFlagReason(e.target.value.slice(0, 280))} placeholder="Seller not cooperating" />
-                            </div>
-                            {sellerFlagged ? (
-                              <PrimaryButton type="button" onClick={() => handleFlagSeller(false)} disabled={busyAction !== ""}>Unpause account</PrimaryButton>
-                            ) : (
-                              <PrimaryButton type="button" onClick={() => handleFlagSeller(true)} disabled={busyAction !== ""}>Pause account</PrimaryButton>
-                            )}
-                          </div>
-                        </div>
-
                         <form onSubmit={handleResolve} className="mt-4">
-                          <label className="text-xs font-semibold text-neutral-500" htmlFor="resolution-outcome">
-                            Outcome
-                          </label>
-                          <select
-                            id="resolution-outcome"
-                            className={`${inputCls} mt-1`}
-                            value={resolutionOutcome}
-                            onChange={(e) => setResolutionOutcome(e.target.value)}
-                            disabled={resolving}
-                          >
-                            {DISPUTE_OUTCOMES.map((o) => (
-                              <option key={o} value={o}>
-                                {DISPUTE_OUTCOME_LABELS[o]}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="mt-3 block text-xs font-semibold text-neutral-500" htmlFor="resolution-note">
+                          <label className="text-xs font-semibold text-neutral-500" htmlFor="resolution-note">
                             Resolution note
                           </label>
                           <textarea
@@ -2058,10 +1430,8 @@ export default function Admin() {
                             disabled={resolving}
                           />
                           <p className="mt-1 text-xs text-neutral-500">
-                            Outcome: {DISPUTE_OUTCOME_LABELS[resolutionOutcome]}. Resolving does not move any money — money moves
+                            Outcome: resolved. Resolving does not move any money — money moves
                             only through the manual release or refund steps.
-                            {resolutionOutcome === "refund_return" ? " Send the refund by hand right after resolving — resolving does not block a release yet." : ""}
-                            {resolutionOutcome === "release_part" ? " Send the part first (above) — a partial release needs an open dispute, and resolving closes it." : ""}
                           </p>
                           {resolutionNote.trim().length < 5 ? (
                             <p className="mt-1 text-xs text-neutral-500">
@@ -2088,8 +1458,6 @@ export default function Admin() {
                   {resolvedDisputes.map((d) => (
                     <li key={d.id} className="text-sm text-neutral-500">
                       {d.ticket_id} · {d.category} · resolved {timeAgo(d.resolved_at)}
-                      {/* Milestone 51: how it ended, when recorded. */}
-                      {d.resolution_outcome ? ` · ${DISPUTE_OUTCOME_LABELS[d.resolution_outcome] || d.resolution_outcome}` : ""}
                       {/* Night deep check 2026-12-07: the list used
                           to show only the ticket and the time — the
                           team could not tell HOW a dispute ended
@@ -2331,8 +1699,7 @@ export default function Admin() {
             <p className="mt-1 text-xs text-neutral-500">
               Orders where the ledger and the status disagree — a hold, refund
               or release was written but the order still says paid, held or
-              delivered — plus released orders whose listing was never marked
-              sold. Reconciling finishes the half-written move. A paid
+              delivered. Reconciling finishes the half-written move. A paid
               order that was cancelled also lists here as a manual return
               owed — return the transfer to the buyer by hand.
             </p>
@@ -2371,67 +1738,6 @@ export default function Admin() {
                         </GhostButton>
                       </div>
                     )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Night deep check 2026-12-10: listings stuck 'reserved'
-              with no open order — a listing flip after delivery /
-              refund / cancel failed and left the item unbuyable.
-              A delivered cash order is fixed with Reconcile (it
-              marks the listing sold); a cancelled or refunded one
-              goes back to active. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Stuck listings ({stuckListings.length})</h2>
-            <p className="mt-1 text-xs text-neutral-500">
-              Listings still marked reserved even though no order is open
-              on them — the item cannot be bought again until the team
-              fixes it.
-            </p>
-            {stuckListingsError ? <p className="mt-2 text-sm text-red-600">{stuckListingsError}</p> : null}
-            {secondaryLoading ? (
-              <p className="mt-2 text-sm text-neutral-500">Loading stuck listings…</p>
-            ) : stuckListings.length === 0 ? (
-              <p className="mt-2 text-sm text-neutral-500">No stuck listings.</p>
-            ) : (
-              <ul className="mt-2 space-y-2">
-                {stuckListings.map(({ listing, latestOrder }) => (
-                  <li
-                    key={listing.id}
-                    className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
-                  >
-                    <span className="font-bold">{listing.title}</span> ·{" "}
-                    {formatMoney(listing.price, listing.currency)}
-                    <p className="mt-1">
-                      Latest order:{" "}
-                      {latestOrder
-                        ? `${latestOrder.code} · ${latestOrder.status}${latestOrder.payment_method === "cash" ? " · cash" : ""}`
-                        : "none — no orders on this listing."}
-                    </p>
-                    <div className="mt-2">
-                      {latestOrder &&
-                      ["delivered", "released"].includes(latestOrder.status) ? (
-                        <GhostButton
-                          disabled={busyAction !== ""}
-                          onClick={() => handleReconcile(latestOrder)}
-                        >
-                          {busyAction === `reconcile-${latestOrder.id}`
-                            ? "Reconciling…"
-                            : "Reconcile order — mark listing sold"}
-                        </GhostButton>
-                      ) : (
-                        <GhostButton
-                          disabled={busyAction !== ""}
-                          onClick={() => handleReactivateListing(listing)}
-                        >
-                          {busyAction === `reactivate-${listing.id}`
-                            ? "Putting back…"
-                            : "Back to active"}
-                        </GhostButton>
-                      )}
-                    </div>
                   </li>
                 ))}
               </ul>

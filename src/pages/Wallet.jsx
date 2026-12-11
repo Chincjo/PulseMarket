@@ -16,7 +16,6 @@ const KIND_LABELS = {
   release: "Released",
   refund: "Refund",
   shipping_advance: "Shipping advance",
-  partial_release: "Partial release",
   withdrawal: "Withdrawal",
   debt: "Debt",
   repayment: "Repayment",

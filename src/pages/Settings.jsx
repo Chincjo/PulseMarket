@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { getSettings, saveSettings } from "../lib/store";
 import { inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
@@ -160,40 +160,23 @@ export default function Settings({ applyAppearance }) {
   // be turned off — the team must always reach a student about a
   // frozen order or a system notice — so this refuses them here
   // as well as disabling their checkboxes below.
-  // Morning deep check 2026-12-10: two fast toggles fired
-  // overlapping saves, each capturing its own prevPrefs — if the
-  // earlier save failed after the later one succeeded, its rollback
-  // restored the older serverPrefs and wiped the later toggle from
-  // the screen while the server kept the new value. One save at a
-  // time; the checkbox is disabled while it runs.
-  const prefsBusyRef = useRef(false);
-  const [prefsBusy, setPrefsBusy] = useState(false);
-
   async function toggleServerPref(kind) {
     if (kind === "dispute" || kind === "system") return;
-    if (prefsBusyRef.current) return;
-    prefsBusyRef.current = true;
-    setPrefsBusy(true);
     const current = serverPrefValue(kind);
     const next = !current;
     const prevPrefs = serverPrefs;
     setServerPrefs({ ...(serverPrefs || {}), [kind]: next });
     syncDevicePref(kind, next);
     setPrefsNote("");
-    try {
-      const saved = await setNotificationPrefs({ [kind]: next });
-      if (!saved) {
-        setServerPrefs(prevPrefs);
-        syncDevicePref(kind, current);
-        setPrefsNote(
-          "That setting could not be saved on the server yet — it is saved on this device for now. It will sync once the next PulseMarket update is live."
-        );
-      } else {
-        setServerPrefs(saved);
-      }
-    } finally {
-      prefsBusyRef.current = false;
-      setPrefsBusy(false);
+    const saved = await setNotificationPrefs({ [kind]: next });
+    if (!saved) {
+      setServerPrefs(prevPrefs);
+      syncDevicePref(kind, current);
+      setPrefsNote(
+        "That setting could not be saved on the server yet — it is saved on this device for now. It will sync once the next PulseMarket update is live."
+      );
+    } else {
+      setServerPrefs(saved);
     }
   }
 
@@ -245,7 +228,7 @@ export default function Settings({ applyAppearance }) {
               type="checkbox"
               checked={kind === "dispute" || kind === "system" ? true : serverPrefValue(kind)}
               onChange={() => toggleServerPref(kind)}
-              disabled={kind === "dispute" || kind === "system" || prefsBusy}
+              disabled={kind === "dispute" || kind === "system"}
               className="h-5 w-5 accent-[#7d5027] disabled:opacity-40"
             />
           </label>

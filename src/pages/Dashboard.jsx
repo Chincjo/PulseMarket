@@ -116,7 +116,7 @@ export default function Dashboard() {
           setError("Could not load more orders. Check your connection and try again.");
           return;
         }
-        const rows = res.rows || [];
+        const rows = res.rows;
         // The cursor is `<=` (see lib/orders.js) — dedupe by id so
         // the overlap row is never shown twice.
         setOrders((prev) => {
@@ -149,7 +149,7 @@ export default function Dashboard() {
           setError("Could not load more listings. Check your connection and try again.");
           return;
         }
-        const rows = res.rows || [];
+        const rows = res.rows;
         // The cursor is `<=` (see lib/listings.js) — dedupe by id so
         // the overlap row is never shown twice.
         setListings((prev) => {

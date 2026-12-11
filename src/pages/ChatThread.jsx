@@ -1015,7 +1015,7 @@ export default function ChatThread({ verification }) {
               // letting the tap fail, and say so below.
               const offerAgeMs = m.created_at ? nowMs - new Date(m.created_at).getTime() : 0;
               const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-              const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired && !hasOpenOrder;
+              const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired;
               return (
                 <div
                   key={m.id}
@@ -1182,14 +1182,13 @@ export default function ChatThread({ verification }) {
             ) : null}
           </form>
         ) : (
-          <>
           <div className="flex flex-wrap gap-2">
             <GhostButton
               onClick={() => {
                 setBargainMode(false);
                 setShowOffer(true);
               }}
-              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+              disabled={!verification || isBlocked || otherNoLongerVerified}
             >
               Make an offer
             </GhostButton>
@@ -1198,23 +1197,11 @@ export default function ChatThread({ verification }) {
                 setBargainMode(true);
                 setShowOffer(true);
               }}
-              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+              disabled={!verification || isBlocked || otherNoLongerVerified}
             >
               Bargain completed
             </GhostButton>
           </div>
-          {/* Night deep check 2026-12-09: offers stay live while an
-              order is open, but the backend always refuses them
-              (the listing is reserved, not active) — a wasted tap
-              and a refused error. Pause them with a plain note
-              instead. Pickup planning stays live: it is how the
-              open order's meetup gets planned. */}
-          {hasOpenOrder ? (
-            <p className="mt-2 text-sm text-neutral-500">
-              An order is already open for this item — offers pause until it finishes.
-            </p>
-          ) : null}
-          </>
         )}
       </div>
 

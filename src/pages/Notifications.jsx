@@ -372,7 +372,7 @@ export default function Notifications() {
               (shippingAdvance > 0
                 ? ` (the other half of shipping, ${formatMoney(shippingAdvance, order.currency)}, is already in your available balance)`
                 : "") +
-              ` releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first. Any partial release already paid to you comes off this amount.`;
+              ` releases to your available balance ${hoursLeft != null ? `in ${hoursLabel(hoursLeft)}` : "48 hours after delivery"} unless the buyer opens a return first.`;
             return (
               <div
                 key={order.id}

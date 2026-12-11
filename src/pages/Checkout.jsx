@@ -937,7 +937,7 @@ export default function Checkout() {
           </div>
           {zone?.teamConfirmed ? (
             <p className="text-xs text-neutral-500">
-              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will confirm the shipping fee and tell you the extra amount to top up before the parcel is booked.
+              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will tell you the shipping fee to add after.
             </p>
           ) : null}
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">

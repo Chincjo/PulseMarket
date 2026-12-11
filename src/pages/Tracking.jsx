@@ -411,11 +411,6 @@ export default function Tracking() {
     } catch (err) {
       setError(err?.message || "Could not read that photo.");
     }
-    // Night deep check 2026-12-09: the input was never reset, so
-    // re-picking the same file fired no change event and did
-    // nothing — clear it after every read, like Handoff and the
-    // Evidence Locker do.
-    e.target.value = "";
   }
 
   // Shipping-proof + checkpoint fields had no limits: a 10,000-char
@@ -541,10 +536,6 @@ export default function Tracking() {
   if (checkpoints.some((c) => c.status === "picked_up")) progressIndex = 2;
   if (checkpoints.some((c) => ["left_origin", "stopped", "arrived_terminal", "out_for_delivery", "ready_for_pickup"].includes(c.status))) progressIndex = 3;
   if (checkpoints.some((c) => c.status === "delivered") || delivered) progressIndex = 4;
-  // Morning deep check 2026-12-11: a shipped order with no
-  // checkpoints sat at "Confirmed" — shipped means the parcel is
-  // already on its way, so the bar must show at least that.
-  if (order.status === "shipped" && progressIndex < 3) progressIndex = 3;
 
   const showProofForm = isSeller && order.status === "held" && order.delivery_method === "shipping" && !order.frozen;
   // Night deep check 2026-12-07: checkpoints stop at "shipped" —
@@ -576,25 +567,11 @@ export default function Tracking() {
         </p>
       </div>
 
-      {/* Night deep check 2026-12-09: a frozen order used to show a
-          quiet page — every action (proof, checkpoints, rider, PIN,
-          return) is gated on !frozen, but nothing said why. Same
-          banner OrderDetail and Handoff use. */}
-      {order.frozen && (isBuyer || isSeller || isOwner) && (
-        <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-          A dispute is open for this order — the money is frozen while the PulseMarket team reviews it.
-        </p>
-      )}
-
       {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {/* ---- Same-city: progress bar + rider card (no live map) ---- */}
-      {/* Night deep check 2026-12-09: on a cancelled/refunded order
-          the bar used to show "Placed" as the current step, as if
-          the parcel were still on its way. Hide it once the order
-          has ended. */}
-      {isSameCity && !["cancelled", "refunded"].includes(order.status) && (
+      {isSameCity && (
         <section className="space-y-4 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Same-city delivery</h2>
           <ol className="space-y-2">
@@ -710,7 +687,7 @@ export default function Tracking() {
           same-city order as interstate. The Journey section renders
           only once the listing has loaded; until then it says the
           journey is unknown. */}
-      {listing && isInterstate && order.delivery_method === "shipping" && !["cancelled", "refunded"].includes(order.status) && (
+      {listing && isInterstate && order.delivery_method === "shipping" && (
         <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Journey</h2>
           {lastCheckpoint ? (
@@ -1134,11 +1111,7 @@ export default function Tracking() {
           <label className="block text-sm font-semibold">
             Status
             <select className={`${inputCls} mt-1`} value={cpStatus} onChange={(e) => setCpStatus(e.target.value)}>
-              {/* Night deep check 2026-12-09: 'delivered' used to be
-                  offered here, but the lib always refuses it
-                  (delivery is confirmed with the PIN, never by a
-                  checkpoint) — a wasted tap and a refused error. */}
-              {CHECKPOINT_STATUSES.filter((s) => s.value !== "delivered").map((s) => (
+              {CHECKPOINT_STATUSES.map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
                 </option>
@@ -1211,29 +1184,13 @@ export default function Tracking() {
           </p>
         </section>
       )}
-      {/* Morning deep check 2026-12-11: meetup buyers saw nothing
-          about returns here — openReturn refuses meetup orders, so
-          the form never renders for them. Say so plainly and point
-          at the report link instead of leaving a dead end. */}
-      {isBuyer && order.delivery_method === "meetup" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
-        <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-          <h2 className="text-lg font-bold">Open a return</h2>
-          <p className="text-sm text-neutral-500">
-            This was a meetup order — returns are sorted out with the seller directly. If something is wrong with the item,{" "}
-            <Link to={`/dispute/${order.id}`} className="font-semibold text-brown underline">
-              report a problem
-            </Link>{" "}
-            and the PulseMarket team will look at it.
-          </p>
-        </section>
-      )}
       {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Open a return</h2>
           <p className="text-sm text-neutral-500">
             If the item is wrong, damaged, not as described or fake, the seller is at fault:
-            you get the full total back — item price + shipping + fees, less any partial release already paid to the seller — and the seller pays the return shipping.
-            If you simply changed your mind, you get the item price back only — the partial release only reduces it once it and the shipping advance together are more than the shipping fee — the seller
+            you get the full total back — item price + shipping + fees — and the seller pays the return shipping.
+            If you simply changed your mind, you get the item price back only, the seller
             keeps the shipping money, and you pay the return shipping. The PulseMarket team
             decides after looking at the evidence — email {OWNER_EMAIL} if you need help.
           </p>
@@ -1315,7 +1272,7 @@ export default function Tracking() {
                       `Resolve order ${order.code} as seller fault? The buyer gets the full total back (${formatMoney(
                         order.total,
                         order.currency
-                      )}), less any partial release already paid to the seller. This cannot be undone.`
+                      )}). This cannot be undone.`
                     )
                   ) {
                     return;
@@ -1333,7 +1290,7 @@ export default function Tracking() {
                       `Resolve order ${order.code} as buyer fault? The buyer gets the item price only (${formatMoney(
                         order.item_price,
                         order.currency
-                      )}). The partial release only reduces the refund once it and the shipping advance together are more than the shipping fee — otherwise the buyer still gets the full item price. The seller keeps the shipping advance and the rest of the shipping fee, and the buyer pays the return shipping. Only the service and secure fees stay with PulseMarket. This cannot be undone.`
+                      )}) — the shipping and fees stay with PulseMarket. This cannot be undone.`
                     )
                   ) {
                     return;
