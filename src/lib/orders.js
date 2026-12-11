@@ -916,7 +916,17 @@ export async function markPaid(orderId, userId) {
 // Owner only: the bank transfer arrived, so the money is now HELD for
 // the seller. One ledger entry puts the full total in the seller's
 // "held" bucket.
-export async function confirmReceipt(orderId, user) {
+// Night deep check 2026-12-09: the team used to confirm on a tap
+// alone, with no record of what actually arrived in the bank — a
+// short transfer (₦5,000 of a ₦5,425 total) was still booked as
+// ₦5,425 held and later paid in full, with PulseMarket silently
+// absorbing the shortfall. The confirm now takes the amount that
+// actually arrived (and the transfer reference), refuses a shortfall,
+// and writes both onto the hold leg's note so the ledger can be
+// reconciled against the bank. The check sits AFTER the hold-leg
+// early return above, so a recovery retry (Reconcile, or a second
+// tap after the hold already landed) never needs the amounts again.
+export async function confirmReceipt(orderId, user, opts = {}) {
   let { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
@@ -948,6 +958,16 @@ export async function confirmReceipt(orderId, user) {
   }
   if (order.status !== "paid") {
     throw new Error(`This order is ${order.status} — there is no transfer to confirm.`);
+  }
+  const receivedAmount = Math.floor(Number(opts?.receivedAmount) || 0);
+  const transferRef = String(opts?.transferRef || "").trim().slice(0, 120);
+  if (receivedAmount <= 0) {
+    throw new Error("Enter the amount that actually arrived in the bank transfer before confirming.");
+  }
+  if (receivedAmount < order.total) {
+    throw new Error(
+      `Only ${formatMoney(receivedAmount, order.currency || "NGN")} arrived, but this order needs ${formatMoney(order.total, order.currency || "NGN")} held — do not confirm until the buyer tops up the ${formatMoney(order.total - receivedAmount, order.currency || "NGN")} shortfall.`
+    );
   }
   // Double-confirm guard: the money must enter hold exactly once.
   // The database refuses a second hold row too (unique index in
@@ -1071,7 +1091,7 @@ export async function confirmReceipt(orderId, user) {
         bucket: "held",
         kind: "hold",
         amount: order.total,
-        note: `Held for order ${order.code}`,
+        note: `Held for order ${order.code} — received ${formatMoney(receivedAmount, order.currency || "NGN")}${transferRef ? ` (ref ${transferRef})` : ""}`,
       },
     ], user);
   } catch (err) {
@@ -1102,10 +1122,11 @@ export async function confirmReceipt(orderId, user) {
 // when the buyer has a verified unboxing video for it (kind
 // 'unboxing', media_type 'video', verified=true). Meet-in-person
 // orders are gated by the Milestone 7 handoff instead, so this
-// helper does nothing for them. If the evidence table does not exist
-// yet (the owner has not run supabase/milestone-9.sql), delivery
-// FAILS OPEN with a console warning — a missing table must not block
-// a real delivery.
+// helper does nothing for them. Night deep check 2026-12-09: a
+// missing evidence table used to FAIL OPEN (delivery proceeded with
+// no unboxing video). Milestone 9 is live, so the table exists —
+// a missing table now means the setup is broken, and a money gate
+// must fail closed, not open.
 async function requireUnboxingEvidence(order) {
   if (!order || order.delivery_method !== "shipping") return;
   if (!supabase) return;
@@ -1130,10 +1151,9 @@ async function requireUnboxingEvidence(order) {
       code === "PGRST205" ||
       /relation .* does not exist|Could not find the table/i.test(message);
     if (missingTable) {
-      console.warn(
-        "[PulseMarket] Evidence table not found — delivery gate skipped. Run supabase/milestone-9.sql to switch on the Evidence Locker."
+      throw new Error(
+        "The evidence records are not set up — delivery cannot be confirmed without an unboxing video. Ask the PulseMarket team to check the setup."
       );
-      return;
     }
     dbError(error, "check unboxing evidence");
     // Night deep check 2026-12-04: a failed read used to blame the
@@ -1156,7 +1176,13 @@ async function requireUnboxingEvidence(order) {
 // evidence requirement to this step. Milestone 7 gate: for meet-in-person
 // orders the buyer confirms delivery only after the handoff — the code
 // scanned, both handover photos taken and both sides confirmed.
-export async function confirmDelivery(orderId, userId) {
+// Night deep check 2026-12-09: for shipping orders the 6-digit
+// delivery PIN is required here too — the OrderDetail button used to
+// call this directly with no PIN, so a buyer who never opened the
+// Tracking page confirmed delivery with no handover at all. The PIN
+// is the proof the parcel changed hands; meetup orders have no PIN
+// (the handoff is their proof) and cash orders never ship.
+export async function confirmDelivery(orderId, userId, pin) {
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
@@ -1230,6 +1256,19 @@ export async function confirmDelivery(orderId, userId) {
     await logSecurityEvent(orderId, userId, "delivery_blocked", `Delivery confirmation blocked — handoff not complete for order ${order.code}.`);
     throw new Error("Handoff not complete — the buyer must scan the seller code and both sides must confirm with photos.");
   }
+  // Night deep check 2026-12-09: the delivery PIN (set when the
+  // seller submits shipping proof) is the handover proof for a
+  // shipping order — the buyer types the PIN the driver says back
+  // (or the one on the Tracking page). Without it, delivery could
+  // be confirmed on a parcel nobody handed over.
+  if (order.delivery_method === "shipping") {
+    if (!order.delivery_pin) {
+      throw new Error("This order has no delivery PIN yet — the seller has not submitted shipping proof.");
+    }
+    if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
+      throw new Error("Enter the 6-digit delivery PIN from the Tracking page — delivery cannot be confirmed without it.");
+    }
+  }
   await requireUnboxingEvidence(order);
   // Morning deep check 2026-12-05: the seller was never told the
   // buyer confirmed delivery — so they never knew the 48-hour
@@ -1237,6 +1276,10 @@ export async function confirmDelivery(orderId, userId) {
   // throws, so a failed notice cannot undo the confirmation.
   const delivered = await updateOrderQuietIfAlready(
     orderId,
+    // Night deep check 2026-12-09: the PIN is cleared server-side
+    // the moment delivery confirms (milestone-52.sql §9) — clearing
+    // it here would be refused by the live trigger until that SQL
+    // runs, which would break delivery confirmation itself.
     { status: "delivered", delivered_at: now },
     "delivered"
   );

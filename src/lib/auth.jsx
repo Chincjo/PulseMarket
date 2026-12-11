@@ -139,7 +139,10 @@ export function AuthProvider({ children }) {
   // signed in (Profile's catch already renders the message).
   async function signOut() {
     if (supabase) {
-      const { error } = await supabase.auth.signOut();
+      // Night deep check 2026-12-09: sign-out had no timeout while
+      // sign-in/sign-up do — a hung connection left the button
+      // unsettled and the student signed in with no error or retry.
+      const { error } = await withTimeout(supabase.auth.signOut());
       if (error) throw error;
     }
     // Milestone 22: the device verification copy must not survive

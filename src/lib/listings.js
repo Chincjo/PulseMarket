@@ -1611,6 +1611,15 @@ export async function updateListing(id, patch, opts = {}) {
       if ((await fetchOpenOrderCount(id)) > 0) {
         throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
       }
+      // Night deep check 2026-12-09: a sold listing's order is no
+      // longer "open", so the check above let the seller rewrite
+      // the price and title AFTER the sale — the public record of
+      // what the buyer bought no longer matched the order. A sold
+      // listing's deal fields are frozen; the team stays exempt
+      // (they fix listings by hand).
+      if (listing.status === "sold" && !isOwner) {
+        throw new Error("This item is sold — its price, photos, title and delivery details can no longer be changed.");
+      }
     }
   }
   const { data, error } = await supabase

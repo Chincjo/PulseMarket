@@ -1129,7 +1129,15 @@ export async function fetchFrozenOrders() {
 export function computeReturnSplit(cost, gigDiscount = 0) {
   const c = Math.floor(Number(cost) || 0);
   const d = Math.floor(Number(gigDiscount) || 0);
-  if (c <= 0) throw new Error("Enter the return shipping cost first.");
+  // Night deep check 2026-12-09: a genuinely free return (GIG
+  // waived it, or the seller hand-delivers it) could not be
+  // recorded — cost had to be over 0 and the discount under it.
+  // Cost 0 with discount 0 is a real split: both shares 0.
+  if (c === 0) {
+    if (d !== 0) throw new Error("A free return has no GIG discount — leave the discount at 0.");
+    return { cost: 0, gigDiscount: 0, net: 0, buyerShare: 0, sellerShare: 0 };
+  }
+  if (c < 0) throw new Error("Enter the return shipping cost first.");
   if (d < 0) throw new Error("The GIG discount cannot be below 0.");
   if (d >= c) throw new Error("The GIG discount cannot be more than the whole cost.");
   const net = c - d;
@@ -1141,6 +1149,17 @@ export async function recordReturnShipping(orderId, { cost, gigDiscount = 0, dis
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
   await requireOwner();
+  // Night deep check 2026-12-09: a re-save used to rewrite the
+  // cost/shares under paid stamps — the record then claimed a
+  // share was paid at an amount that was never paid. Refuse any
+  // edit once the return is booked or either share is marked paid.
+  const existing = await fetchReturnShipping(orderId);
+  if (existing) {
+    if (existing.booked_at) throw new Error("This return is already booked — the split can no longer be changed.");
+    if (existing.buyer_paid_at || existing.seller_paid_at) {
+      throw new Error("One side's share is already marked paid — the split can no longer be changed.");
+    }
+  }
   const split = computeReturnSplit(cost, gigDiscount);
   const { data, error } = await supabase
     .from("return_shipping")
@@ -1158,6 +1177,14 @@ export async function recordReturnShipping(orderId, { cost, gigDiscount = 0, dis
     .select()
     .single();
   if (error) throw error;
+  // Audit trail (milestone-51.sql §3 whitelisted this action).
+  const me = await currentUser();
+  await logSecurityEvent(
+    orderId,
+    me?.id,
+    "return_shipping_set",
+    `Return shipping split set for order ${orderId}: cost ${split.cost}, GIG discount ${split.gigDiscount}, buyer ${split.buyerShare}, seller ${split.sellerShare}.`
+  );
   return data;
 }
 
@@ -1191,6 +1218,50 @@ export async function markReturnSharePaid(orderId, side) {
     .select()
     .single();
   if (error) throw error;
+  // Audit trail (milestone-51.sql §3 whitelisted this action).
+  const me = await currentUser();
+  await logSecurityEvent(
+    orderId,
+    me?.id,
+    "return_share_paid",
+    `Return shipping ${side} share marked paid for order ${orderId}.`
+  );
+  return data;
+}
+
+// Night deep check 2026-12-09: the "book the return" step existed
+// only in the milestone-51.sql §2 comment — no app function ever
+// set booked_at / booking_ref, so the V2 test's "try to book —
+// expect a refusal" had nothing behind it. Team-only: both shares
+// must be in first, and booking locks the split (recordReturnShipping
+// refuses edits on a booked return).
+export async function markReturnBooked(orderId, bookingRef) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!orderId) throw new Error("Missing order.");
+  await requireOwner();
+  const ref = String(bookingRef || "").trim().slice(0, 120);
+  if (!ref) throw new Error("Enter the booking reference before booking the return.");
+  const row = await fetchReturnShipping(orderId);
+  if (!row) throw new Error("Save the return shipping split first.");
+  if (row.booked_at) throw new Error("This return is already booked.");
+  if (!row.buyer_paid_at || !row.seller_paid_at) {
+    throw new Error("Both shares must be marked paid before the return can be booked.");
+  }
+  const { data, error } = await supabase
+    .from("return_shipping")
+    .update({ booked_at: new Date().toISOString(), booking_ref: ref })
+    .eq("order_id", orderId)
+    .is("booked_at", null)
+    .select()
+    .single();
+  if (error) throw error;
+  const me = await currentUser();
+  await logSecurityEvent(
+    orderId,
+    me?.id,
+    "return_booked",
+    `Return booked for order ${orderId} (ref ${ref}).`
+  );
   return data;
 }
 

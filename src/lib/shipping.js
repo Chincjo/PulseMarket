@@ -851,6 +851,30 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   // open here (the error was destructured away), letting an exact
   // duplicate through with a duplicate buyer notification. A failed
   // duplicate check blocks the tap instead of guessing.
+  // Night deep check 2026-12-09: the latest-only duplicate check
+  // let checkpoints go backwards (picked_up again after
+  // left_origin, or out_for_delivery back to arrived_terminal) —
+  // the rank check that stops this was dropped from the database
+  // trigger and is only restored in milestone-49.sql, unrun. Until
+  // then the app is the guard: a new stop must not rank behind any
+  // stop already on the page (picked_up 1 → delivered 7, in
+  // CHECKPOINT_STATUSES order), so backwards moves are refused
+  // outright. A same-status stop with a new location or note is a
+  // real second stop (two terminals, two stops) — the exact-repeat
+  // + 60s guards below still stop spam. 'delivered' checkpoints
+  // are refused above.
+  const { data: allCheckpoints, error: checkpointsError } = await supabase
+    .from("shipping_checkpoints")
+    .select("status")
+    .eq("order_id", order.id);
+  if (checkpointsError) {
+    throw new Error("Could not check the parcel's updates — check your connection and try again.");
+  }
+  const rankOf = (s) => CHECKPOINT_STATUSES.findIndex((c) => c.value === s) + 1;
+  const maxRank = (allCheckpoints || []).reduce((m, c) => Math.max(m, rankOf(c.status)), 0);
+  if (rankOf(status) <= maxRank) {
+    throw new Error("That stop is behind the parcel's latest update — checkpoints must move forward, not backwards.");
+  }
   const { data: latest, error: latestError } = await supabase
     .from("shipping_checkpoints")
     .select("status, location, note, created_at")
@@ -1097,7 +1121,7 @@ export async function confirmDeliveryWithPin(orderId, pin, userId) {
   if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
     throw new Error("That PIN does not match. Check the PIN on this page and try again — nothing has been marked as delivered.");
   }
-  return confirmDelivery(orderId, user.id);
+  return confirmDelivery(orderId, user.id, pin);
 }
 
 // ---------------------------------------------------------------------------
@@ -1543,11 +1567,16 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
     } catch (err) {
       if (err?.code === "23505") {
         // Night deep check 2026-12-06: same as the seller-fault
-        // branch above — verify the buyer's available leg (item
-        // price only for a buyer-fault return) before calling it
-        // resolved; a half-written pair says so plainly instead.
+        // branch above — verify the buyer's available leg before
+        // calling it resolved; a half-written pair says so plainly
+        // instead. Night deep check 2026-12-09: the leg written
+        // above is buyerFaultRefund (item price less the part of a
+        // partial release that already ate into it), NOT the full
+        // item price — comparing against itemPrice wrongly called
+        // a fully recorded refund "only half recorded" whenever a
+        // partial release had pushed past the shipping fee.
         const paid = await ledgerMoveAmount(order.id, "refund", "available");
-        if (paid === null || paid !== itemPrice) {
+        if (paid === null || paid !== buyerFaultRefund) {
           throw new Error(
             "This refund is only half recorded — the other resolve is still writing it. Try again in a moment."
           );

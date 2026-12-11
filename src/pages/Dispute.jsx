@@ -362,6 +362,14 @@ export default function Dispute() {
         <p className="mt-2 text-sm text-neutral-500">
           The PulseMarket team will review it.
         </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link to={`/order/${orderId}`} className="font-semibold text-brown underline">
+            Back to order
+          </Link>
+          <Link to="/dashboard" className="font-semibold text-brown underline">
+            My orders
+          </Link>
+        </div>
       </div>
     );
   }

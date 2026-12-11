@@ -549,6 +549,16 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
   if (!["reserved", "paid", "held", "shipped", "delivered"].includes(order.status)) {
     throw new Error("This order is finished — evidence can no longer be added for it.");
   }
+  // Night deep check 2026-12-09: an unboxing video used to be
+  // recordable at 'reserved' — before the parcel ever shipped —
+  // and it still satisfied the delivery gate later, which only
+  // checks that a verified unboxing video EXISTS. An unboxing must
+  // show the item actually received, so it can only be recorded
+  // once the parcel has shipped. Packing videos (seller) are
+  // unaffected — the seller films before shipping.
+  if (kind === "unboxing" && !["shipped", "delivered"].includes(order.status)) {
+    throw new Error("Record your unboxing video once the parcel has shipped — it must show the item you actually received.");
+  }
   const { count: kindCount, error: kindCountError } = await supabase
     .from("evidence")
     .select("id", { count: "exact", head: true })

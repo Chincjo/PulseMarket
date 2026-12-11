@@ -84,6 +84,16 @@ function withTimeout(promise, ms = 15000) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// Night deep check 2026-12-09: the timeout-recovery checks below
+// used to test `err?.message === "Timed out"`, but withTimeout
+// rejects with "Network timed out" — so a timed-out submit never
+// matched, and the code deleted photos the server row may now
+// reference. One helper, both wordings.
+function isTimeoutError(err) {
+  const m = String(err?.message || "");
+  return m === "Timed out" || m.startsWith("Network timed out");
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FILE_MB = 10;
 
@@ -635,7 +645,7 @@ export default function Verify({ onVerified, initialVerification }) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
           // before removing the photos it may now reference.
-          if (err?.message === "Timed out") {
+          if (isTimeoutError(err)) {
             const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
             if (!check.failed && check.row?.status === "pending review") {
               saveVerification(rec);
@@ -670,7 +680,7 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
       } catch (err) {
         savedToServer = false;
-        saveTimedOut = err?.message === "Timed out";
+        saveTimedOut = isTimeoutError(err);
       }
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
@@ -910,7 +920,7 @@ export default function Verify({ onVerified, initialVerification }) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
           // before removing the photos it may now reference.
-          if (err?.message === "Timed out") {
+          if (isTimeoutError(err)) {
             const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
             if (!check.failed && check.row?.status === "pending review") {
               saveVerification(rec);
@@ -951,7 +961,7 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = await withTimeout(saveVerificationRow(user.id, rec));
       } catch (err) {
         savedToServer = false;
-        saveTimedOut = err?.message === "Timed out";
+        saveTimedOut = isTimeoutError(err);
       }
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
@@ -1117,10 +1127,13 @@ export default function Verify({ onVerified, initialVerification }) {
         );
         return;
       }
-      const photoPaths = await replaceVerificationPhotos(
-        user.id,
-        replaceFrontFile,
-        replaceBackFile
+      const photoPaths = await withTimeout(
+        replaceVerificationPhotos(
+          user.id,
+          replaceFrontFile,
+          replaceBackFile
+        ),
+        60000
       );
       const rec = {
         ...saved,
@@ -1221,10 +1234,13 @@ export default function Verify({ onVerified, initialVerification }) {
         );
         return;
       }
-      const photoPaths = await replaceFaceVerificationPhotos(
-        user.id,
-        replaceSelfieFile,
-        replaceGovIdFile
+      const photoPaths = await withTimeout(
+        replaceFaceVerificationPhotos(
+          user.id,
+          replaceSelfieFile,
+          replaceGovIdFile
+        ),
+        60000
       );
       const rec = {
         ...saved,

@@ -47,6 +47,18 @@ function withTimeout(promise, ms = 15000) {
   ]);
 }
 
+// Night deep check 2026-12-09: same shared check Tracking and the
+// Evidence Locker use — accept="image/*" lets an SVG or a renamed
+// non-image through, so refuse those before reading the file.
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"];
+function isImageFile(f) {
+  if (!f) return false;
+  const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".svg")) return false;
+  if (f.type) return f.type.startsWith("image/") && f.type !== "image/svg+xml";
+  return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
 function Check({ done, label }) {
   return (
     <li className="flex items-center gap-2 text-sm">
@@ -322,12 +334,20 @@ export default function Handoff() {
       busyRef.current = "";
       return;
     }
+    // Night deep check 2026-12-09: a renamed non-image (SVG/PDF)
+    // passed accept="image/*" and uploaded as a "handover photo"
+    // with a broken preview. Refuse it before reading the file.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
+      busyRef.current = "";
+      return;
+    }
     setError("");
     setNotice("");
     setBusy("photo");
     try {
-      const dataUrl = await fileToDataUrl(file);
-      await uploadHandoffPhoto(orderId, role, dataUrl);
+      const dataUrl = await withTimeout(fileToDataUrl(file), 60000);
+      await withTimeout(uploadHandoffPhoto(orderId, role, dataUrl), 60000);
       // Morning deep check 2026-12-01 (m35): the preview used to be
       // set before the upload, so it stayed on screen after a
       // failed save — set it only once the upload succeeds.
@@ -356,8 +376,15 @@ export default function Handoff() {
       setError("That photo is too big — take a smaller one (under 10MB).");
       return;
     }
+    // Night deep check 2026-12-09: same non-image refusal as the
+    // handover photo above, and a 60s ceiling so a hung read does
+    // not stick the page.
+    if (!isImageFile(file)) {
+      setError("That file is not a photo — choose an image file.");
+      return;
+    }
     try {
-      setScanPhoto(await fileToDataUrl(file));
+      setScanPhoto(await withTimeout(fileToDataUrl(file), 60000));
       setNotice("Photo taken — read the code on the seller's phone and type it below.");
     } catch {
       setError("Could not read that photo. Type the code instead.");

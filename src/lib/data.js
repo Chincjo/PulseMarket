@@ -72,8 +72,10 @@ export const SAFE_MEETUP_SPOTS = [
   "Hostel common area (daytime)",
 ];
 
-// Shipping zone estimates (from the PulseMarket plan). The exact fee is
-// confirmed at checkout once real payments go live.
+// Shipping zone estimates (from the PulseMarket plan). ROUGH ONLY —
+// the real GIG price is far higher (2kg PH → Lagos quoted
+// ₦7,435.50), so the listing page labels these a rough estimate
+// and the team confirms the exact fee before the buyer pays.
 export const SHIPPING_ZONES = [
   { label: "Same state", fee: 1500 },
   { label: "Neighbouring state", fee: 2500 },

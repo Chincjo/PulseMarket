@@ -174,7 +174,14 @@ export async function logSecurityEvent(orderId, userId, action, detail) {
 // not only on the Handoff page.
 function moneyInForHandoff(order) {
   if (!order) return false;
-  return order.payment_method === "cash" || ["paid", "held"].includes(order.status);
+  // Night deep check 2026-12-09: status 'paid' used to count as
+  // money-in, but 'paid' is only the buyer tapping "I have
+  // transferred" — the team has not confirmed any money arrived
+  // yet (confirmReceipt moves it to 'held'). Letting the handoff
+  // start on 'paid' handed the item over before the transfer was
+  // confirmed. Only 'held' counts now; cash is paid face to face
+  // at the handoff, so any non-closed status is fine.
+  return order.payment_method === "cash" || order.status === "held";
 }
 
 // Generates and stores the seller code the first time the handoff is
@@ -226,7 +233,9 @@ export async function ensureSellerCode(orderId) {
   // checked this, but the lib did not, so a direct call could
   // create the code, scan, photograph and dual-confirm a handoff
   // on a `reserved` held-payment order and the item would change
-  // hands before any money was held. Cash is paid face to
+  // hands before any money was held. Night deep check 2026-12-09:
+  // 'paid' (buyer-claimed transfer, team not yet confirmed) no
+  // longer counts — see moneyInForHandoff. Cash is paid face to
   // face at the handoff, so any non-closed status is fine (closed
   // ones are refused above).
   if (!moneyInForHandoff(order)) {

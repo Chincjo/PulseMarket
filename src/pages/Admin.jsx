@@ -48,6 +48,7 @@ import {
   fetchReturnShipping,
   fetchSecurityLog,
   isOwnerUser,
+  markReturnBooked,
   markReturnSharePaid,
   partialReleaseToSeller,
   recordReturnShipping,
@@ -222,6 +223,7 @@ export default function Admin() {
   const [returnShipping, setReturnShipping] = useState(null);
   const [returnCost, setReturnCost] = useState("");
   const [returnDiscount, setReturnDiscount] = useState("");
+  const [bookingRef, setBookingRef] = useState("");
   const [partialAmount, setPartialAmount] = useState("");
   const [partialReason, setPartialReason] = useState("");
   const [partialRemaining, setPartialRemaining] = useState(null);
@@ -593,6 +595,32 @@ export default function Admin() {
     }
   }
 
+  // Night deep check 2026-12-09: the "book the return" step had no
+  // app function behind it — both shares must be in first.
+  async function handleBookReturn(e) {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `return-book-${selectedOrder.id}`;
+    setBusyAction(`return-book-${selectedOrder.id}`);
+    try {
+      const row = await withTimeout(markReturnBooked(selectedOrder.id, bookingRef));
+      setReturnShipping(row);
+      setBookingRef("");
+      setNotice(`Return booked (ref ${row.booking_ref}). The split is now locked.`);
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not book the return.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
   // Milestone 51 — send part of the held money to the seller while
   // the dispute is open (the buyer is not cooperating). The server
   // caps it at what the seller is still owed and returns the
@@ -605,6 +633,13 @@ export default function Admin() {
       return;
     }
     const amount = Number(partialAmount) || 0;
+    // Night deep check 2026-12-09: an empty/0 amount used to reach
+    // the confirm ("Send ₦0 … This cannot be undone") and only fail
+    // after confirming. Refuse it before the confirm.
+    if (amount <= 0) {
+      setError("Enter an amount over 0 to send to the seller.");
+      return;
+    }
     if (
       !window.confirm(
         `Send ${formatMoney(amount, selectedOrder.currency)} of the held money to the seller now? This cannot be undone — the money leaves the hold.`
@@ -1727,7 +1762,7 @@ export default function Admin() {
                           </p>
                           {returnShipping ? (
                             <p className="mt-2 text-sm">
-                              Cost {formatMoney(returnShipping.cost, selectedOrder?.currency)} · GIG discount {formatMoney(returnShipping.gig_discount, selectedOrder?.currency)} · Buyer {formatMoney(returnShipping.buyer_share, selectedOrder?.currency)}{returnShipping.buyer_paid_at ? " — paid ✓" : " — not paid"} · Seller {formatMoney(returnShipping.seller_share, selectedOrder?.currency)}{returnShipping.seller_paid_at ? " — paid ✓" : " — not paid"}
+                              Cost {formatMoney(returnShipping.cost, selectedOrder?.currency)} · GIG discount {formatMoney(returnShipping.gig_discount, selectedOrder?.currency)} · Buyer {formatMoney(returnShipping.buyer_share, selectedOrder?.currency)}{returnShipping.buyer_paid_at ? " — paid ✓" : " — not paid"} · Seller {formatMoney(returnShipping.seller_share, selectedOrder?.currency)}{returnShipping.seller_paid_at ? " — paid ✓" : " — not paid"}{returnShipping.booked_at ? ` · Booked ${returnShipping.booking_ref ? `(${returnShipping.booking_ref})` : ""} ✓` : ""}
                             </p>
                           ) : (
                             <p className="mt-2 text-sm text-neutral-500">No return shipping recorded yet.</p>
@@ -1752,6 +1787,15 @@ export default function Admin() {
                                 {returnShipping.seller_paid_at ? "Seller paid ✓" : "Mark seller paid"}
                               </GhostButton>
                             </div>
+                          ) : null}
+                          {returnShipping && !returnShipping.booked_at ? (
+                            <form onSubmit={handleBookReturn} className="mt-2 flex flex-wrap items-end gap-2">
+                              <div className="min-w-40 flex-1">
+                                <label className="text-xs font-semibold text-neutral-500" htmlFor="booking-ref">Booking reference</label>
+                                <input id="booking-ref" type="text" className={`${inputCls} mt-1`} value={bookingRef} onChange={(e) => setBookingRef(e.target.value.slice(0, 120))} placeholder="GIG booking ref" />
+                              </div>
+                              <PrimaryButton type="submit" disabled={busyAction !== "" || !returnShipping.buyer_paid_at || !returnShipping.seller_paid_at}>Book return</PrimaryButton>
+                            </form>
                           ) : null}
                         </div>
 

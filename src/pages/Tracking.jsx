@@ -411,6 +411,11 @@ export default function Tracking() {
     } catch (err) {
       setError(err?.message || "Could not read that photo.");
     }
+    // Night deep check 2026-12-09: the input was never reset, so
+    // re-picking the same file fired no change event and did
+    // nothing — clear it after every read, like Handoff and the
+    // Evidence Locker do.
+    e.target.value = "";
   }
 
   // Shipping-proof + checkpoint fields had no limits: a 10,000-char
@@ -567,11 +572,25 @@ export default function Tracking() {
         </p>
       </div>
 
+      {/* Night deep check 2026-12-09: a frozen order used to show a
+          quiet page — every action (proof, checkpoints, rider, PIN,
+          return) is gated on !frozen, but nothing said why. Same
+          banner OrderDetail and Handoff use. */}
+      {order.frozen && (isBuyer || isSeller || isOwner) && (
+        <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+          A dispute is open for this order — the money is frozen while the PulseMarket team reviews it.
+        </p>
+      )}
+
       {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {/* ---- Same-city: progress bar + rider card (no live map) ---- */}
-      {isSameCity && (
+      {/* Night deep check 2026-12-09: on a cancelled/refunded order
+          the bar used to show "Placed" as the current step, as if
+          the parcel were still on its way. Hide it once the order
+          has ended. */}
+      {isSameCity && !["cancelled", "refunded"].includes(order.status) && (
         <section className="space-y-4 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Same-city delivery</h2>
           <ol className="space-y-2">
@@ -687,7 +706,7 @@ export default function Tracking() {
           same-city order as interstate. The Journey section renders
           only once the listing has loaded; until then it says the
           journey is unknown. */}
-      {listing && isInterstate && order.delivery_method === "shipping" && (
+      {listing && isInterstate && order.delivery_method === "shipping" && !["cancelled", "refunded"].includes(order.status) && (
         <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Journey</h2>
           {lastCheckpoint ? (
@@ -1111,7 +1130,11 @@ export default function Tracking() {
           <label className="block text-sm font-semibold">
             Status
             <select className={`${inputCls} mt-1`} value={cpStatus} onChange={(e) => setCpStatus(e.target.value)}>
-              {CHECKPOINT_STATUSES.map((s) => (
+              {/* Night deep check 2026-12-09: 'delivered' used to be
+                  offered here, but the lib always refuses it
+                  (delivery is confirmed with the PIN, never by a
+                  checkpoint) — a wasted tap and a refused error. */}
+              {CHECKPOINT_STATUSES.filter((s) => s.value !== "delivered").map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
                 </option>
