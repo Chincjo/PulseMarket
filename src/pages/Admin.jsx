@@ -29,6 +29,7 @@ import {
   fetchPaidOrders,
   fetchStaleShippedOrders,
   fetchStuckMoneyOrders,
+  fetchStuckReservedListings,
   partialReleased,
   reconcileOrder,
   refundHeldOrder,
@@ -60,6 +61,7 @@ import {
   fetchBoostRequests,
   fetchPendingVerifications,
   fetchVerificationFlagged,
+  reactivateListing,
   reviewVerification,
   setVerificationFlagged,
   verificationIdPhotoUrl,
@@ -159,6 +161,11 @@ export default function Admin() {
   const [staleError, setStaleError] = useState("");
   const [stuckMoney, setStuckMoney] = useState([]);
   const [stuckError, setStuckError] = useState("");
+  // Night deep check 2026-12-10: listings stuck 'reserved' with no
+  // open order (a failed listing flip after delivery / refund /
+  // cancel) — same pattern as stuck money above.
+  const [stuckListings, setStuckListings] = useState([]);
+  const [stuckListingsError, setStuckListingsError] = useState("");
   // Milestone 19 — Decision 3 reject picker (row being rejected,
   // chosen reason, optional note).
   const [rejectFor, setRejectFor] = useState(null);
@@ -358,6 +365,14 @@ export default function Admin() {
       setStuckError("");
     } catch (err) {
       setStuckError(err?.message || "Could not load stuck money orders.");
+    }
+    // Night deep check 2026-12-10: stuck listings, same pattern.
+    try {
+      const stuck = await withTimeout(fetchStuckReservedListings(user));
+      setStuckListings(stuck || []);
+      setStuckListingsError("");
+    } catch (err) {
+      setStuckListingsError(err?.message || "Could not load stuck listings.");
     }
     // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
     // pattern — a problem here must not blank the rest of the panel.
@@ -815,15 +830,30 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
+    // Night deep check 2026-12-10: the confirm used item + shipping,
+    // but a partial release already paid to the seller comes out of
+    // the refund — show what the buyer actually gets back. A failed
+    // read blocks the confirm instead of showing a wrong amount.
+    let refundTotal;
+    try {
+      const partial = await partialReleased(order.id);
+      refundTotal = Math.max(
+        0,
+        (order.item_price || 0) + (order.shipping_fee || 0) - partial
+      );
+    } catch {
+      setError("Could not check the money already sent to the seller — try again.");
+      return;
+    }
     if (
       !window.confirm(
         alreadyShipped
           ? `Refund order ${order.code}? This order already SHIPPED — the parcel may be with the buyer or the transport company. The buyer gets item + shipping back (${formatMoney(
-              (order.item_price || 0) + (order.shipping_fee || 0),
+              refundTotal,
               order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active. Only refund if the parcel cannot still be delivered.`
           : `Refund order ${order.code}? The buyer gets item + shipping back (${formatMoney(
-              (order.item_price || 0) + (order.shipping_fee || 0),
+              refundTotal,
               order.currency
             )}) — the fees stay with PulseMarket — and the listing goes back to active.`
       )
@@ -1244,6 +1274,31 @@ export default function Admin() {
       await load(true);
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not reconcile this order.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Night deep check 2026-12-10: put a stuck 'reserved' listing
+  // back to active — its latest order is cancelled or refunded (or
+  // it has no orders at all), so nothing is live on it. Mirrors
+  // handleReconcile above.
+  async function handleReactivateListing(listing) {
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    actionRef.current = `reactivate-${listing.id}`;
+    setError("");
+    setNotice("");
+    setBusyAction(`reactivate-${listing.id}`);
+    try {
+      await withTimeout(reactivateListing(listing.id));
+      setNotice(`Listing "${listing.title}" is back to active.`);
+      await load(true);
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not put the listing back to active.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -2221,6 +2276,67 @@ export default function Admin() {
                         </GhostButton>
                       </div>
                     )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Night deep check 2026-12-10: listings stuck 'reserved'
+              with no open order — a listing flip after delivery /
+              refund / cancel failed and left the item unbuyable.
+              A delivered cash order is fixed with Reconcile (it
+              marks the listing sold); a cancelled or refunded one
+              goes back to active. */}
+          <section className="mt-8">
+            <h2 className="font-semibold">Stuck listings ({stuckListings.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Listings still marked reserved even though no order is open
+              on them — the item cannot be bought again until the team
+              fixes it.
+            </p>
+            {stuckListingsError ? <p className="mt-2 text-sm text-red-600">{stuckListingsError}</p> : null}
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading stuck listings…</p>
+            ) : stuckListings.length === 0 ? (
+              <p className="mt-2 text-sm text-neutral-500">No stuck listings.</p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {stuckListings.map(({ listing, latestOrder }) => (
+                  <li
+                    key={listing.id}
+                    className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+                  >
+                    <span className="font-bold">{listing.title}</span> ·{" "}
+                    {formatMoney(listing.price, listing.currency)}
+                    <p className="mt-1">
+                      Latest order:{" "}
+                      {latestOrder
+                        ? `${latestOrder.code} · ${latestOrder.status}${latestOrder.payment_method === "cash" ? " · cash" : ""}`
+                        : "none — no orders on this listing."}
+                    </p>
+                    <div className="mt-2">
+                      {latestOrder &&
+                      ["delivered", "released"].includes(latestOrder.status) ? (
+                        <GhostButton
+                          disabled={busyAction !== ""}
+                          onClick={() => handleReconcile(latestOrder)}
+                        >
+                          {busyAction === `reconcile-${latestOrder.id}`
+                            ? "Reconciling…"
+                            : "Reconcile order — mark listing sold"}
+                        </GhostButton>
+                      ) : (
+                        <GhostButton
+                          disabled={busyAction !== ""}
+                          onClick={() => handleReactivateListing(listing)}
+                        >
+                          {busyAction === `reactivate-${listing.id}`
+                            ? "Putting back…"
+                            : "Back to active"}
+                        </GhostButton>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>

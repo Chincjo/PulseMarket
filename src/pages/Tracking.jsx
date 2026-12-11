@@ -1212,8 +1212,8 @@ export default function Tracking() {
           <h2 className="text-lg font-bold">Open a return</h2>
           <p className="text-sm text-neutral-500">
             If the item is wrong, damaged, not as described or fake, the seller is at fault:
-            you get the full total back — item price + shipping + fees — and the seller pays the return shipping.
-            If you simply changed your mind, you get the item price back only, the seller
+            you get the full total back — item price + shipping + fees, less any partial release already paid to the seller — and the seller pays the return shipping.
+            If you simply changed your mind, you get the item price back only — the partial release only reduces it once it and the shipping advance together are more than the shipping fee — the seller
             keeps the shipping money, and you pay the return shipping. The PulseMarket team
             decides after looking at the evidence — email {OWNER_EMAIL} if you need help.
           </p>
@@ -1295,7 +1295,7 @@ export default function Tracking() {
                       `Resolve order ${order.code} as seller fault? The buyer gets the full total back (${formatMoney(
                         order.total,
                         order.currency
-                      )}). This cannot be undone.`
+                      )}), less any partial release already paid to the seller. This cannot be undone.`
                     )
                   ) {
                     return;
@@ -1313,7 +1313,7 @@ export default function Tracking() {
                       `Resolve order ${order.code} as buyer fault? The buyer gets the item price only (${formatMoney(
                         order.item_price,
                         order.currency
-                      )}) — the shipping and fees stay with PulseMarket. This cannot be undone.`
+                      )}). The partial release only reduces the refund once it and the shipping advance together are more than the shipping fee — otherwise the buyer still gets the full item price. The seller keeps the shipping advance and the rest of the shipping fee, and the buyer pays the return shipping. Only the service and secure fees stay with PulseMarket. This cannot be undone.`
                     )
                   ) {
                     return;

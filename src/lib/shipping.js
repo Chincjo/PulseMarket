@@ -1403,9 +1403,18 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       // seller fault pays the full total, buyer fault pays the item
       // price only — before closing out. Otherwise say plainly that
       // the refund is only half recorded and the team must check it.
-      const expectedRefund = refundWasSellerFault ? total : itemPrice;
+      // Night deep check 2026-12-10: the "right amount" was
+      // recomputed from today's partial — a partial release that
+      // landed after the refund (buyer fault refunds the item price
+      // only, so held money is left for a later partial) shrank it
+      // below what was actually paid, and every retry threw "only
+      // half recorded". The refund pair itself is the proof: the
+      // held leg is the amount the refund was priced for, so the
+      // available leg must equal it exactly. (The pricing itself is
+      // enforced at insert time by the database trigger.)
+      const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const refundPaid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (refundPaid === null || refundPaid !== expectedRefund) {
+      if (refundPaid === null || refundHeld === null || refundPaid !== -refundHeld) {
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );

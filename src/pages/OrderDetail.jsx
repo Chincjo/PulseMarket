@@ -15,6 +15,7 @@ import {
   confirmReceipt,
   fetchOrderChecked,
   markPaid,
+  partialReleased,
   releaseOrder,
 } from "../lib/orders";
 import {
@@ -223,7 +224,26 @@ export default function OrderDetail() {
       // next visit. Each action now gets its own notice (amount +
       // new status + next step), and the page re-reads right away.
       const next = updated || order;
-      const amount = next ? formatMoney(next.total, next.currency) : "";
+      // Night deep check 2026-12-10: the released notice used the
+      // full total, but a shipping advance and any partial release
+      // were already paid — the amount that actually released is
+      // less. A failed partial read falls back to the full total.
+      let amount = next ? formatMoney(next.total, next.currency) : "";
+      if (action === "released" && next) {
+        try {
+          const partial = await partialReleased(next.id);
+          const advance = next.shipping_advance_released
+            ? Math.floor((next.shipping_fee || 0) / 2)
+            : 0;
+          amount = formatMoney(
+            Math.max(0, (next.total || 0) - advance - partial),
+            next.currency
+          );
+        } catch {
+          // Fall back to the full total — the release itself still
+          // re-checks everything server-side.
+        }
+      }
       const actionNotice = {
         paid: "Marked as paid — the team will confirm the transfer arrived, then the money is held until delivery is confirmed.",
         delivered:
@@ -234,7 +254,13 @@ export default function OrderDetail() {
         released: `Released ${amount} to the seller — the deal is done.`,
         cancelled: "Order cancelled.",
       }[action];
-      setNotice(actionNotice || "Done.");
+      // Night deep check 2026-12-10: confirmDelivery / cancelOrder
+      // flag a failed listing flip on the returned order — say so
+      // plainly instead of showing a clean success.
+      const noticeText = next?.listingFlipFailed
+        ? `${actionNotice || "Done."} Warning: the listing could not be updated — it is still reserved. Ask the PulseMarket team to fix it.`
+        : actionNotice || "Done.";
+      setNotice(noticeText);
       // Night deep check 2026-12-01: a failed re-read after a money
       // action used to leave the success notice over a stale status
       // with no signal. Say so when the refresh fails.

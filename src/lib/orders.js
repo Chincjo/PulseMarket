@@ -1358,10 +1358,25 @@ export async function confirmDelivery(orderId, userId, pin) {
       { status: "delivered", delivered_at: now },
       "delivered"
     );
+    // Night deep check 2026-12-10: this flip used to be swallowed
+    // with console.error only — a failed flip left the listing stuck
+    // 'reserved' with a closed cash order, and the seller could not
+    // fix it (delivered counts as an open order) while no team scan
+    // listed it. Retry once, then flag it on the returned order so
+    // the page says so plainly; the team repairs it from Reconcile.
+    let listingFlipFailed = false;
     try {
       await updateListing(order.listing_id, { status: "sold" }, { system: true });
-    } catch (err) {
-      console.error("[PulseMarket] delivery: could not mark listing sold:", err?.message || err);
+    } catch {
+      try {
+        await updateListing(order.listing_id, { status: "sold" }, { system: true });
+      } catch (err2) {
+        listingFlipFailed = true;
+        console.error(
+          "[PulseMarket] delivery: could not mark listing sold:",
+          err2?.message || err2
+        );
+      }
     }
     // Morning deep check 2026-12-05: the seller was never told the
     // buyer confirmed delivery — for a cash order this is the sale
@@ -1369,7 +1384,7 @@ export async function confirmDelivery(orderId, userId, pin) {
     await notifyDeliveryOnce(
       `The buyer confirmed delivery for order ${order.code} — the sale is complete.`
     );
-    return updated;
+    return listingFlipFailed ? { ...updated, listingFlipFailed: true } : updated;
   }
   if (!["held", "shipped"].includes(order.status)) {
     throw new Error(`This order is ${order.status} — delivery cannot be confirmed yet.`);
@@ -2004,9 +2019,16 @@ export async function refundHeldOrder(orderId, user) {
       }
     }
     const closed = await updateOrder(orderId, { status: "refunded" });
+    // Night deep check 2026-12-10: this flip used to be swallowed
+    // with console.error only — a failed flip left the listing stuck
+    // 'reserved' after a refund, invisible to the team. Say so in
+    // the returned note (the seller can still put it back from their
+    // listings, and the stuck-listings scan lists it too).
+    let listingFlipFailed = false;
     try {
       await updateListing(order.listing_id, { status: "active" }, { system: true });
     } catch (err) {
+      listingFlipFailed = true;
       console.error("[PulseMarket] refund: could not put listing back to active:", err?.message || err);
     }
     notifyUser(order.buyer_id, {
@@ -2023,7 +2045,12 @@ export async function refundHeldOrder(orderId, user) {
       link: `/order/${order.id}`,
       orderId: order.id,
     });
-    return { order: closed, note };
+    return {
+      order: closed,
+      note: listingFlipFailed
+        ? `${note} Warning: the listing could not be put back to active — it is still reserved.`
+        : note,
+    };
   }
   // Owner decision 2026-11-26: a TEAM refund keeps the fee — the
   // buyer gets item + shipping back, NOT the full total (D-3's
@@ -2058,8 +2085,17 @@ export async function refundHeldOrder(orderId, user) {
       // refund here. Verify the buyer's available leg, for the right
       // amount, before closing out — otherwise say plainly that the
       // refund is only half recorded and the team must check it.
+      // Night deep check 2026-12-10: the "right amount" was
+      // recomputed from today's partial — a partial release that
+      // landed after the refund shrank it below what was actually
+      // paid, so every retry threw "only half recorded". The refund
+      // pair itself is the proof: the held leg is the amount the
+      // refund was priced for, so the available leg must equal it
+      // exactly. (The pricing itself is enforced at insert time by
+      // the database trigger.)
+      const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const paid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (paid === null || paid !== refundToBuyer) {
+      if (paid === null || refundHeld === null || paid !== -refundHeld) {
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );
@@ -2091,8 +2127,12 @@ export async function refundHeldOrder(orderId, user) {
       // Another device refunded a moment ago — but a 23505 only
       // proves ONE leg collided. Verify the buyer's available leg,
       // for the right amount, before closing out (see above).
+      // Night deep check 2026-12-10: compare against the held leg,
+      // not today's recomputed refund — a partial that landed after
+      // the refund would otherwise make every retry throw.
+      const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const paid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (paid === null || paid !== refundToBuyer) {
+      if (paid === null || refundHeld === null || paid !== -refundHeld) {
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );
@@ -2252,7 +2292,24 @@ export async function fetchStaleShippedOrders(user, olderThanDays = STALE_SHIPPE
     data.push(...(page || []));
     if (!page || page.length < PAGE) break;
   }
-  const cutoff = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+  // Night deep check 2026-12-10: the cutoff and daysWaiting used
+  // the admin device clock — a slow clock hid stale shipped orders
+  // from the team list. Use the server clock (pm_server_now), and
+  // fail closed when it cannot be read.
+  let serverNowMs = null;
+  try {
+    const { data: nowData, error: nowError } = await supabase.rpc("pm_server_now");
+    if (!nowError && nowData) {
+      const ms = new Date(nowData).getTime();
+      if (!Number.isNaN(ms)) serverNowMs = ms;
+    }
+  } catch {
+    serverNowMs = null;
+  }
+  if (serverNowMs === null) {
+    throw new Error("Could not read the server time — check your connection and try again.");
+  }
+  const cutoff = serverNowMs - olderThanDays * 24 * 60 * 60 * 1000;
   const rows = [];
   for (const order of data || []) {
     const shippedAt = new Date(
@@ -2261,7 +2318,7 @@ export async function fetchStaleShippedOrders(user, olderThanDays = STALE_SHIPPE
     if (Number.isNaN(shippedAt) || shippedAt > cutoff) continue;
     rows.push({
       ...withoutPin(order, null),
-      daysWaiting: Math.floor((Date.now() - shippedAt) / (24 * 60 * 60 * 1000)),
+      daysWaiting: Math.floor((serverNowMs - shippedAt) / (24 * 60 * 60 * 1000)),
     });
   }
   return rows;
@@ -2470,6 +2527,55 @@ export async function fetchStuckMoneyOrders(user) {
   return stuck;
 }
 
+// Night deep check 2026-12-10: a listing can sit 'reserved' with
+// no open order — the listing flip in confirmDelivery (cash),
+// refundHeldOrder or cancelOrder is best-effort, and a failed flip
+// leaves the item unbuyable with no team-visible signal. List
+// those, oldest first, with their latest order, so the team can
+// repair them: Reconcile on a delivered cash order marks it sold;
+// a cancelled/refunded order's listing goes back to active.
+// Returns [{ listing, latestOrder }] with the listing row as stored.
+export async function fetchStuckReservedListings(user) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!isOwner(user)) {
+    throw new Error("Only the PulseMarket team can see stuck listings.");
+  }
+  const OPEN = ["reserved", "paid", "held", "shipped", "delivered"];
+  const stuck = [];
+  const PAGE = 200;
+  for (let from = 0; ; from += PAGE) {
+    const { data: listings, error } = await supabase
+      .from("listings")
+      .select("id, title, price, currency, seller_id, status, created_at")
+      .eq("status", "reserved")
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const page = listings || [];
+    if (page.length === 0) break;
+    const ids = page.map((l) => l.id);
+    // One query for every order on these listings, newest first
+    // (a listing with 1000+ orders is not a real shape; the cap is
+    // a guard, and the newest rows — the ones that matter — come
+    // first).
+    const { data: orders, error: ordersError } = await supabase
+      .from("orders")
+      .select("id, code, status, payment_method, listing_id, created_at")
+      .in("listing_id", ids)
+      .order("created_at", { ascending: false })
+      .limit(1000);
+    if (ordersError) throw ordersError;
+    for (const listing of page) {
+      const mine = (orders || []).filter((o) => o.listing_id === listing.id);
+      if (mine.some((o) => OPEN.includes(o.status))) continue;
+      stuck.push({ listing, latestOrder: mine[0] || null });
+    }
+    if (page.length < PAGE) break;
+  }
+  return stuck;
+}
+
 // Team-only: finish one stuck order's half-written money move by
 // re-running the matching action, which is already idempotent —
 // the money is never moved twice. Returns { order, action, note };
@@ -2484,6 +2590,37 @@ export async function reconcileOrder(orderId, user) {
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
+  // Night deep check 2026-12-10: a cash order ends at delivered,
+  // and the listing flip to sold in confirmDelivery is best-effort
+  // — a failed flip leaves the listing stuck 'reserved' with a
+  // closed order, and the seller cannot fix it (delivered counts as
+  // an open order). Reconcile is the team's repair path: mark it
+  // sold here. No money moves, so this runs before the cash
+  // early-return below.
+  if (order.payment_method === "cash" && order.status === "delivered") {
+    const { data: listing } = await supabase
+      .from("listings")
+      .select("id, status")
+      .eq("id", order.listing_id)
+      .maybeSingle();
+    if (listing && listing.status === "sold") {
+      return {
+        order: withoutPin(order, user?.id),
+        action: "none",
+        note: "The listing is already marked sold — nothing left to fix.",
+      };
+    }
+    try {
+      await updateListing(order.listing_id, { status: "sold" }, { system: true });
+    } catch {
+      throw new Error("Could not mark the listing sold — check your connection and try again.");
+    }
+    return {
+      order: withoutPin(order, user?.id),
+      action: "mark-listing-sold",
+      note: "The listing is now marked sold. No money moved.",
+    };
+  }
   if (order.payment_method !== "held") {
     return {
       order: withoutPin(order, user?.id),
@@ -2841,9 +2978,17 @@ export async function cancelOrder(orderId, user, opts = {}) {
       `Order ${order.code} was reserved and cancelled by ${isTeam ? "the PulseMarket team" : isBuyer ? "the buyer" : "the seller"}. Check whether the buyer transferred off-app before treating it as unpaid.`
     );
   }
+  // Night deep check 2026-12-10: this flip used to be swallowed
+  // with console.error only — a failed flip left the listing stuck
+  // 'reserved' after a cancel, invisible to the team. Flag it on
+  // the returned order so the page says so plainly; the seller can
+  // still put it back from their listings, and the stuck-listings
+  // scan lists it too.
+  let listingFlipFailed = false;
   try {
     await updateListing(order.listing_id, { status: "active" }, { system: true });
   } catch (err) {
+    listingFlipFailed = true;
     console.error("[PulseMarket] cancel: could not put listing back to active:", err?.message || err);
   }
   // Tell the other side, in plain words. A team cancel of a paid
@@ -2882,5 +3027,7 @@ export async function cancelOrder(orderId, user, opts = {}) {
       orderId: order.id,
     });
   }
-  return withoutPin(updated, userId);
+  return listingFlipFailed
+    ? { ...withoutPin(updated, userId), listingFlipFailed: true }
+    : withoutPin(updated, userId);
 }
