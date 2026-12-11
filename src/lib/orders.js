@@ -26,7 +26,7 @@
 //     resolves it.
 import { supabase } from "./supabase";
 import { feeBreakdown, formatMoney } from "./fees";
-import { graceFeeWaived } from "./grace";
+import { graceFeeWaived, refreshGraceCache } from "./grace";
 import { fetchListing, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, updateListing } from "./listings";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
@@ -631,6 +631,31 @@ export async function createOrder({
       orderRow.total = waivedFees.total + shippingFee;
       continue;
     }
+    // Night deep check 2026-12-08: the other direction — the
+    // device still thinks the grace waiver is live (free days) but
+    // the server's clock says it ended. The app showed ₦0 service
+    // fee and the trigger refused the order, and this direction
+    // has no retry (retrying would charge MORE than the total the
+    // buyer saw). Refresh the grace cache so the next load shows
+    // the real total, and say so plainly instead of surfacing the
+    // raw trigger message.
+    if (
+      !feeRetried &&
+      deviceWaived &&
+      paymentMethod !== "cash" &&
+      String(error.message || "").includes(
+        "The fees on this order do not match the PulseMarket fee rules."
+      )
+    ) {
+      feeRetried = true;
+      try {
+        await refreshGraceCache(buyerId);
+      } catch {
+        // Cache refresh is best effort — the message below tells
+        // the buyer to reload, which re-reads the grace row anyway.
+      }
+      throw new Error("Your free days just ended — reload to see the updated total and try again.");
+    }
     const isCodeCollision =
       error?.code === "23505" &&
       !String(error.message || "").includes(
@@ -657,7 +682,7 @@ export async function createOrder({
   // by the database — fall back to cancelling the order instead, which
   // the order rules do allow (reserved -> cancelled, buyer).
   try {
-    await updateListing(listing.id, { status: "reserved" });
+    await updateListing(listing.id, { status: "reserved" }, { system: true });
   } catch (err) {
     try {
       const { error: delError } = await supabase
@@ -1147,7 +1172,7 @@ export async function confirmDelivery(orderId, userId) {
       "delivered"
     );
     try {
-      await updateListing(order.listing_id, { status: "sold" });
+      await updateListing(order.listing_id, { status: "sold" }, { system: true });
     } catch (err) {
       console.error("[PulseMarket] delivery: could not mark listing sold:", err?.message || err);
     }
@@ -1320,7 +1345,7 @@ export async function releaseOrder(orderId, user) {
       throw new Error("The release did not go through — the money is still held. Check with the PulseMarket team before trying again.");
     }
     try {
-      await updateListing(order.listing_id, { status: "sold" });
+      await updateListing(order.listing_id, { status: "sold" }, { system: true });
     } catch (err) {
       console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
     }
@@ -1398,7 +1423,11 @@ export async function releaseOrder(orderId, user) {
         }
       }
     }
-    return releasedOrder;
+    // Night deep check 2026-12-08: return the confirmed row, not
+    // the stale pre-call one — when the RPC returned void/empty the
+    // caller got an order still saying 'delivered' even though the
+    // release had landed.
+    return confirmed;
   }
 
   // Morning deep check 2026-12-07: has a release notice already
@@ -1568,7 +1597,7 @@ async function legacyReleaseOrder(order, user) {
     // mark the listing sold by hand, and the next load retries it.
     async function markSold() {
       try {
-        await updateListing(order.listing_id, { status: "sold" });
+        await updateListing(order.listing_id, { status: "sold" }, { system: true });
       } catch (err) {
         console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
       }
@@ -1651,7 +1680,7 @@ async function legacyReleaseOrder(order, user) {
     released_at: new Date().toISOString(),
   });
   try {
-    await updateListing(order.listing_id, { status: "sold" });
+    await updateListing(order.listing_id, { status: "sold" }, { system: true });
   } catch (err) {
     console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
   }
@@ -1775,7 +1804,7 @@ export async function refundHeldOrder(orderId, user) {
     }
     const closed = await updateOrder(orderId, { status: "refunded" });
     try {
-      await updateListing(order.listing_id, { status: "active" });
+      await updateListing(order.listing_id, { status: "active" }, { system: true });
     } catch (err) {
       console.error("[PulseMarket] refund: could not put listing back to active:", err?.message || err);
     }
@@ -2549,7 +2578,7 @@ export async function cancelOrder(orderId, user, opts = {}) {
     );
   }
   try {
-    await updateListing(order.listing_id, { status: "active" });
+    await updateListing(order.listing_id, { status: "active" }, { system: true });
   } catch (err) {
     console.error("[PulseMarket] cancel: could not put listing back to active:", err?.message || err);
   }

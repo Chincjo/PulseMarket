@@ -807,14 +807,24 @@ export async function deleteEvidence(id) {
   // needs a verified dispute video and freezes the money — and then
   // delete that video, leaving the team with a frozen order and no
   // proof. Refuse while the order is frozen, while a return is open,
-  // or while a dispute video backs an open report. (Deleting an
-  // unboxing video after delivery stays allowed: the delivery gate
-  // re-checks it at confirm time, so it cannot be used to undo a
-  // delivery.)
+  // or while a dispute video backs an open report.
+  // Night deep check 2026-12-08: the same hole stayed open for
+  // the videos the delivery and shipping gates rest on. A buyer
+  // could delete their verified unboxing video after confirming
+  // delivery, and a seller their verified packing video after
+  // shipping — and if a dispute is filed later (the money is
+  // still held inside the 48h window) the team has no proof of
+  // what arrived or what was sent. A verified unboxing video
+  // stays once the order is delivered, and a verified packing
+  // video once the order has shipped. (The old note here said
+  // deleting an unboxing video after delivery was fine because
+  // the delivery gate re-checks it at confirm time — true for
+  // undoing a delivery, but the video is also the team's
+  // evidence for a later dispute, so it stays.)
   if (row.order_id) {
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, frozen, return_status")
+      .select("id, status, frozen, return_status")
       .eq("id", row.order_id)
       .maybeSingle();
     if (orderError) {
@@ -825,6 +835,20 @@ export async function deleteEvidence(id) {
     }
     if (order?.return_status === "opened") {
       throw new Error("This order has an open return — its evidence stays until the return is resolved.");
+    }
+    if (
+      row.verified &&
+      row.kind === "unboxing" &&
+      ["delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error("This unboxing video is the proof the delivery was confirmed with — it stays on the order.");
+    }
+    if (
+      row.verified &&
+      row.kind === "packing" &&
+      ["shipped", "delivered", "released"].includes(order?.status)
+    ) {
+      throw new Error("This packing video is the proof the parcel shipped as shown — it stays on the order.");
     }
     if (row.kind === "dispute") {
       // Morning deep check 2026-12-05: the check used to cover

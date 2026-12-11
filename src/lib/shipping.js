@@ -801,17 +801,32 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (!CHECKPOINT_LABELS[status]) {
     throw new Error("Choose a checkpoint status.");
   }
+  // Night deep check 2026-12-08: a seller could add a 'delivered'
+  // checkpoint on a merely shipped order, and the Tracking page
+  // shows the parcel delivered ("Last stop: Delivered") while it
+  // is still on the road. Delivery is confirmed only via the
+  // delivery PIN + unboxing video — never by a checkpoint — so
+  // refuse the status outright here. (The rank + repeated-
+  // 'delivered' refusal in the database trigger is restored in
+  // milestone-49.sql, unrun; until then this app check is the
+  // only guard.)
+  if (status === "delivered") {
+    throw new Error("Delivery is confirmed with the delivery PIN, not a checkpoint — add the stop before it instead.");
+  }
   if (location && String(location).trim().length > 120) {
     throw new Error("Keep the location under 120 characters.");
   }
   if (note && String(note).trim().length > 280) {
     throw new Error("Keep the note under 280 characters.");
   }
-  // Night deep check 2026-11-27: the database refuses backwards
-  // checkpoints and a repeated 'delivered', but it allows equal-rank
-  // repeats — a seller could spam the same stop and fire a buyer
-  // notification each time. Refuse an exact repeat of the latest
-  // update, and the same status again within a minute.
+  // Night deep check 2026-11-27: the database used to refuse
+  // backwards checkpoints and a repeated 'delivered', but that
+  // rank check was dropped in a later carried-forward rewrite
+  // (night deep check 2026-12-08) — it is restored in
+  // milestone-49.sql, unrun. Until then the app is the guard:
+  // refuse an exact repeat of the latest update, and the same
+  // status again within a minute. 'delivered' checkpoints are
+  // refused outright above.
   // Morning deep check 2026-12-02: a failed latest-read used to fail
   // open here (the error was destructured away), letting an exact
   // duplicate through with a duplicate buyer notification. A failed

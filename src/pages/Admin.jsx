@@ -617,6 +617,29 @@ export default function Admin() {
   // made from the storage paths on the verification row — never a
   // public link. Fresh links are reused for 50 minutes, then re-minted.
   // A student with no photos on file has nothing to open.
+  // Night deep check 2026-12-08: the storage paths a verification
+  // row points at. The signed-URL cache below is keyed by these
+  // paths, not just the user — if the student replaces their ID
+  // photos / selfie while pending, the old signed URLs must not
+  // be reused and Approve must not stay enabled on photos that
+  // are no longer the ones under review.
+  function verificationPhotoPaths(row) {
+    const isOrdinary = row.account_type === "ordinary";
+    return {
+      front: isOrdinary ? row.face_photo_url : row.id_front_url,
+      back: isOrdinary ? row.gov_id_front_url : row.id_back_url,
+    };
+  }
+
+  // Whether the cached signed URLs are the ones for the photos
+  // this row currently points at (see above). A student who
+  // resubmits makes the old entry stale, even while it is fresh.
+  function photosAreCurrent(cached, row) {
+    if (!cached) return false;
+    const paths = verificationPhotoPaths(row);
+    return cached.frontPath === paths.front && cached.backPath === paths.back;
+  }
+
   async function handleViewPhotos(row) {
     if (viewingPhotos === row.user_id) {
       setViewingPhotos(null);
@@ -643,7 +666,13 @@ export default function Admin() {
     // an expired link used to show a broken image with no way to
     // refresh it except reloading the whole list.
     const cached = photoUrls[row.user_id];
-    if (cached && Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000) {
+    const paths = verificationPhotoPaths(row);
+    if (
+      cached &&
+      cached.frontPath === paths.front &&
+      cached.backPath === paths.back &&
+      Date.now() - (cached.mintedAt || 0) < 50 * 60 * 1000
+    ) {
       // The photos this tap wanted are already open — the guard
       // message, if it was about this student, has served its
       // purpose now.
@@ -680,7 +709,10 @@ export default function Admin() {
           verificationIdPhotoUrl(isOrdinary ? row.gov_id_front_url : row.id_back_url),
         ])
       );
-      setPhotoUrls((prev) => ({ ...prev, [row.user_id]: { front, back, mintedAt: Date.now() } }));
+      // Store the paths alongside the URLs — Approve stays
+      // enabled only while these are the photos on file (see
+      // photosAreCurrent above).
+      setPhotoUrls((prev) => ({ ...prev, [row.user_id]: { front, back, frontPath: paths.front, backPath: paths.back, mintedAt: Date.now() } }));
     } catch (err) {
       if (!(await timedOut(err, "The connection timed out — try opening the photos again."))) {
         setError(err?.message || "Could not open the ID photos. Try again.");
@@ -1205,9 +1237,13 @@ export default function Admin() {
                         // student with no photos on file the open
                         // still counts, and the note above says
                         // approve only if you know them.
-                        disabled={busyAction !== "" || !photoUrls[v.user_id]}
+                        // Night deep check 2026-12-08: the open only
+                        // counts for the photos currently on file —
+                        // if the student replaced them since, the
+                        // team must open the new ones first.
+                        disabled={busyAction !== "" || !photosAreCurrent(photoUrls[v.user_id], v)}
                         title={
-                          !photoUrls[v.user_id]
+                          !photosAreCurrent(photoUrls[v.user_id], v)
                             ? "Open the ID photos first — Approve stays off until you have seen them."
                             : undefined
                         }
@@ -1289,7 +1325,7 @@ export default function Admin() {
                         ) : null}
                       </div>
                     ) : null}
-                    {viewingPhotos === v.user_id && photoUrls[v.user_id] ? (
+                    {viewingPhotos === v.user_id && photosAreCurrent(photoUrls[v.user_id], v) ? (
                       <div className="mt-3 grid grid-cols-2 gap-2">
                         <div>
                           <p className="text-xs font-semibold text-neutral-500">

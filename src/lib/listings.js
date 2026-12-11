@@ -1511,6 +1511,25 @@ export async function updateListing(id, patch, opts = {}) {
     const isOwner = isOwnerEmail(caller?.email);
     if (caller && (isOwner || caller.id === listing.seller_id)) {
       // Seller / team: any status move the trigger allows.
+      // Night deep check 2026-12-08: the seller half of that
+      // had no app-side open-order check — the pages
+      // (ListingDetail / Dashboard setStatus) refuse a manual
+      // 'sold' / 'reserved' / 'active' move while an order is
+      // open, but a direct call to this helper skipped it. Refuse
+      // the same moves here. The order flows pass { system: true }
+      // (createOrder flips to 'reserved', delivery / release flip
+      // to 'sold', cancel / refund flip back to 'active') — those
+      // are the status moving with the order, not by hand. The
+      // team stays exempt: they fix listings by hand.
+      if (
+        !isOwner &&
+        caller.id === listing.seller_id &&
+        !opts.system &&
+        ["sold", "reserved", "active"].includes(clean.status) &&
+        (await fetchOpenOrderCount(id)) > 0
+      ) {
+        throw new Error("This item has an open order on it — its status moves with the order, not by hand.");
+      }
     } else {
       if (!caller) throw new Error("Sign in first to change a listing.");
       const allowed = await statusMoveAllowedForParticipant(id, caller.id, clean.status);
