@@ -463,7 +463,11 @@ export default function Dispute() {
       </div>
     );
   }
-  const DISPUTABLE_STATUSES = ["paid", "held", "shipped", "delivered"];
+  // (M56) M2: 'paid' is NOT disputable — on a paid order the buyer
+  // only claims a transfer, no money is held yet, and filing would
+  // freeze the order so the transfer could never be confirmed. A
+  // paid order that goes wrong goes to the team by email.
+  const DISPUTABLE_STATUSES = ["held", "shipped", "delivered"];
   if (!DISPUTABLE_STATUSES.includes(order.status)) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-6">
@@ -471,7 +475,9 @@ export default function Dispute() {
         <p className="mt-4 text-sm text-neutral-500">
           {order.status === "reserved"
             ? "This order has not started yet — cancel it from the order page if you no longer want it."
-            : "This order is already closed — email pulsemarketsupport@gmail.com with the order code and the team will look into it."}
+            : order.status === "paid"
+              ? "This order is waiting for the team to confirm your transfer arrived — if something is wrong, email pulsemarketsupport@gmail.com with the order code and the team will look into it."
+              : "This order is already closed — email pulsemarketsupport@gmail.com with the order code and the team will look into it."}
         </p>
         <div className="mt-4">
           <Link to={`/order/${order.id}`}>

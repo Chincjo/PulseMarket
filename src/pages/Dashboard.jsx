@@ -18,6 +18,28 @@ import {
 } from "../lib/listings";
 import { useAuth } from "../lib/auth";
 
+// (M56) L3: the actions below used to await with no ceiling — a
+// hung connection left the button on its busy label for ever (same
+// hang the 15s load timer above already guards for reload). Same
+// 15s ceiling as the other pages; the timer is cleared once the
+// call settles, and the action's own catch shows the plain timeout
+// message.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Network timed out — check your connection and try again.")),
+      ms
+    );
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 export default function Dashboard() {
   const { user } = useAuth();
   const [listings, setListings] = useState([]);
@@ -40,6 +62,9 @@ export default function Dashboard() {
   // their own banner instead.
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState(null);
+  // (M56) L4: whether the ORDERS list failed to load — the empty
+  // state below must not say "No orders yet" when the read failed.
+  const [ordersFailed, setOrdersFailed] = useState(false);
   // busyId is per-render state: two fast taps on different listings
   // both read the old null and both proceed, and the first action's
   // finally clears the second one's busy state. The ref below is
@@ -92,6 +117,10 @@ export default function Dashboard() {
           setOrders(ordersRes.rows || []);
           setHasMoreOrders(ordersRes.rows?.hasMore === true);
         }
+        // (M56) L4: remember the orders failure separately, so the
+        // empty state below can tell "could not load" apart from
+        // "no orders yet" (loadError covers both lists at once).
+        setOrdersFailed(ordersRes.failed === true);
       }
     } catch (err) {
       if (mounted.current) setLoadError(err?.message || "Could not load your listings. Try again.");
@@ -110,7 +139,7 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more orders" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await fetchMyOrdersChecked(user.id, { before: last.created_at });
+      const res = await withTimeout(fetchMyOrdersChecked(user.id, { before: last.created_at }));
       if (mounted.current) {
         if (res.failed) {
           setError("Could not load more orders. Check your connection and try again.");
@@ -143,7 +172,7 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more listings" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await fetchMyListingsChecked(user.id, { before: last.created_at });
+      const res = await withTimeout(fetchMyListingsChecked(user.id, { before: last.created_at }));
       if (mounted.current) {
         if (res.failed) {
           setError("Could not load more listings. Check your connection and try again.");
@@ -205,11 +234,11 @@ export default function Dashboard() {
       // refuses it too.
       if (
         (status === "sold" || status === "reserved") &&
-        (await fetchOpenOrderCount(listing.id)) > 0
+        (await withTimeout(fetchOpenOrderCount(listing.id))) > 0
       ) {
         throw new Error("This item has an open order on it — its status moves with the order, not by hand.");
       }
-      await updateListing(listing.id, { status });
+      await withTimeout(updateListing(listing.id, { status }));
       // Night deep check 2026-12-07: reload() used to run
       // un-awaited here (and in reactivate/remove/duplicate
       // below), so the finally cleared the busy guard while the
@@ -236,7 +265,7 @@ export default function Dashboard() {
     setBusyId(listing.id);
     setError("");
     try {
-      await reactivateListing(listing.id);
+      await withTimeout(reactivateListing(listing.id));
       await reload();
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
@@ -260,7 +289,7 @@ export default function Dashboard() {
     setBusyId(listing.id);
     setError("");
     try {
-      await deleteListing(listing.id);
+      await withTimeout(deleteListing(listing.id));
       await reload();
     } catch (err) {
       setError(err?.message || "Could not delete the listing. Try again.");
@@ -276,7 +305,7 @@ export default function Dashboard() {
     setError("");
     setBusyId(listing.id);
     try {
-      await duplicateListing(listing);
+      await withTimeout(duplicateListing(listing));
       await reload();
     } catch (err) {
       setError(err?.message || "Could not duplicate the listing. Try again.");
@@ -318,7 +347,9 @@ export default function Dashboard() {
         <p className="text-sm text-neutral-500">Loading your orders…</p>
       ) : orders.length === 0 ? (
         <p className="text-sm text-neutral-500">
-          No orders yet — items you buy or sell will show up here, so you can always find them again after checkout.
+          {ordersFailed
+            ? "Could not load your orders — check your connection and try again."
+            : "No orders yet — items you buy or sell will show up here, so you can always find them again after checkout."}
         </p>
       ) : (
         <div className="space-y-2">
@@ -441,7 +472,7 @@ export default function Dashboard() {
                     listing={d}
                     onCancel={() => setEditingId(null)}
                     onSave={async (patch) => {
-                      await updateListing(d.id, patch);
+                      await withTimeout(updateListing(d.id, patch));
                       setEditingId(null);
                       reload();
                     }}

@@ -128,6 +128,74 @@ function Shell() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  // (M56) L11: Google sign-in always lands on "/" — a signed-out
+  // visitor who opened a shared listing/order link lost it. Remember
+  // the deep link while signed out, and go back to it after sign-in.
+  // sessionStorage, not localStorage: it dies with the tab, so a
+  // stale link from an old session can never hijack a later one.
+  // The redirect itself stays "/" (auth.jsx) — Supabase only allows
+  // the configured redirect, so the return happens here, in-app.
+  // (2026-12-12 morning check) The stored link expires after 30
+  // minutes and signing out must not create one: signing out on
+  // /order/<id> made the previous user's page the next sign-in's
+  // destination on a shared phone.
+  const wasSignedInRef = useRef(false);
+  useEffect(() => {
+    if (user) {
+      wasSignedInRef.current = true;
+      return;
+    }
+    if (loading) return;
+    if (wasSignedInRef.current) {
+      wasSignedInRef.current = false;
+      try {
+        sessionStorage.removeItem("pm-return-to");
+      } catch {
+        // Storage unavailable — nothing to clear.
+      }
+      return;
+    }
+    if (
+      location.pathname === "/" ||
+      location.pathname === "/signin" ||
+      location.pathname === "/verify"
+    ) {
+      return;
+    }
+    try {
+      sessionStorage.setItem(
+        "pm-return-to",
+        JSON.stringify({ path: location.pathname + location.search, at: Date.now() })
+      );
+    } catch {
+      // Storage unavailable — the link is simply lost, as before.
+    }
+  }, [user, loading, location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!user || loading) return;
+    let dest = null;
+    try {
+      const raw = sessionStorage.getItem("pm-return-to");
+      sessionStorage.removeItem("pm-return-to");
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && Date.now() - parsed.at < 30 * 60 * 1000) dest = parsed.path;
+    } catch {
+      dest = null;
+    }
+    if (
+      dest &&
+      dest.startsWith("/") &&
+      !dest.startsWith("//") &&
+      dest !== location.pathname + location.search
+    ) {
+      navigate(dest, { replace: true });
+    }
+    // Runs once per sign-in: the stored link is removed on first
+    // use, so later navigations are no-ops.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, loading]);
+
   useEffect(() => {
     applyAppearance(getSettings());
   }, []);
@@ -230,7 +298,12 @@ function Shell() {
           // storage, same as the push-up path below; the signer
           // re-submits through Verify.
           const local = getVerification();
-          if (local && local.userId !== user.id) {
+          if (!local || local.userId !== user.id) {
+            // (2026-12-12 morning check) Also when there is NO
+            // device copy: the in-memory record may be the
+            // previous signer's (sign-out clears storage, not
+            // state), and it opened the full app for the next
+            // signer on a shared phone.
             saveVerification(null);
             setVerification(null);
           }
@@ -322,10 +395,11 @@ function Shell() {
           // localStorage). The old code only cleared the timeout
           // flag and left the copy in state, so the full app stayed
           // open. Clear it before clearing the timeout flag.
-          if (local) {
-            saveVerification(null);
-            setVerification(null);
-          }
+          // (2026-12-12 morning check) Clear state even with no
+          // device copy — it may hold the previous signer's
+          // record from before sign-out.
+          saveVerification(null);
+          setVerification(null);
           // No server row and no device copy: the check has answered
           // — this student is unverified. Clear the timeout flag so
           // a slow check does not leave them stuck on the retry
@@ -599,6 +673,7 @@ function Shell() {
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Routes>
+            <Route path="/signin" element={<SignIn />} />
             <Route path="*" element={<Verify onVerified={setVerification} />} />
           </Routes>
         </main>
@@ -636,7 +711,11 @@ function Shell() {
     return (
       <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Verify onVerified={setVerification} initialVerification={verification} />
+          {location.pathname === "/signin" ? (
+            <SignIn />
+          ) : (
+            <Verify onVerified={setVerification} initialVerification={verification} />
+          )}
         </main>
       </div>
     );
@@ -677,7 +756,7 @@ function Shell() {
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
           <Route path="/sell" element={<Sell verification={verification} />} />
-          <Route path="/listing/:id" element={<ListingDetail />} />
+          <Route path="/listing/:id" element={<ListingDetail key={location.pathname} />} />
           <Route path="/chat" element={<Chat verification={verification} />} />
           {/* key remounts the thread when the chat changes, so the
               old thread's draft, messages, offer and pickup state can
@@ -685,20 +764,26 @@ function Shell() {
               could otherwise be sent to chat B. Without the key the
               component stayed mounted and only the effect re-ran. */}
           <Route path="/chat/:id" element={<ChatThread key={location.pathname} verification={verification} />} />
-          <Route path="/checkout/:listingId" element={<Checkout />} />
-          <Route path="/order/:id" element={<OrderDetail />} />
-          <Route path="/handoff/:orderId" element={<Handoff />} />
-          <Route path="/tracking/:orderId" element={<Tracking />} />
+          <Route path="/checkout/:listingId" element={<Checkout key={location.pathname} />} />
+          <Route path="/order/:id" element={<OrderDetail key={location.pathname} />} />
+          <Route path="/handoff/:orderId" element={<Handoff key={location.pathname} />} />
+          <Route path="/tracking/:orderId" element={<Tracking key={location.pathname} />} />
           <Route path="/evidence" element={<EvidenceLocker />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/invite" element={<Invite />} />
-          <Route path="/dispute/:orderId" element={<Dispute />} />
+          <Route path="/dispute/:orderId" element={<Dispute key={location.pathname} />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/wallet" element={<Wallet />} />
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
           <Route path="/settings" element={<Settings applyAppearance={applyAppearance} />} />
           <Route path="/verify" element={<Verify onVerified={setVerification} />} />
+          {/* (2026-12-12 morning check) A password-reset link
+              creates a recovery session, so the student is
+              signed in when they land — /signin must exist in
+              the full app or the new-password form is
+              unreachable and the reset dead-ends. */}
+          <Route path="/signin" element={<SignIn />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
 
@@ -733,7 +818,12 @@ function Shell() {
         graceUi.row === null &&
         graceUi.offer &&
         isGraceOfferLive(graceUi.offer) &&
-        graceClosed && (
+        graceClosed &&
+        // (M56) M6: hidden on /sell — the ball (fixed bottom-20
+        // right-4) sat on top of the Sell Publish button (the Sell
+        // action bar is fixed bottom-16, full width). The bar
+        // itself never moves.
+        location.pathname !== "/sell" && (
           <GraceBall
             offerRow={graceUi.offer}
             onOpen={() => {
@@ -752,7 +842,12 @@ function Shell() {
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
           })
         }
-        className={`to-top${scrolled ? " show" : ""}`}
+        className={`to-top${scrolled && location.pathname !== "/sell" ? " show" : ""}`}
+        style={
+          graceUi.loaded && graceUi.row === null && graceUi.offer && isGraceOfferLive(graceUi.offer) && graceClosed
+            ? { bottom: "10rem" }
+            : undefined
+        }
       >
         ↑
       </button>

@@ -542,7 +542,13 @@ export default function Checkout() {
       // conversation on EVERY reserve now, and refuse the tap
       // whenever the deal or its terms moved, after refreshing
       // the screen so the buyer sees the true total first.
-      const freshRes = await fetchListingChecked(listingId);
+      // (M56) pages M2: the re-read and the order itself used to
+      // await with no ceiling — a hung connection left the buyer on
+      // "Reserving…" for ever, with no way to tell whether the money
+      // moved. Same 15s ceiling as the rest of this page; on a
+      // timeout the buyer retries, and the one-open-order index
+      // keeps a retry from double-reserving the item.
+      const freshRes = await withTimeout(fetchListingChecked(listingId));
       if (freshRes.failed) {
         throw new Error("Could not check the price — check your connection and try again.");
       }
@@ -565,6 +571,11 @@ export default function Checkout() {
       } catch {
         throw new Error("Could not check your agreed price — check your connection and try again.");
       }
+      // (2026-12-12 morning check) Adopt the fresh conversation
+      // id: a deal created after page load left conversationId
+      // null, and the retry took createOrder's unverified-price
+      // branch instead of re-reading the deal.
+      if (freshConv?.id && freshConv.id !== conversationId) setConversationId(freshConv.id);
       const freshTerms = liveAgreedTerms(freshConv?.agreed_terms);
       const freshLive = agreedPriceLive(freshConv?.agreed_price, freshConv?.agreed_terms);
       const freshAgreed = freshLive ? Number(freshConv.agreed_price) : null;
@@ -629,7 +640,7 @@ export default function Checkout() {
           );
         }
       }
-      const order = await createOrder({
+      const createPromise = createOrder({
         listing,
         buyerId: user.id,
         paymentMethod,
@@ -647,12 +658,32 @@ export default function Checkout() {
         buyerCountry,
         shipToCountry: deliveryMethod === "shipping" ? buyerCountry : null,
         agreedPrice: effectivePrice !== null && effectivePrice < listing.price ? effectivePrice : null,
-        conversationId,
+        conversationId: freshConv?.id || conversationId,
       });
+      let order;
+      try {
+        order = await withTimeout(createPromise);
+      } catch (err) {
+        if (err?.message === "Timed out") {
+          // (2026-12-12 morning check) The insert may still land
+          // server-side. Keep Reserve locked until it settles —
+          // freeing it let a retry race the orphan and tell the
+          // buyer someone else took their own reservation.
+          setError("This is taking longer than usual — your reservation may still go through. Wait a moment; if it lands you will be taken to your order. Do not tap Reserve again.");
+          createPromise
+            .then((landed) => navigate(`/order/${landed.id}`))
+            .catch(() => {
+              reservingRef.current = false;
+              setReserving(false);
+              setError("The reservation did not go through — check your connection and try again.");
+            });
+          return;
+        }
+        throw err;
+      }
       navigate(`/order/${order.id}`);
     } catch (err) {
       setError(err?.message || "Could not reserve this item. Please try again.");
-    } finally {
       reservingRef.current = false;
       setReserving(false);
     }
@@ -937,7 +968,7 @@ export default function Checkout() {
           </div>
           {zone?.teamConfirmed ? (
             <p className="text-xs text-neutral-500">
-              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will tell you the shipping fee to add after.
+              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will confirm the shipping fee and tell you the extra amount to top up before the parcel is booked.
             </p>
           ) : null}
           <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">

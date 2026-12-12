@@ -38,6 +38,9 @@ export default function Chat({ verification }) {
   // note shows only there — never for a buyer, never while the
   // seller is still approved.
   const [unverifiedSellerIds, setUnverifiedSellerIds] = useState({});
+  // (M56) L5: the same warning for the seller's side — a buyer who
+  // is no longer verified. The check below only covered sellers.
+  const [unverifiedBuyerIds, setUnverifiedBuyerIds] = useState({});
   // Poll guard: one load at a time, and none while the tab is hidden —
   // a slow fetch used to stack overlapping 20s polls.
   const loadRunning = useRef(false);
@@ -191,6 +194,28 @@ export default function Chat({ verification }) {
         } else if (!cancelled) {
           setUnverifiedSellerIds({});
         }
+        // (M56) L5: the same batch check for the buyers in the
+        // seller-side conversations — a seller was never warned
+        // when their buyer was no longer verified.
+        const buyerIds = [...new Set(
+          rows.filter((c) => c.seller_id === user.id && c.buyer_id).map((c) => c.buyer_id)
+        )];
+        if (buyerIds.length > 0) {
+          try {
+            const verified = await fetchParticipantsVerified(buyerIds);
+            if (!cancelled) {
+              const bad = {};
+              for (const id of buyerIds) {
+                if (id in verified && verified[id] !== true) bad[id] = true;
+              }
+              setUnverifiedBuyerIds(bad);
+            }
+          } catch {
+            // Secondary check failed — leave the note off, keep chats.
+          }
+        } else if (!cancelled) {
+          setUnverifiedBuyerIds({});
+        }
       } catch {
         if (!cancelled) {
           // Morning deep check 2026-12-01 (M4): a failed poll must
@@ -329,6 +354,13 @@ export default function Chat({ verification }) {
                       {isBuyer && unverifiedSellerIds[c.seller_id] ? (
                         <p className="mt-1 text-sm font-semibold text-neutral-500">
                           This seller is no longer verified
+                        </p>
+                      ) : null}
+                      {/* (M56) L5: seller-side mirror — the buyer is
+                          no longer verified. */}
+                      {!isBuyer && unverifiedBuyerIds[c.buyer_id] ? (
+                        <p className="mt-1 text-sm font-semibold text-neutral-500">
+                          This buyer is no longer verified
                         </p>
                       ) : null}
                       <p className="mt-1 truncate text-sm text-neutral-500">{preview}</p>

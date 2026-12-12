@@ -24,6 +24,7 @@ export default function Invite() {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
   const [error, setError] = useState("");
+  const [copyError, setCopyError] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -139,7 +140,7 @@ export default function Invite() {
   const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely`;
 
   async function copyCode() {
-    setError("");
+    setCopyError("");
     setCopied(false);
     try {
       if (navigator.clipboard?.writeText) {
@@ -154,7 +155,7 @@ export default function Invite() {
       }
       setCopied(true);
     } catch {
-      setError("Could not copy — long-press the code to copy it by hand.");
+      setCopyError("Could not copy — long-press the code to copy it by hand.");
     }
   }
 
@@ -197,9 +198,9 @@ export default function Invite() {
             {shared ? "Shared ✓" : "Share invite"}
           </GhostButton>
         </div>
-        {error && (
+        {copyError && (
           <p className="mx-auto mt-3 max-w-md rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error}
+            {copyError}
           </p>
         )}
       </section>

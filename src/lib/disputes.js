@@ -290,9 +290,16 @@ export async function fileDispute(orderId, { category, explanation, email, agree
   // could never even be cancelled. On a released / refunded /
   // cancelled order the money has already moved (or never moved), so
   // freezing achieves nothing; those go to the team by email.
-  if (!["paid", "held", "shipped", "delivered"].includes(order.status)) {
+  // (M56) M2: 'paid' is excluded too — the buyer has only claimed a
+  // transfer, no money is held yet, and freezing the order would
+  // stop the transfer ever being confirmed (confirmReceipt refuses
+  // frozen orders). A paid order that goes wrong goes by email.
+  if (!["held", "shipped", "delivered"].includes(order.status)) {
     if (order.status === "reserved") {
       throw new Error("This order has not started yet — cancel it from the order page if you no longer want it.");
+    }
+    if (order.status === "paid") {
+      throw new Error("This order is waiting for the team to confirm your transfer arrived — email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
     }
     throw new Error("This order is already closed — email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
   }
@@ -805,12 +812,16 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
   async function hasResolutionNotice(orderId, ticketId) {
     if (!supabase) return false;
     try {
+      // (M56) lib M2: the match used to be `%PM-TKT-1%`, which also
+      // matches PM-TKT-12 — a resolve of ticket 12 was skipped as
+      // "already notified" because ticket 1 had been. Match the
+      // exact marker sentence the resolve writes below.
       const { data } = await supabase
         .from("security_log")
         .select("id")
         .eq("order_id", orderId)
         .eq("action", "dispute_resolved_notified")
-        .like("detail", `%${ticketId}%`)
+        .like("detail", `%Dispute ${ticketId} resolved — resolution notices sent.%`)
         .limit(1);
       return (data || []).length > 0;
     } catch {
@@ -829,7 +840,7 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
     // stands.
     if (!current.resolution_outcome) {
       try {
-        await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId);
+        await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
       } catch {
         // Fill lost — the resolve itself already stands.
       }
@@ -935,7 +946,7 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
         // rewrites a recorded one. Best effort, same as above.
         if (!again.resolution_outcome) {
           try {
-            await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId);
+            await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
           } catch {
             // Fill lost — the resolve itself already stands.
           }
@@ -1126,20 +1137,35 @@ export async function fetchFrozenOrders() {
 // ---------------------------------------------------------------------------
 
 // Pure split: throws on a bad cost or discount instead of guessing.
+// (M56) L7: a blank or non-numeric cost used to become a ₦0 free
+// return — Number("") and Number("abc") are both 0 via `|| 0` —
+// so a mistyped cost filed a free return. Refuse it instead.
 export function computeReturnSplit(cost, gigDiscount = 0) {
-  const c = Math.floor(Number(cost) || 0);
-  const d = Math.floor(Number(gigDiscount) || 0);
+  if (String(cost ?? "").trim() === "" || Number.isNaN(Number(cost))) {
+    throw new Error("Enter the return shipping cost first.");
+  }
+  if (String(gigDiscount ?? "").trim() === "" || Number.isNaN(Number(gigDiscount))) {
+    throw new Error("Enter the GIG discount — 0 if there is none.");
+  }
+  const c = Math.floor(Number(cost));
+  const d = Math.floor(Number(gigDiscount));
   // Night deep check 2026-12-09: a genuinely free return (GIG
   // waived it, or the seller hand-delivers it) could not be
   // recorded — cost had to be over 0 and the discount under it.
   // Cost 0 with discount 0 is a real split: both shares 0.
+  // Morning deep check 2026-12-11: a FULLY discounted return
+  // (discount == cost, net 0) still could not be recorded — the
+  // check refused d >= c even though the database (M54 §7/§8)
+  // already allows discount == cost and books a net-0 return
+  // with two ₦0 shares. Only a discount ABOVE the cost is
+  // impossible.
   if (c === 0) {
     if (d !== 0) throw new Error("A free return has no GIG discount — leave the discount at 0.");
     return { cost: 0, gigDiscount: 0, net: 0, buyerShare: 0, sellerShare: 0 };
   }
   if (c < 0) throw new Error("Enter the return shipping cost first.");
   if (d < 0) throw new Error("The GIG discount cannot be below 0.");
-  if (d >= c) throw new Error("The GIG discount cannot be more than the whole cost.");
+  if (d > c) throw new Error("The GIG discount cannot be more than the whole cost.");
   const net = c - d;
   const buyerShare = Math.floor(net / 2);
   return { cost: c, gigDiscount: d, net, buyerShare, sellerShare: net - buyerShare };
@@ -1153,7 +1179,9 @@ export async function recordReturnShipping(orderId, { cost, gigDiscount = 0, dis
   // cost/shares under paid stamps — the record then claimed a
   // share was paid at an amount that was never paid. Refuse any
   // edit once the return is booked or either share is marked paid.
-  const existing = await fetchReturnShipping(orderId);
+  // (M56) lib M3: the checked read — the plain read swallows a
+  // failed read as null, which skipped this guard entirely.
+  const existing = await fetchReturnShippingChecked(orderId);
   if (existing) {
     if (existing.booked_at) throw new Error("This return is already booked — the split can no longer be changed.");
     if (existing.buyer_paid_at || existing.seller_paid_at) {
@@ -1166,7 +1194,9 @@ export async function recordReturnShipping(orderId, { cost, gigDiscount = 0, dis
     .upsert(
       {
         order_id: orderId,
-        dispute_id: disputeId,
+        // (2026-12-12 morning check) A re-save without an id used
+        // to erase the dispute link; keep the recorded one.
+        dispute_id: disputeId ?? existing?.dispute_id ?? null,
         cost: split.cost,
         gig_discount: split.gigDiscount,
         buyer_share: split.buyerShare,
@@ -1199,6 +1229,23 @@ export async function fetchReturnShipping(orderId) {
     dbError(error, "fetch return shipping");
     return null;
   }
+  return data;
+}
+
+// Checked version of fetchReturnShipping — a failed read THROWS
+// instead of returning null, so a caller that guards on the row
+// cannot mistake "could not read" for "no row yet".
+// (M56) lib M3: recordReturnShipping's booked/paid guard used the
+// plain read — a failed read returned null, the guard was skipped,
+// and the upsert rewrote a booked or paid split.
+export async function fetchReturnShippingChecked(orderId) {
+  if (!supabase || !orderId) return null;
+  const { data, error } = await supabase
+    .from("return_shipping")
+    .select("*")
+    .eq("order_id", orderId)
+    .maybeSingle();
+  if (error) throw error;
   return data;
 }
 
@@ -1253,8 +1300,13 @@ export async function markReturnBooked(orderId, bookingRef) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
   await requireOwner();
-  const ref = String(bookingRef || "").trim().slice(0, 120);
+  const ref = String(bookingRef || "").trim();
   if (!ref) throw new Error("Enter the booking reference before booking the return.");
+  // (M56) L8: the ref used to be slice(0, 120)'d silently — a
+  // pasted ref lost its tail with no warning. Refuse an overlong
+  // ref instead; the Admin input already caps at 120, so this only
+  // bites a direct call.
+  if (ref.length > 120) throw new Error("The booking reference is too long — keep it under 120 characters.");
   const row = await fetchReturnShipping(orderId);
   if (!row) throw new Error("Save the return shipping split first.");
   if (row.booked_at) throw new Error("This return is already booked.");
@@ -1287,18 +1339,37 @@ export async function markReturnBooked(orderId, bookingRef) {
 // payout after this release.
 // ---------------------------------------------------------------------------
 
+const partialReleaseInFlight = new Set();
 export async function partialReleaseToSeller(orderId, amount, reason = "") {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
-  await requireOwner();
-  const n = Math.floor(Number(amount) || 0);
+  // (2026-12-12 morning check) No double-submit protection: a
+  // double-tap or retry sent the partial twice (the RPC caps
+  // only the cumulative amount owed). One in flight per order.
+  if (partialReleaseInFlight.has(orderId)) {
+    throw new Error("A partial release for this order is already running — wait for it to finish.");
+  }
+  const raw = String(amount ?? "").trim();
+  if (!/^\d+$/.test(raw)) {
+    throw new Error("Enter a whole amount over 0 to send to the seller.");
+  }
+  const n = Number(raw);
   if (n <= 0) throw new Error("Enter an amount over 0 to send to the seller.");
-  const cleanReason = String(reason || "").trim().slice(0, 280);
-  const { data, error } = await supabase.rpc("partial_release_order", {
-    p_order_id: orderId,
-    p_amount: n,
-    p_reason: cleanReason || null,
-  });
-  if (error) throw error;
-  return data;
+  const cleanReason = String(reason || "").trim();
+  if (cleanReason.length > 280) {
+    throw new Error("Keep the reason under 280 characters.");
+  }
+  partialReleaseInFlight.add(orderId);
+  try {
+    await requireOwner();
+    const { data, error } = await supabase.rpc("partial_release_order", {
+      p_order_id: orderId,
+      p_amount: n,
+      p_reason: cleanReason || null,
+    });
+    if (error) throw error;
+    return data;
+  } finally {
+    partialReleaseInFlight.delete(orderId);
+  }
 }

@@ -1529,6 +1529,22 @@ begin
       ) then
         raise exception 'A partial release to the seller needs its held leg first.';
       end if;
+      -- (M54) H1: the two legs must be equal and opposite — the
+      -- old check capped each leg separately, so a held leg of
+      -- -1000 with an available leg of +600 passed, and the 400
+      -- difference could be released twice (once here, once in
+      -- the later full release, which prices the remainder off
+      -- the available sum only). The available leg must pay
+      -- exactly what the held legs took, less what the
+      -- available legs already paid. Both sums are read before
+      -- this insert (the order row is locked at the top of this
+      -- function, so two concurrent legs queue here).
+      select coalesce(sum(amount), 0) into v_held_sum
+        from public.wallet_ledger
+        where order_id = NEW.order_id and kind = 'partial_release' and bucket = 'held';
+      if NEW.amount <> -v_held_sum - v_partial then
+        raise exception 'A partial release to the seller must pay exactly what its held leg took, less any partial release already paid.';
+      end if;
     else
       raise exception 'A partial release moves money between held and available only.';
     end if;
@@ -1693,6 +1709,20 @@ begin
     NEW.starts_at := now();
     NEW.ends_at := now() + interval '3 days';
   end if;
+  -- (M54) M1: the 'week' box has no branch above, so a caller
+  -- could insert a grace row with starts_at / ends_at /
+  -- qualifying_order_id already set and skip the activation gate
+  -- entirely (pm_grace_activate_week only starts a week whose
+  -- starts_at is null, on a step into 'paid' of a ₦15,000+
+  -- order). Force the week to start empty, and null the
+  -- qualifying order for every box — it is only ever set by
+  -- pm_grace_activate_week (an orders trigger, not this
+  -- insert-only trigger), never by the pick itself.
+  if NEW.box = 'week' then
+    NEW.starts_at := null;
+    NEW.ends_at := null;
+  end if;
+  NEW.qualifying_order_id := null;
   return NEW;
 end;
 $$;
@@ -3326,8 +3356,13 @@ grant execute on function public.pm_evidence_object_readable(text) to authentica
 -- ===========================================================================
 -- §13) M54 §13 — pm_validate_listing_update(), carried forward from
 --   supabase/milestone-54.sql §13 (the latest definition), verbatim.
---   The companion bump_listing_view() is carried from milestone-20.sql,
---   verbatim.
+--   The companion bump_listing_view() is carried from M54 §13 (the
+--   LIVE text: owner views never count, plus the view_bump flag).
+--   (Patched 2026-12-12 morning deep check: the first build carried
+--   the old milestone-20 version — no flag, no owner exclusion —
+--   which would have refused every view bump. §2/§3/§15 likewise
+--   restored verbatim from M54 (N1/N2/N4); M56 carries the same
+--   text in §2/§3/§13/§14, so M56 still runs cleanly after.)
 -- ===========================================================================
 create or replace function public.pm_validate_listing_update()
 returns trigger
@@ -3631,26 +3666,36 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_seller uuid;
 begin
-  if auth.uid() is null then
-    raise exception 'Sign in first.';
-  end if;
   if p_listing_id is null then
     raise exception 'A view needs a listing.';
   end if;
-  if not exists (select 1 from public.listings where id = p_listing_id) then
-    raise exception 'That listing does not exist.';
+  if auth.uid() is null then
+    raise exception 'Sign in to view a listing.';
   end if;
-  -- One counted view per user per listing per day. ON CONFLICT DO
-  -- NOTHING leaves FOUND false when the row already exists, so the
-  -- bump below runs exactly once per day per viewer.
+  select seller_id into v_seller
+  from public.listings
+  where id = p_listing_id;
+  if not found then
+    raise exception 'Listing not found.';
+  end if;
+  -- The owner's own views never count.
+  if v_seller = auth.uid() then
+    return;
+  end if;
   insert into public.listing_views (listing_id, user_id, viewed_on)
   values (p_listing_id, auth.uid(), current_date)
   on conflict (listing_id, user_id, viewed_on) do nothing;
   if found then
+    -- (M54) L10: tell pm_validate_listing_update() this bump comes
+    -- from the RPC, not from a direct API update. Transaction-
+    -- local, dies with the transaction, cannot be set via the API.
+    perform set_config('pulsemarket.view_bump', 'true', true);
     update public.listings
-      set views = views + 1
-      where id = p_listing_id;
+    set views = views + 1
+    where id = p_listing_id;
   end if;
 end;
 $$;
@@ -3898,6 +3943,17 @@ begin
   if NEW.time !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
     raise exception 'Pickup time must look like HH:MM.';
   end if;
+  -- (M54) The date check above is only the DAY: at 15:00 a meetup
+  -- could still be scheduled for today at 08:00 when the device
+  -- clock is slow (the app checks this on the device clock,
+  -- schedulePickup in chat.js). The server clock decides here.
+  -- The entered time is read as UTC (the table stores text, no
+  -- zone), so for a WAT user this is up to 1 hour lenient — a
+  -- meetup less than an hour in the past can still pass; the
+  -- app-side check is the precise one.
+  if (NEW.date::date + NEW.time::time) <= now() then
+    raise exception 'That time has already passed today — pick a later time or another day.';
+  end if;
   return NEW;
 end;
 $$;
@@ -3995,6 +4051,17 @@ begin
   end if;
   if NEW.time !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
     raise exception 'Pickup time must look like HH:MM.';
+  end if;
+  -- (M54) The date check above is only the DAY: at 15:00 a meetup
+  -- could still be scheduled for today at 08:00 when the device
+  -- clock is slow (the app checks this on the device clock,
+  -- schedulePickup in chat.js). The server clock decides here.
+  -- The entered time is read as UTC (the table stores text, no
+  -- zone), so for a WAT user this is up to 1 hour lenient — a
+  -- meetup less than an hour in the past can still pass; the
+  -- app-side check is the precise one.
+  if (NEW.date::date + NEW.time::time) <= now() then
+    raise exception 'That time has already passed today — pick a later time or another day.';
   end if;
   return NEW;
 end;

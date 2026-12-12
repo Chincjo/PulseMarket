@@ -272,8 +272,8 @@ export default function Home({ user, verification }) {
           <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
             <p className="text-sm font-bold">3. Released</p>
             <p className="mt-1 text-sm text-neutral-500">
-              Money releases to the seller after approval — or automatically
-              after 48 hours.
+              Money releases to the seller after the buyer confirms delivery — or automatically
+              48 hours after delivery.
             </p>
           </div>
         </div>

@@ -96,7 +96,11 @@ export default function SignIn() {
     // sign-in form. Recovery is detected by the PASSWORD_RECOVERY
     // event above (fired once the client exchanges the code) or by
     // an explicit type=recovery on the link itself.
-    if (hash.includes("type=recovery") || params.get("type") === "recovery") {
+    if (
+      hash.includes("type=recovery") ||
+      params.get("type") === "recovery" ||
+      sessionStorage.getItem("pm-recovery") === "1"
+    ) {
       setRecoveryMode(true);
     }
     return () => {
@@ -133,6 +137,7 @@ export default function SignIn() {
     try {
       const { error: updateError } = await withTimeout(supabase.auth.updateUser({ password: newPassword }));
       if (updateError) throw updateError;
+      sessionStorage.removeItem("pm-recovery");
       navigate("/");
     } catch (err) {
       setError(friendlyError(err));

@@ -182,6 +182,56 @@ export async function partialReleased(orderId) {
   return partialAlreadyReleased(orderId);
 }
 
+// Morning deep check 2026-12-11 (M55 M2): the team confirms the
+// real shipping fee for an international order (no fee shown at
+// checkout) or a domestic "far" estimate — and the order total
+// grows by the fee, so the buyer tops up the difference before
+// the team confirms the transfer. Before this, the fee could not
+// be booked anywhere: shipping_fee is set once at insert and
+// confirmReceipt refuses any amount above the order total, so the
+// extra sat off-ledger. Team-only; the server (RPC
+// set_confirmed_shipping_fee) re-checks the status and the
+// arithmetic — this is only the plain-English front gate. Returns
+// the new order total.
+export async function setConfirmedShippingFee(orderId, fee, user) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (!orderId) throw new Error("Missing order.");
+  if (!isOwner(user)) {
+    throw new Error("Only the PulseMarket team can set the shipping fee.");
+  }
+  const rawFee = String(fee ?? "").trim();
+  if (!/^\d+$/.test(rawFee)) throw new Error("Enter a whole shipping fee over 0.");
+  const n = Number(rawFee);
+  if (n <= 0) throw new Error("Enter a shipping fee over 0.");
+  if (n > 100000) {
+    throw new Error("That shipping fee looks too high — check the amount and try again.");
+  }
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
+  if (!order) throw new Error("Order not found.");
+  if (order.delivery_method !== "shipping") {
+    throw new Error("Only shipping orders have a shipping fee to confirm.");
+  }
+  if (order.payment_method === "cash") {
+    throw new Error("Cash orders are settled face to face — there is no shipping fee to confirm.");
+  }
+  if (!["reserved", "paid"].includes(order.status)) {
+    throw new Error("The shipping fee can only be set before the money is held — this order is already past that.");
+  }
+  if (order.frozen) {
+    throw new Error("This order is frozen — a dispute is open. Resolve it first.");
+  }
+  if (n === (order.shipping_fee || 0)) {
+    throw new Error("That is already the shipping fee on this order.");
+  }
+  const { data, error } = await supabase.rpc("set_confirmed_shipping_fee", {
+    p_order_id: orderId,
+    p_fee: n,
+  });
+  if (error) throw error;
+  return data;
+}
+
 // Has a money move of this kind already been written for the order?
 // The database also enforces it (one-per-order unique indexes in
 // supabase/milestone-14.sql), but checking first gives the buyer a
@@ -269,6 +319,15 @@ async function currentUserId() {
   if (!supabase) return null;
   const { data } = await supabase.auth.getUser();
   return data?.user?.id || null;
+}
+
+// (M56) L19: the .or() filters below are built by string
+// interpolation, so the id must be a plain UUID first — a value
+// containing ',' or ')' would rewrite the filter. Supabase auth ids
+// are always UUIDs; anything else is refused, never sent.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(v) {
+  return typeof v === "string" && UUID_RE.test(v);
 }
 
 // The delivery PIN belongs to the buyer only (they share it with the
@@ -699,6 +758,18 @@ export async function createOrder({
     ) {
       throw new Error("This item was just reserved by someone else — try another item.");
     }
+    // (M56) L18: the fee retry above can still lose (the retry
+    // fails the same way, or the grace state changed between the
+    // two attempts) — never surface the raw trigger text
+    // ('The fees on this order do not match the PulseMarket fee
+    // rules.') to the buyer; say the total changed and to reload.
+    if (
+      String(error.message || "").includes(
+        "The fees on this order do not match the PulseMarket fee rules."
+      )
+    ) {
+      throw new Error("The total changed while you were checking out — reload to see the updated total and try again.");
+    }
     throw error;
   }
 
@@ -778,7 +849,7 @@ export async function fetchOrderChecked(id) {
 // only the newest 200. The returned array carries `hasMore`
 // (true when a full page came back, so another page may exist).
 export async function fetchMyOrders(userId, { before } = {}) {
-  if (!supabase || !userId) return [];
+  if (!supabase || !userId || !isUuid(userId)) return [];
   let query = supabase
     .from("orders")
     .select("*")
@@ -805,7 +876,7 @@ export async function fetchMyOrders(userId, { before } = {}) {
 // plain version returns [] on error). Same shape as
 // fetchNotificationsChecked.
 export async function fetchMyOrdersChecked(userId, { before } = {}) {
-  if (!supabase || !userId) return { rows: [], failed: true };
+  if (!supabase || !userId || !isUuid(userId)) return { rows: [], failed: true };
   let query = supabase
     .from("orders")
     .select("*")
@@ -832,7 +903,7 @@ export async function fetchMyOrdersChecked(userId, { before } = {}) {
 // such cap problem: only these orders can ever produce a card, so
 // 200 of them is far more than any student will have at once.
 export async function fetchAttentionOrdersChecked(userId) {
-  if (!supabase || !userId) return { rows: [], failed: true };
+  if (!supabase || !userId || !isUuid(userId)) return { rows: [], failed: true };
   const { data, error } = await supabase
     .from("orders")
     .select("*")
@@ -847,22 +918,6 @@ export async function fetchAttentionOrdersChecked(userId) {
   }
   const rows = (data || []).map((o) => withoutPin(o, userId));
   return { rows, failed: false };
-}
-
-export async function fetchOrdersForListing(listingId) {
-  if (!supabase || !listingId) return [];
-  const { data, error } = await supabase
-    .from("orders")
-    .select("*")
-    .eq("listing_id", listingId)
-    .order("created_at", { ascending: false })
-    .limit(100);
-  if (error) {
-    dbError(error, "fetch orders for listing");
-    return [];
-  }
-  const viewerId = await currentUserId();
-  return (data || []).map((o) => withoutPin(o, viewerId));
 }
 
 // ---------------------------------------------------------------------------
@@ -1411,13 +1466,19 @@ export async function confirmDelivery(orderId, userId, pin) {
     if (!order.delivery_pin) {
       throw new Error("This order has no delivery PIN yet — the seller has not submitted shipping proof.");
     }
-    if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
-      throw new Error("Enter the 6-digit delivery PIN from the Tracking page — delivery cannot be confirmed without it.");
-    }
   }
   await requireUnboxingEvidence(order);
   const alreadyHeld = await recheckBeforeFlip();
   if (alreadyHeld) return alreadyHeld;
+  // (M56) M1: the PIN is checked LAST, right before the flip — a
+  // buyer who typed it wrong is only refused once delivery could
+  // otherwise confirm (unboxing evidence present, order not
+  // already delivered by another tap).
+  if (order.delivery_method === "shipping") {
+    if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
+      throw new Error("Enter the 6-digit delivery PIN from the Tracking page — delivery cannot be confirmed without it.");
+    }
+  }
   // Morning deep check 2026-12-05: the seller was never told the
   // buyer confirmed delivery — so they never knew the 48-hour
   // release clock had started. Tell them now. notifyUser never
@@ -2202,6 +2263,10 @@ export async function fetchHeldOrders(user) {
   // PostgREST silently stopped at its 1000-row default and the team
   // saw only the newest 1000 held orders. Page through all of them
   // (same pattern as getBalancesChecked's fallback).
+  // (M56) L2: frozen held orders are excluded — they already have
+  // their own "Frozen orders" section, and the Refund button on
+  // this list always fails on them (refundHeldOrder refuses frozen
+  // orders), so showing it here is a dead button.
   const all = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -2209,6 +2274,7 @@ export async function fetchHeldOrders(user) {
       .from("orders")
       .select("*")
       .eq("status", "held")
+      .eq("frozen", false)
       .order("created_at", { ascending: false })
       // Morning deep check 2026-12-03: tiebreak — same-instant rows
       // need a deterministic order or range paging can skip or

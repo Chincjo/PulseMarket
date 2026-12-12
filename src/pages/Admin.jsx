@@ -33,6 +33,7 @@ import {
   partialReleased,
   reconcileOrder,
   refundHeldOrder,
+  setConfirmedShippingFee,
 } from "../lib/orders";
 import { checkSellerDebtForPayout, formatDebtByCurrency } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
@@ -233,6 +234,7 @@ export default function Admin() {
   const [bookingRef, setBookingRef] = useState("");
   const [partialAmount, setPartialAmount] = useState("");
   const [partialReason, setPartialReason] = useState("");
+  const [shippingFeeAmount, setShippingFeeAmount] = useState("");
   const [partialRemaining, setPartialRemaining] = useState(null);
   const [partialSent, setPartialSent] = useState(0);
   const [sellerFlagged, setSellerFlagged] = useState(null);
@@ -410,6 +412,14 @@ export default function Admin() {
   }, [load]);
 
   async function openDispute(dispute) {
+    // (2026-12-12 morning check) Never switch disputes while a
+    // team action is running: its completion would write the
+    // first dispute's order/notice into the second one's screen,
+    // and the next money tap could act on the wrong order.
+    if (actionRef.current) {
+      setError("Another team action is still running — wait for it to finish before opening another dispute.");
+      return;
+    }
     // A second Review tap while the first is still loading used to
     // let the slower reply win — the detail could show the WRONG
     // order's evidence under this dispute. The token below drops
@@ -429,6 +439,11 @@ export default function Admin() {
     setPartialSent(0);
     setSellerFlagged(null);
     setFlagReason("");
+    // (M56) M4: the booking ref and shipping-fee inputs are NOT
+    // reset here — opening a second dispute kept the first one's
+    // values in the boxes. Cleared on submit only is not enough.
+    setBookingRef("");
+    setShippingFeeAmount("");
     setNotice("");
     setError("");
     setLoadingDispute(true);
@@ -692,7 +707,14 @@ export default function Admin() {
         partialReleaseToSeller(selectedOrder.id, amount, partialReason)
       );
       setPartialRemaining(remaining);
-      setPartialSent((prev) => prev + amount);
+      // Morning deep check 2026-12-11: the sent total was added
+      // optimistically — if the call timed out after landing
+      // server-side, the shown total stayed stale until reload.
+      // Re-read the real total instead (the RPC already refuses
+      // over-remainder amounts, so no double-send follows either
+      // way).
+      const sent = await partialReleased(selectedOrder.id).catch(() => null);
+      if (sent !== null) setPartialSent(sent);
       setPartialAmount("");
       setPartialReason("");
       setNotice(
@@ -700,6 +722,94 @@ export default function Admin() {
       );
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not send part of the held money.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Morning deep check 2026-12-11 (M55 M2): set the confirmed
+  // shipping fee on an international order (no fee shown at
+  // checkout) or a domestic "far" estimate, before the money is
+  // held. The RPC re-prices the total; the buyer is notified to
+  // top up the difference, and the team confirms the NEW total
+  // in confirmReceipt.
+  async function handleSetShippingFee(e) {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    const fee = Math.floor(Number(shippingFeeAmount) || 0);
+    if (fee <= 0) {
+      setError("Enter a shipping fee over 0.");
+      return;
+    }
+    const oldFee = selectedOrder.shipping_fee || 0;
+    if (fee === oldFee) {
+      setError("That is already the shipping fee on this order.");
+      return;
+    }
+    const newTotal = (selectedOrder.total || 0) - oldFee + fee;
+    // (M56) L1: a fee drop used to say the buyer "tops up -₦500",
+    // and there was no sanity check at all — a stray zero could set
+    // a ₦750,000 shipping fee. Over ₦100,000 is almost certainly a
+    // typo (the dearest small-parcel GIG quote is a few thousand).
+    if (fee > 100000) {
+      setError("That shipping fee looks too high — check it and try again.");
+      return;
+    }
+    const diff = fee - oldFee;
+    const topupLine =
+      diff > 0
+        ? `the buyer tops up ${formatMoney(diff, selectedOrder.currency)} before the money is held`
+        : diff < 0
+          ? `the total drops by ${formatMoney(-diff, selectedOrder.currency)} — the buyer is owed that back`
+          : "the total stays the same";
+    if (
+      !window.confirm(
+        `Set the shipping fee for order ${selectedOrder.code} to ${formatMoney(fee, selectedOrder.currency)}? The total becomes ${formatMoney(newTotal, selectedOrder.currency)} — ${topupLine}. This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setNotice("");
+    actionRef.current = `shipfee-${selectedOrder.id}`;
+    setBusyAction(`shipfee-${selectedOrder.id}`);
+    try {
+      const returnedTotal = await withTimeout(
+        setConfirmedShippingFee(selectedOrder.id, fee, user)
+      );
+      // (2026-12-12 morning check) Timed: a hung notice used to
+      // hold every team action until reload, after the fee had
+      // already changed. Wording follows the direction of the
+      // change — a fee drop is money owed back, not a top-up.
+      const toldBuyer = await withTimeout(
+        notifyUser(selectedOrder.buyer_id, {
+          kind: "order",
+          title: "Shipping fee confirmed",
+          body: `The shipping fee for order ${selectedOrder.code} is ${formatMoney(fee, selectedOrder.currency)} — the new total is ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
+          link: `/order/${selectedOrder.id}`,
+          orderId: selectedOrder.id,
+        })
+      ).catch(() => false);
+      setShippingFeeAmount("");
+      const fresh = await withTimeout(fetchOrder(selectedOrder.id)).catch(() => null);
+      if (fresh) setSelectedOrder(fresh);
+      // (M56) M3: the notice used to be sent fire-and-forget and
+      // the team was always told "The buyer was told to top up" —
+      // but a kind-'order' notice is silently dropped when the
+      // buyer turned order notices off. Say plainly when it did
+      // not land, so the team tells them by chat instead.
+      setNotice(
+        toldBuyer
+          ? `Shipping fee set to ${formatMoney(fee, selectedOrder.currency)} — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was told.${diff < 0 ? " Return the difference to the buyer." : ""}`
+          : `Shipping fee set to ${formatMoney(fee, selectedOrder.currency)} — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was NOT told — the notice could not be sent (they may have order notices off). Tell them by chat.${diff < 0 ? " Return the difference to the buyer." : ""}`
+      );
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not set the shipping fee.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -830,18 +940,25 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
+    // (2026-12-12 morning check) Take the guard BEFORE the await
+    // below: it used to be taken after the confirm, so a second
+    // tap during the read stacked a parallel refund flow.
+    actionRef.current = `refund-${order.id}`;
+    setBusyAction(`refund-${order.id}`);
     // Night deep check 2026-12-10: the confirm used item + shipping,
     // but a partial release already paid to the seller comes out of
     // the refund — show what the buyer actually gets back. A failed
     // read blocks the confirm instead of showing a wrong amount.
     let refundTotal;
     try {
-      const partial = await partialReleased(order.id);
+      const partial = await withTimeout(partialReleased(order.id));
       refundTotal = Math.max(
         0,
         (order.item_price || 0) + (order.shipping_fee || 0) - partial
       );
     } catch {
+      actionRef.current = "";
+      setBusyAction("");
       setError("Could not check the money already sent to the seller — try again.");
       return;
     }
@@ -858,12 +975,12 @@ export default function Admin() {
             )}) — the fees stay with PulseMarket — and the listing goes back to active.`
       )
     ) {
+      actionRef.current = "";
+      setBusyAction("");
       return;
     }
     setError("");
     setNotice("");
-    actionRef.current = `refund-${order.id}`;
-    setBusyAction(`refund-${order.id}`);
     try {
       const { note } = await withTimeout(refundHeldOrder(order.id, user));
       setNotice(note || "Order refunded.");
@@ -963,7 +1080,10 @@ export default function Admin() {
     // Signed URLs live for an hour: reuse a cached one only while
     // it is fresh (50 minutes), otherwise mint a new pair — reusing
     // an expired link used to show a broken image with no way to
-    // refresh it except reloading the whole list.
+    // refresh it except reloading the whole list. The cache is
+    // also keyed by the photo paths (night deep check 2026-12-08):
+    // a student who replaced their photos while pending must not
+    // be approved off the old ones, so a path mismatch mints fresh.
     const cached = photoUrls[row.user_id];
     const paths = verificationPhotoPaths(row);
     if (
@@ -1761,7 +1881,7 @@ export default function Admin() {
                           {d.email} · {timeAgo(d.created_at)} · {d.status}
                         </p>
                       </div>
-                      <GhostButton type="button" onClick={() => openDispute(d)}>
+                      <GhostButton type="button" disabled={busyAction !== ""} onClick={() => openDispute(d)}>
                         {selectedId === d.id ? "Open" : "Review"}
                       </GhostButton>
                     </div>
@@ -1891,6 +2011,29 @@ export default function Admin() {
                             </form>
                           ) : null}
                         </div>
+
+                        {/* Morning deep check 2026-12-11 (M55 M2):
+                            international orders show no shipping fee
+                            at checkout and "far" estimates are only
+                            rough — the team sets the confirmed fee
+                            here before the money is held, and the
+                            total grows by the fee so the buyer tops
+                            up the difference. */}
+                        {selectedOrder?.delivery_method === "shipping" && selectedOrder.payment_method !== "cash" && ["reserved", "paid"].includes(selectedOrder.status) && (
+                          <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                            <p className="text-xs font-semibold text-neutral-500">Confirm the shipping fee</p>
+                            <p className="mt-1 text-xs text-neutral-500">
+                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Setting the fee re-prices the total — the buyer is told to top up the difference before the money is held.
+                            </p>
+                            <form onSubmit={handleSetShippingFee} className="mt-2 flex flex-wrap items-end gap-2">
+                              <div>
+                                <label className="text-xs font-semibold text-neutral-500" htmlFor="shipping-fee-amount">Confirmed shipping fee</label>
+                                <input id="shipping-fee-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmount} onChange={(e) => setShippingFeeAmount(e.target.value)} placeholder="7500" />
+                              </div>
+                              <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmount}>Set shipping fee</PrimaryButton>
+                            </form>
+                          </div>
+                        )}
 
                         <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                           <p className="text-xs font-semibold text-neutral-500">Send part of the held money to the seller</p>
@@ -2362,7 +2505,7 @@ export default function Admin() {
                   className={`${inputCls} mt-1`}
                   placeholder="Seller's user ID (from their verification row or an order)"
                   value={debtSellerId}
-                  onChange={(e) => setDebtSellerId(e.target.value)}
+                  onChange={(e) => { setDebtSellerId(e.target.value); setDebtResult(null); }}
                 />
               </label>
               <div>

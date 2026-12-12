@@ -203,12 +203,16 @@ export default function Handoff() {
         // order still `reserved`, before the buyer paid. A code lets
         // the handoff complete with no money held, and the banner
         // then promised a release that had nothing to release. For
-        // held payments the money must be in first (paid/held);
+        // held payments the money must be in first — status 'held'
+        // only (morning deep check 2026-12-11: 'paid' is just the
+        // buyer claiming they transferred, and moneyInForHandoff
+        // in lib/handoff.js already counts 'held' only — the page
+        // disagreed and attempted code creation on 'paid' orders);
         // cash is paid face to face at the handoff, so any
         // non-closed status is fine (ensureSellerCode still refuses
         // closed ones).
         const moneyIn =
-          row.payment_method === "cash" || ["paid", "held"].includes(row.status);
+          row.payment_method === "cash" || ["held"].includes(row.status);
         if (user && row.seller_id === user.id && row.delivery_method === "meetup" && !st?.code && !row.handoff_locked && !row.frozen && moneyIn) {
           const fresh = await createSellerCode(row);
           if (fresh) st = fresh;
@@ -302,7 +306,11 @@ export default function Handoff() {
       // may still have landed server-side — re-read the handoff
       // status before the user can retry, and say so, instead of
       // a bare connection error that invites a double apply.
-      if (err?.message === "Timed out") {
+      // Morning deep check 2026-12-11: this branch was dead — it
+      // checked for "Timed out" but withTimeout rejects with
+      // "Network timed out — …" (Admin fixed the same mismatch
+      // on 2026-12-09; Handoff was missed). Accept both wordings.
+      if (err?.message === "Timed out" || String(err?.message || "").startsWith("Network timed out")) {
         try {
           const st = await withTimeout(getHandoffStatus(orderId));
           setStatus(st);
@@ -607,7 +615,9 @@ export default function Handoff() {
                     )
                     : order.payment_method !== "cash" && order.status === "reserved"
                       ? "The code appears here once the buyer has paid — the handoff cannot start before the money is held."
-                      : "Creating your code…"}
+                      : order.payment_method !== "cash" && order.status === "paid"
+                        ? "The buyer has paid — the code appears here once the team confirms the transfer and the money is held."
+                        : "Creating your code…"}
             </p>
           )}
         </section>

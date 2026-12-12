@@ -520,7 +520,12 @@ export default function ListingDetail() {
   const listingCountry = listing.country || "Nigeria";
   const labels = feeLabels(listingCurrency);
   const cash = feeBreakdown(listing.price, "cash", listingCurrency);
-  const held = feeBreakdown(listing.price, "held", listingCurrency);
+  // (M56) pages L2: the held box used to read the VIEWER's grace —
+  // a seller viewing their own listing (or any viewer with free
+  // days) saw a ₦0 service fee the buyer does not get. Show the
+  // standard fee, as Sell.jsx does; the real total is computed at
+  // checkout with the buyer's own grace state.
+  const held = feeBreakdown(listing.price, "held", listingCurrency, { serviceFeeWaived: false });
   const boosted = isBoosted(listing);
   const meets = (listing.delivery_methods || []).includes("meetup");
   const ships = (listing.delivery_methods || []).includes("shipping");
@@ -660,7 +665,7 @@ export default function ListingDetail() {
         <p className="flex justify-between text-neutral-500">
           <span>
             Service fee{" "}
-            {serviceFeeLabel(listing.price, listingCurrency)}
+            {serviceFeeLabel(listing.price, listingCurrency, { serviceFeeWaived: false })}
           </span>
           <span>{formatMoney(held.serviceFee, listingCurrency)}</span>
         </p>
@@ -674,7 +679,8 @@ export default function ListingDetail() {
         </p>
         <p className="mt-1 text-neutral-500">
           The seller keeps the full {formatMoney(listing.price, listingCurrency)}. Held money
-          releases only after the buyer confirms the item.
+          releases only after the buyer confirms the item. If the buyer is in their free
+          days, the service fee is waived at checkout and the held total is lower.
         </p>
         </div>
       ) : null}

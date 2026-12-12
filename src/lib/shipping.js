@@ -427,7 +427,11 @@ export async function submitShippingProof(
   if (cleanTransportRef.length > 120) {
     throw new Error("Keep the plate / flight number under 120 characters.");
   }
-  const waybill = String(waybillNumber || "").trim();
+  // (2026-12-12 morning check) Normalise before the reuse check
+  // and the save: "abc123" / "ABC 123" / "ABC-123" used to count
+  // as different waybills and ship a second order for a second
+  // advance. One canonical form everywhere.
+  const waybill = String(waybillNumber || "").trim().toUpperCase().replace(/[\s-]+/g, "");
   if (!waybill) {
     throw new Error("Type in the waybill number from the paper waybill.");
   }
@@ -1124,6 +1128,13 @@ export async function confirmDeliveryWithPin(orderId, pin, userId) {
   if (order.buyer_id !== user.id) {
     throw new Error("Only the buyer can confirm delivery with the PIN.");
   }
+  // (M56) lib L9: the PIN is cleared server-side the moment delivery
+  // confirms, so on an already-delivered order the check below threw
+  // "the seller has not submitted shipping proof" — wrong, and it
+  // sent the buyer chasing the seller. Say it is delivered first.
+  if (order.status === "delivered") {
+    throw new Error("This order is already delivered.");
+  }
   if (!order.delivery_pin) {
     throw new Error("This order has no delivery PIN yet — the seller has not submitted shipping proof.");
   }
@@ -1390,11 +1401,22 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       // debt write fails here, the flip below fails loudly with
       // the exact error instead of silently creating money.
       const refundNote = String(existingRefund[0]?.note || "");
-      const refundWasSellerFault = /seller fault/i.test(refundNote)
-        ? true
-        : /buyer fault/i.test(refundNote)
-          ? false
-          : fault === "seller";
+      // (M56) L22: when the note carries neither label, the fault is
+      // UNKNOWN — guessing from this call's argument could record a
+      // debt for a buyer-fault refund (the seller kept the advance
+      // legitimately) or skip one for a seller-fault refund (the
+      // seller keeps money the buyer was refunded in full). Refund
+      // legs written by this code always carry the label, so a
+      // missing one means an old or hand-written refund — the team
+      // checks it instead of the app guessing.
+      let refundWasSellerFault;
+      if (/seller fault/i.test(refundNote)) refundWasSellerFault = true;
+      else if (/buyer fault/i.test(refundNote)) refundWasSellerFault = false;
+      else {
+        throw new Error(
+          "This refund does not say whose fault the return was — ask the PulseMarket team to check it before resolving the return."
+        );
+      }
       // Morning deep check 2026-11-28: a held refund leg alone only
       // proves the FIRST leg exists. A half-written pair (held leg
       // only, buyer never paid) used to be closed out as a resolved

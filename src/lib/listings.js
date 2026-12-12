@@ -196,6 +196,14 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     if (prefix && photos.some((p) => !p.slice(prefix.length).startsWith(`${ownerId}/`))) {
       throw new Error("A listing can only use photos you uploaded yourself.");
     }
+    // (2026-12-12 morning check) "<my-id>/../<victim-id>/x.jpg"
+    // passed the prefix check and resolved to the victim's photo.
+    if (photos.some((p) => p.includes("..") || p.includes("%2e") || p.includes("%2E"))) {
+      throw new Error("A listing can only use photos you uploaded yourself.");
+    }
+    if (new Set(photos).size !== photos.length) {
+      throw new Error("Each listing photo must be a different photo.");
+    }
   }
   if (clean.status !== undefined && !["active", "reserved", "sold"].includes(clean.status)) {
     throw new Error("A listing status can only be active, reserved or sold.");
@@ -544,6 +552,22 @@ export async function saveVerificationRow(userId, rec) {
       );
       return false;
     }
+  }
+  // (2026-12-12 morning check) Photo paths were trusted verbatim:
+  // a direct call could file the same photo front+back, no photo
+  // at all, or a path inside another user's folder. Paths must
+  // live under this user's own folder, with no traversal.
+  const ownPath = (path) =>
+    typeof path === "string" &&
+    path.startsWith(`${userId}/`) &&
+    !path.includes("..") &&
+    path.length <= 300;
+  const photoCheck = isOrdinary
+    ? ownPath(rec.facePhotoUrl) && (!rec.govIdFrontUrl || ownPath(rec.govIdFrontUrl)) && rec.facePhotoUrl !== rec.govIdFrontUrl
+    : ownPath(rec.idFrontUrl) && ownPath(rec.idBackUrl) && rec.idFrontUrl !== rec.idBackUrl;
+  if (!photoCheck) {
+    dbError(new Error("Add your verification photos in the app first."), "save verification");
+    return false;
   }
   const { error } = await supabase.from("verifications").upsert({
     user_id: userId,
@@ -926,25 +950,48 @@ export async function fetchPendingVerifications() {
   await requireOwner();
   const selectCols =
     "user_id, account_type, university, student_id, student_email, country, currency, full_name, face_photo_url, gov_id_front_url, status, id_front_url, id_back_url, created_at, updated_at, rejection_reason, rejection_note";
-  const { data, error } = await supabase
-    .from("verifications")
-    .select(selectCols)
-    .eq("status", "pending review")
-    .order("updated_at", { ascending: true })
-    .order("created_at", { ascending: true });
-  if (!error) return data || [];
-  if (/updated_at|account_type|country|currency|full_name|face_photo_url|gov_id_front_url/i.test(error.message || "")) {
-    const retry = await supabase
+  // (M56) L16: the read had no limit, so PostgREST silently stopped
+  // at its 1000-row default and the team never saw the oldest
+  // pending verifications. Page through all of them (same pattern
+  // as fetchHeldOrders in orders.js), with user_id as the tiebreak
+  // so same-instant rows cannot be skipped or repeated.
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
       .from("verifications")
-      .select(
-        "user_id, university, student_id, student_email, status, id_front_url, id_back_url, created_at"
-      )
+      .select(selectCols)
       .eq("status", "pending review")
-      .order("created_at", { ascending: true });
-    if (retry.error) throw retry.error;
-    return retry.data || [];
+      .order("updated_at", { ascending: true })
+      .order("created_at", { ascending: true })
+      .order("user_id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (!error) {
+      all.push(...(data || []));
+      if (!data || data.length < PAGE) return all;
+      continue;
+    }
+    if (from > 0) throw error;
+    if (/updated_at|account_type|country|currency|full_name|face_photo_url|gov_id_front_url/i.test(error.message || "")) {
+      const retryAll = [];
+      for (let rFrom = 0; ; rFrom += PAGE) {
+        const retry = await supabase
+          .from("verifications")
+          .select(
+            "user_id, university, student_id, student_email, status, id_front_url, id_back_url, created_at"
+          )
+          .eq("status", "pending review")
+          .order("created_at", { ascending: true })
+          .order("user_id", { ascending: true })
+          .range(rFrom, rFrom + PAGE - 1);
+        if (retry.error) throw retry.error;
+        retryAll.push(...(retry.data || []));
+        if (!retry.data || retry.data.length < PAGE) break;
+      }
+      return retryAll;
+    }
+    throw error;
   }
-  throw error;
 }
 
 // Team decision on one student. The SECURITY DEFINER RPC
@@ -1524,10 +1571,19 @@ export async function updateListing(id, patch, opts = {}) {
   }
   if (clean.boosted_until !== undefined) {
     const until = new Date(clean.boosted_until).getTime();
+    // (M56) L21: the cap is 73h, not 72h — confirmBoostPurchase
+    // stamps the expiry from SERVER time (pm_server_now), and a
+    // team device clock running slow must not refuse a legit 72h
+    // boost. The extra hour only absorbs clock skew; a boost over
+    // 73h is still refused.
+    // (2026-12-12 morning check) Compare against the caller's
+    // server-time base when given: a team device clock far off
+    // refused a legit boost AFTER the purchase was marked paid.
+    const baseMs = opts.serverNowMs || Date.now();
     if (
       Number.isNaN(until) ||
-      until <= Date.now() ||
-      until > Date.now() + 72 * 60 * 60 * 1000
+      until <= baseMs ||
+      until > baseMs + 73 * 60 * 60 * 1000
     ) {
       throw new Error("A boost can last at most 72 hours from now.");
     }
@@ -1622,13 +1678,20 @@ export async function updateListing(id, patch, opts = {}) {
       }
     }
   }
-  const { data, error } = await supabase
-    .from("listings")
-    .update(clean)
-    .eq("id", id)
-    .select()
-    .single();
+  let query = supabase.from("listings").update(clean).eq("id", id);
+  if (opts.boostGuardIso) {
+    // (2026-12-12 morning check) Conditional boost apply: only
+    // while the listing is still active with no live boost, so
+    // two team confirms cannot both land and overwrite.
+    query = query
+      .eq("status", "active")
+      .or(`boosted_until.is.null,boosted_until.lte.${opts.boostGuardIso}`);
+  }
+  const { data, error } = await query.select().maybeSingle();
   if (error) throw error;
+  if (!data) {
+    throw new Error("This listing already has a live boost or is no longer active — confirming again would take the money without applying a new boost. Refund the buyer instead.");
+  }
   return data;
 }
 
@@ -1722,6 +1785,11 @@ export async function duplicateListing(listing) {
     condition: listing.condition,
     category: listing.category,
     university: listing.university,
+    // (2026-12-12 morning check) Ordinary sellers could never
+    // duplicate: create requires a country and the copy dropped
+    // it (and the currency).
+    country: listing.country,
+    currency: listing.currency,
     state: listing.state,
     ships_to: listing.ships_to,
     delivery_methods: listing.delivery_methods,
@@ -1814,13 +1882,24 @@ export async function boostListing(id, tierAmount) {
 export async function fetchBoostRequests() {
   if (!supabase) throw new Error("Supabase is not configured.");
   await requireOwner();
-  const { data, error } = await supabase
-    .from("boost_purchases")
-    .select("*")
-    .eq("status", "pending_payment")
-    .order("created_at", { ascending: true });
-  if (error) throw error;
-  return data || [];
+  // (M56) L16: no limit, so PostgREST silently stopped at its
+  // 1000-row default and the oldest pending boost requests never
+  // showed. Page through all of them.
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("boost_purchases")
+      .select("*")
+      .eq("status", "pending_payment")
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
 }
 
 // Milestone 20 (M-2): confirm a pending boost purchase. Marks the
@@ -2016,16 +2095,47 @@ export async function confirmBoostPurchase(row) {
       "This listing is no longer active — the boost cannot be applied. Refund the buyer if they paid."
     );
   }
+  // (M56) L21 + lib M1: re-check the listing right before applying,
+  // on SERVER time (pm_server_now, same pattern as autoRelease.js).
+  // The guards above read the listing before the stamp checks, so
+  // two confirms running at once (two team members, two purchases)
+  // could both pass them and the second would overwrite the first's
+  // boost while the seller paid twice. A failed server-time read
+  // stops the confirm instead of falling back to the team device's
+  // clock — a fast clock would end a paid boost early.
+  const serverNowMs = await fetchServerNowMs();
+  if (serverNowMs === null) {
+    throw new Error("Could not check the time — try confirming again.");
+  }
+  const freshRes = await fetchListingChecked(row.listing_id);
+  if (freshRes.failed || !freshRes.row) {
+    throw new Error("Could not check whether this boost applied — try confirming again.");
+  }
+  if (
+    freshRes.row.boosted_until &&
+    new Date(freshRes.row.boosted_until).getTime() > serverNowMs
+  ) {
+    if (claimed) {
+      throw new Error(
+        "This listing already has a live boost — confirming this purchase would take the money without applying a new boost. Refund the buyer instead."
+      );
+    }
+    return true;
+  }
   try {
     await updateListing(
       row.listing_id,
       {
         boost_tier: tier.amount,
         boosted_until: new Date(
-          Date.now() + tier.hours * 60 * 60 * 1000
+          serverNowMs + tier.hours * 60 * 60 * 1000
         ).toISOString(),
       },
-      { allowBoost: true }
+      {
+        allowBoost: true,
+        serverNowMs,
+        boostGuardIso: new Date(serverNowMs).toISOString(),
+      }
     );
   } catch (err) {
     throw new Error(
@@ -2034,6 +2144,20 @@ export async function confirmBoostPurchase(row) {
   }
   notifyBoostLive();
   return true;
+}
+
+// Server time, for money/visibility decisions that must not depend
+// on the team's device clock. Null when it cannot be read —
+// callers stop instead of falling back (autoRelease.js pattern).
+async function fetchServerNowMs() {
+  try {
+    const { data, error } = await supabase.rpc("pm_server_now");
+    if (error || !data) return null;
+    const ms = new Date(data).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

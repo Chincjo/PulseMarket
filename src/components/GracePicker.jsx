@@ -135,11 +135,11 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
 // The minimised picker: a small ball in the corner with a LIVE
 // 24-hour countdown (the offer clock — 24h from when the picker
 // first appeared). Tapping it re-opens the picker. It sits above
-// the bottom nav (bottom-20) and never blocks the app — a 64px
-// circle in the corner. When the countdown reaches zero it
-// removes itself; the offer is over. The countdown is a display
-// only: the server trigger is the authority on whether a pick is
-// still allowed.
+// the bottom nav (bottom-20). It is hidden on /sell (App.jsx) —
+// it used to cover the Sell Publish button. When the countdown
+// reaches zero it removes itself; the offer is over. The countdown
+// is a display only: the server trigger is the authority on whether
+// a pick is still allowed.
 export function GraceBall({ offerRow, onOpen }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const remaining = graceOfferRemainingMs(offerRow, nowMs);

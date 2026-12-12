@@ -441,12 +441,15 @@ async function measureVideoDuration(blob) {
           const onSeeked = () => {
             clearTimeout(timer);
             if (video.currentTime >= d - 1.5) {
-              // Floor, never round up: a 9.6s clip must not round up to a
-              // passing 10s, and a 14.9s clip must not pass a 15s minimum.
-              // (A clip up to ~1s over a maximum can still floor inside
-              // it — the recorder auto-stops at the maximum, so the
-              // overshoot is bounded there.)
-              done(Math.floor(d));
+              // (M56) M5: record the position the player actually
+              // reached, NOT the header duration — a header-spoofed
+              // clip used to pass the 10s/15s minimums at ~8.5s/
+              // ~13.5s real. Floor, never round up: a 9.6s clip must
+              // not round up to a passing 10s, and a 14.9s clip must
+              // not pass a 15s minimum. (The seek stops 0.5s before
+              // the claimed end, so a genuine clip reads ~0.5s under
+              // its true length — record a second past the minimum.)
+              done(Math.floor(video.currentTime));
             } else {
               // The seek landed far short of the claimed end — the
               // header duration does not match the real frames.
@@ -654,7 +657,12 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
     );
   }
   const ext = extensionFor(fileOrBlob, mediaType);
-  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}.${ext}`;
+  // (M56) L15: a random tail on the path — two uploads in the same
+  // millisecond (double-tap, or two tabs) used to build the same
+  // path, and the second failed with upsert: false ("already
+  // exists"). Date.now() stays for sortability; the random tail
+  // makes the path unique.
+  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
   const { error: uploadError } = await supabase.storage
     .from(EVIDENCE_BUCKET)
     .upload(path, blob, { contentType: contentTypeFor(ext, mediaType), upsert: false });
@@ -865,7 +873,12 @@ export async function deleteEvidence(id) {
     // the parcel has shipped they stay on the order. Before this
     // the seller could delete them after shipping (the order-row
     // copies survive, so this is copy-loss only, not proof-loss).
+    // (M56) L14: only a VERIFIED waybill/receipt is the shipping
+    // proof — an unverified photo (wrong photo, not yet checked)
+    // can still be deleted and replaced. Matches the unboxing /
+    // packing guards above, which already check row.verified.
     if (
+      row.verified &&
       (row.kind === "waybill" || row.kind === "receipt") &&
       ["shipped", "delivered", "released"].includes(order?.status)
     ) {
@@ -884,10 +897,15 @@ export async function deleteEvidence(id) {
       // even after the team resolves it. (Deleting before any
       // dispute is filed stays allowed; a re-file needs a fresh
       // video recorded after the last resolution anyway.)
+      // (M56) L13: narrowed — the video only backs a dispute
+      // filed AFTER it was recorded. A fresh video recorded after
+      // the last dispute was filed is not the record of anything
+      // yet, so deleting it stays allowed.
       const { data: anyDispute, error: disputeError } = await supabase
         .from("disputes")
         .select("id")
         .eq("order_id", row.order_id)
+        .gte("created_at", row.created_at)
         .limit(1)
         .maybeSingle();
       if (disputeError) {

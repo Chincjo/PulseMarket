@@ -201,7 +201,12 @@ export default function Notifications() {
       // the row read locally anyway — the unread badge then lied.
       // Only mark locally when the server confirmed it.
       try {
-        const ok = await markRead(item.id, user.id);
+        // (2026-12-12 morning check) Ceiling: a hung mark-read
+        // left the tap doing nothing at all.
+        const ok = await Promise.race([
+          markRead(item.id, user.id),
+          new Promise((resolve) => setTimeout(() => resolve(false), 3000)),
+        ]);
         if (ok) {
           setItems((prev) =>
             prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))

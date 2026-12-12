@@ -25,7 +25,7 @@ import {
   isOwnerEmail,
 } from "../lib/payments";
 import { useAuth } from "../lib/auth";
-import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
+import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import RatingForm from "../components/RatingForm";
 
 const HELD_STEPS = ["reserved", "paid", "held", "shipped", "delivered", "released"];
@@ -227,8 +227,16 @@ export default function OrderDetail() {
       // Night deep check 2026-12-10: the released notice used the
       // full total, but a shipping advance and any partial release
       // were already paid — the amount that actually released is
-      // less. A failed partial read falls back to the full total.
+      // less. Morning deep check 2026-12-11: the fix used the
+      // wrong base — the total also holds the service + secure
+      // fees, which stay with PulseMarket and never reach the
+      // seller. The amount that lands is item + shipping, less
+      // advance and partial (the same formula as the release legs
+      // in lib/orders.js). A failed partial read must not print a
+      // wrong number, so the notice says the amount could not be
+      // checked instead of falling back to the full total.
       let amount = next ? formatMoney(next.total, next.currency) : "";
+      let amountUnknown = false;
       if (action === "released" && next) {
         try {
           const partial = await partialReleased(next.id);
@@ -236,12 +244,14 @@ export default function OrderDetail() {
             ? Math.floor((next.shipping_fee || 0) / 2)
             : 0;
           amount = formatMoney(
-            Math.max(0, (next.total || 0) - advance - partial),
+            Math.max(
+              0,
+              (next.item_price || 0) + (next.shipping_fee || 0) - advance - partial
+            ),
             next.currency
           );
         } catch {
-          // Fall back to the full total — the release itself still
-          // re-checks everything server-side.
+          amountUnknown = true;
         }
       }
       const actionNotice = {
@@ -251,7 +261,9 @@ export default function OrderDetail() {
             ? "Meetup confirmed — the deal is done. You can rate the seller below."
             : "Delivery confirmed — the money usually releases to the seller within 48 hours unless a return is opened first.",
         held: "Transfer confirmed — the money is now held until the buyer confirms delivery.",
-        released: `Released ${amount} to the seller — the deal is done.`,
+        released: amountUnknown
+          ? "Released to the seller — the deal is done. (The exact amount could not be checked — ask the team if it looks wrong.)"
+          : `Released ${amount} to the seller — the deal is done.`,
         cancelled: "Order cancelled.",
       }[action];
       // Night deep check 2026-12-10: confirmDelivery / cancelOrder
@@ -576,8 +588,15 @@ export default function OrderDetail() {
               would fail on submit — both dead ends. A cash order
               holds no money, so it is excluded too (night deep
               check 2026-12-04): the report form would only fail on
-              submit. */}
-          {isBuyer && order.payment_method !== "cash" && ["paid", "held", "shipped", "delivered"].includes(order.status) && (
+              submit. Morning deep check 2026-12-11: same dead end
+              while a return is open — fileDispute refuses it — so
+              the link hides until the return is resolved. */}
+          {isBuyer && order.payment_method !== "cash" && order.status === "paid" && (
+            <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+              A problem with this order? Email pulsemarketsupport@gmail.com with order code {order.code} — the team confirms your transfer first, then can freeze the money.
+            </p>
+          )}
+          {isBuyer && order.payment_method !== "cash" && ["held", "shipped", "delivered"].includes(order.status) && order.return_status !== "opened" && (
             <Link to={`/dispute/${order.id}`} className="block">
               <GhostButton className="w-full py-3">
                 Report a problem with this order
@@ -828,7 +847,42 @@ export default function OrderDetail() {
                 busy !== "" ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
-              onClick={() => run("released", () => releaseOrder(order.id, user))}
+              onClick={async () => {
+                // Morning deep check 2026-12-11: release is
+                // irreversible and moves the whole held balance —
+                // every other irreversible money action asks first.
+                // Name the order and the amount the seller will
+                // receive (item + shipping, less any advance and
+                // partial already paid — the release-leg formula).
+                let amountText = "the held money";
+                try {
+                  const partial = await partialReleased(order.id);
+                  const advance = order.shipping_advance_released
+                    ? Math.floor((order.shipping_fee || 0) / 2)
+                    : 0;
+                  amountText = formatMoney(
+                    Math.max(
+                      0,
+                      (order.item_price || 0) +
+                        (order.shipping_fee || 0) -
+                        advance -
+                        partial
+                    ),
+                    order.currency
+                  );
+                } catch {
+                  // Keep the plain wording — the release itself
+                  // still re-checks everything server-side.
+                }
+                if (
+                  !window.confirm(
+                    `Release ${amountText} for order ${order.code} to the seller? This cannot be undone.`
+                  )
+                ) {
+                  return;
+                }
+                run("released", () => releaseOrder(order.id, user));
+              }}
             >
               {busy === "released" ? "Saving…" : "Release to seller"}
             </PrimaryButton>
@@ -852,7 +906,11 @@ export default function OrderDetail() {
           <GhostButton
             className="w-full py-3"
             disabled={busy !== "" || order.frozen}
-            onClick={() => run("cancelled", () => cancelOrder(order.id, user))}
+            onClick={() => {
+              if (window.confirm(`Cancel order ${order.code}? This cannot be undone.${order.status === "paid" ? " The buyer says they already transferred — only cancel if the team has checked no money arrived." : ""}`)) {
+                run("cancelled", () => cancelOrder(order.id, user));
+              }
+            }}
           >
             {busy === "cancelled" ? "Cancelling…" : "Cancel order"}
           </GhostButton>

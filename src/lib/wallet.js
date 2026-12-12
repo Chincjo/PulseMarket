@@ -60,10 +60,20 @@ export async function getBalancesChecked(userId) {
     }
     return { balances: { byCurrency }, failed: false };
   } catch (err) {
-    // The new RPC does not exist until milestone-27.sql runs — fall
-    // through to the grouped client-side sum below (same shape).
+    // (2026-12-12 morning check) Only a missing-function error
+    // may fall through to the client sum. Any other failure
+    // (permission, network) used to become a fake empty balance
+    // — "money gone" on screen, legit payouts refused.
+    const missing =
+      err?.code === "PGRST202" ||
+      err?.code === "42883" ||
+      /could not find the function|does not exist/i.test(err?.message || "");
+    if (!missing) {
+      dbError(err, "fetch wallet balances");
+      return { balances: { byCurrency: emptyByCurrency() }, failed: true };
+    }
     console.warn(
-      "[PulseMarket] get_wallet_balances_by_currency RPC failed — using client-side sum:",
+      "[PulseMarket] get_wallet_balances_by_currency RPC missing — using client-side sum:",
       err?.message || err
     );
   }

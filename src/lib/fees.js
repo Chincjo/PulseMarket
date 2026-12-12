@@ -52,6 +52,11 @@ export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
   const waived =
     opts.serviceFeeWaived === true ||
     (opts.serviceFeeWaived === undefined && graceFeeWaived());
+  // (2026-12-12 morning check) High-value currencies (KWD/BHD/
+  // OMR/JOD): the flat minimum 2 sits above the cap 1, so the
+  // fee broke its own cap while the label promised it. Clamp to
+  // the cap — pm_fee_breakdown (M56 §17) clamps the same way.
+  serviceFee = Math.min(serviceFee, cap);
   if (waived) serviceFee = 0;
   const secureFee = Math.round(p * 0.015) + secureFlat;
   return { price: p, serviceFee, secureFee, total: p + serviceFee + secureFee, method, currency };

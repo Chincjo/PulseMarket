@@ -18,7 +18,7 @@ import { Link, useParams } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { fetchListing } from "../lib/listings";
 import { fetchConversationForListing } from "../lib/chat";
-import { OWNER_EMAIL } from "../lib/payments";
+import { OWNER_EMAIL, isOwnerEmail } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { fetchEvidenceForOrderChecked, useSignedEvidenceUrls } from "../lib/evidence";
@@ -541,6 +541,10 @@ export default function Tracking() {
   if (checkpoints.some((c) => c.status === "picked_up")) progressIndex = 2;
   if (checkpoints.some((c) => ["left_origin", "stopped", "arrived_terminal", "out_for_delivery", "ready_for_pickup"].includes(c.status))) progressIndex = 3;
   if (checkpoints.some((c) => c.status === "delivered") || delivered) progressIndex = 4;
+  // Morning deep check 2026-12-11: a shipped order with no
+  // checkpoints sat at "Confirmed" — shipped means the parcel is
+  // already on its way, so the bar must show at least that.
+  if (order.status === "shipped" && progressIndex < 3) progressIndex = 3;
 
   const showProofForm = isSeller && order.status === "held" && order.delivery_method === "shipping" && !order.frozen;
   // Night deep check 2026-12-07: checkpoints stop at "shipped" —
@@ -1207,6 +1211,22 @@ export default function Tracking() {
           </p>
         </section>
       )}
+      {/* Morning deep check 2026-12-11: meetup buyers saw nothing
+          about returns here — openReturn refuses meetup orders, so
+          the form never renders for them. Say so plainly and point
+          at the report link instead of leaving a dead end. */}
+      {isBuyer && order.delivery_method === "meetup" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
+        <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <h2 className="text-lg font-bold">Open a return</h2>
+          <p className="text-sm text-neutral-500">
+            This was a meetup order — returns are sorted out with the seller directly. If something is wrong with the item,{" "}
+            <Link to={`/dispute/${order.id}`} className="font-semibold text-brown underline">
+              report a problem
+            </Link>{" "}
+            and the PulseMarket team will look at it.
+          </p>
+        </section>
+      )}
       {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Open a return</h2>
@@ -1240,7 +1260,11 @@ export default function Tracking() {
           <GhostButton
             className="w-full py-3"
             disabled={busy !== ""}
-            onClick={() => run("return", () => openReturn(order.id, { reason: returnReason, fault: returnFault }))}
+            onClick={() => {
+              if (window.confirm("Open a return for this order? The held money stays frozen until the return is resolved.")) {
+                run("return", () => openReturn(order.id, { reason: returnReason, fault: returnFault }));
+              }
+            }}
           >
             {busy === "return" ? "Opening…" : "Open return"}
           </GhostButton>
@@ -1325,7 +1349,11 @@ export default function Tracking() {
               </PrimaryButton>
               <GhostButton
                 disabled={busy !== ""}
-                onClick={() => run("reject-return", () => rejectReturn(order.id))}
+                onClick={() => {
+                  if (window.confirm("Reject this return? The claim ends and the held money can release to the seller. This cannot be undone.")) {
+                    run("reject-return", () => rejectReturn(order.id));
+                  }
+                }}
               >
                 {busy === "reject-return" ? "Rejecting…" : "Reject return — the claim does not hold up"}
               </GhostButton>

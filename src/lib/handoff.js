@@ -311,19 +311,32 @@ export async function scanSellerCode(orderId, code) {
   if (!/^PM-[A-HJ-NP-Z2-9]{6}$/.test(typed)) {
     throw new Error("That code does not look right — it should look like PM-ABC123. Check the seller's phone and try again.");
   }
+  // (M56) lib L10: no frozen/terminal guard — a code scan on a
+  // frozen order (open dispute) or a closed one (cancelled /
+  // released / refunded) used to reach the server and mark the
+  // handoff scanned. Read the order first and refuse those.
+  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
+  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
+  if (!order) throw new Error("Order not found.");
+  if (order.frozen) {
+    throw new Error("This order has an open dispute — the PulseMarket team resolves it first.");
+  }
+  if (["cancelled", "released", "refunded"].includes(order.status)) {
+    throw new Error("This order is already closed — there is no handoff to complete.");
+  }
   const { data, error } = await supabase.rpc("verify_seller_code", {
     p_order_id: orderId,
     p_code: typed,
   });
   if (error) throw new Error(error.message || "Could not check the seller code. Try again.");
   if (data) return readOrder(orderId);
-  const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
-  if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
-  if (!order) throw new Error("Order not found.");
-  if (order.handoff_locked) {
+  const { order: fresh, failed: freshReadFailed } = await readOrderChecked(orderId);
+  if (freshReadFailed) throw new Error("Could not check this order — check your connection and try again.");
+  if (!fresh) throw new Error("Order not found.");
+  if (fresh.handoff_locked) {
     throw new Error("Too many wrong codes — this handoff is locked.");
   }
-  const left = Math.max(0, MAX_CODE_ATTEMPTS - (order.code_attempts || 0));
+  const left = Math.max(0, MAX_CODE_ATTEMPTS - (fresh.code_attempts || 0));
   throw new Error(
     `Wrong code — ${left} ${left === 1 ? "try" : "tries"} left before this handoff locks.`
   );

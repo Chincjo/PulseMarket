@@ -74,7 +74,10 @@ export function AuthProvider({ children }) {
     Promise.race([supabase.auth.getSession(), sessionTimeout])
       .then((res) => {
         if (timeoutId) clearTimeout(timeoutId);
-        if (res?.timeout && sessionSeenRef.current) {
+        // (2026-12-12 morning check) The listener is newer than
+        // this read: a slow genuine-null (or a stale user) must
+        // never clobber a session the listener already delivered.
+        if (sessionSeenRef.current) {
           setLoading(false);
           return;
         }
@@ -83,12 +86,22 @@ export function AuthProvider({ children }) {
       })
       .catch(() => {
         if (timeoutId) clearTimeout(timeoutId);
-        setUser(null);
+        if (!sessionSeenRef.current) setUser(null);
         setLoading(false);
       });
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        sessionSeenRef.current = Boolean(session?.user);
+      (event, session) => {
+        sessionSeenRef.current = true;
+        // (2026-12-12 morning check) Remember a recovery session
+        // for the SignIn page: this event can fire before that
+        // page mounts, and the link hash may already be cleaned.
+        if (event === "PASSWORD_RECOVERY") {
+          try {
+            sessionStorage.setItem("pm-recovery", "1");
+          } catch {
+            // Storage unavailable — the hash check still applies.
+          }
+        }
         setUser(session?.user ?? null);
         // The listener is authoritative about the current auth state
         // (INITIAL_SESSION fires on subscribe), so it also clears
