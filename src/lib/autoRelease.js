@@ -86,7 +86,14 @@ export function autoReleaseDue(order, nowMs = Date.now()) {
   if (!order.delivered_at) {
     return { due: false, hoursLeft: null };
   }
-  const deliveredAt = new Date(order.delivered_at).getTime();
+  // Night deep check 2026-12-12: a rejected return must restart
+  // the buyer's 48h window (return_rejected_at, milestone-57) —
+  // otherwise money auto-released before they could dispute.
+  const baseAt = Math.max(
+    new Date(order.delivered_at).getTime(),
+    order.return_rejected_at ? new Date(order.return_rejected_at).getTime() || 0 : 0
+  );
+  const deliveredAt = baseAt;
   if (Number.isNaN(deliveredAt)) {
     return { due: false, hoursLeft: null };
   }

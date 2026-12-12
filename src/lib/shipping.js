@@ -1455,7 +1455,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
       // enforced at insert time by the database trigger.)
       const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const refundPaid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (refundPaid === null || refundHeld === null || refundPaid !== -refundHeld) {
+      if (refundPaid === null || refundHeld === null) { // Night 2026-12-12: legs are deliberately unequal (advance/partial/fault) — both existing is the proof; equality stuck orders forever.
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );

@@ -654,6 +654,14 @@ export default function Verify({ onVerified, initialVerification }) {
               navigate("/");
               return;
             }
+            // Night deep check 2026-12-12: if the check itself
+            // failed, the save may still have landed — deleting
+            // the photos would leave a pending row pointing at
+            // nothing. Keep them and say to check again.
+            if (check.failed) {
+              setFormError("Your connection timed out and we could not check whether your verification saved. Please check again in a moment — do not submit again yet.");
+              return;
+            }
           }
           await removeVerificationIdPhotos(
             [photoPaths.facePath, photoPaths.govIdPath].filter(Boolean)
@@ -682,11 +690,19 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = false;
         saveTimedOut = isTimeoutError(err);
       }
+      let saveCheckFailed = false;
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
         // removing the photos it may now reference.
         const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
         if (!check.failed && check.row?.status === "pending review") savedToServer = true;
+        // Night deep check 2026-12-12: a failed check proves
+        // nothing — keep the photos (the row may reference them).
+        saveCheckFailed = check.failed;
+      }
+      if (!savedToServer && saveCheckFailed) {
+        setFormError("Your connection timed out and we could not check whether your verification saved. Please check again in a moment — do not submit again yet.");
+        return;
       }
       if (!savedToServer) {
         await removeVerificationIdPhotos(
@@ -929,6 +945,14 @@ export default function Verify({ onVerified, initialVerification }) {
               navigate("/");
               return;
             }
+            // Night deep check 2026-12-12: if the check itself
+            // failed, the save may still have landed — deleting
+            // the photos would leave a pending row pointing at
+            // nothing. Keep them and say to check again.
+            if (check.failed) {
+              setFormError("Your connection timed out and we could not check whether your verification saved. Please check again in a moment — do not submit again yet.");
+              return;
+            }
           }
           await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);
           setFormError(
@@ -963,11 +987,19 @@ export default function Verify({ onVerified, initialVerification }) {
         savedToServer = false;
         saveTimedOut = isTimeoutError(err);
       }
+      let saveCheckFailed = false;
       if (!savedToServer && saveTimedOut) {
         // The save may have landed — check the server row before
         // removing the photos it may now reference.
         const check = await fetchVerificationRowChecked(user.id).catch(() => ({ row: null, failed: true }));
         if (!check.failed && check.row?.status === "pending review") savedToServer = true;
+        // Night deep check 2026-12-12: a failed check proves
+        // nothing — keep the photos (the row may reference them).
+        saveCheckFailed = check.failed;
+      }
+      if (!savedToServer && saveCheckFailed) {
+        setFormError("Your connection timed out and we could not check whether your verification saved. Please check again in a moment — do not submit again yet.");
+        return;
       }
       if (!savedToServer) {
         await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);

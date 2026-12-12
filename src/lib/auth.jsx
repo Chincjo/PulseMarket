@@ -102,7 +102,14 @@ export function AuthProvider({ children }) {
             // Storage unavailable — the hash check still applies.
           }
         }
-        setUser(session?.user ?? null);
+        // Night deep check 2026-12-12: TOKEN_REFRESHED delivered a
+        // fresh user object, re-running every [user] effect and
+        // resetting mounted pages mid-checkout/admin. Keep the
+        // previous object when identity is unchanged.
+        setUser((prev) => {
+          const next = session?.user ?? null;
+          return prev && next && prev.id === next.id && prev.email === next.email ? prev : next;
+        });
         // The listener is authoritative about the current auth state
         // (INITIAL_SESSION fires on subscribe), so it also clears
         // loading — a hung getSession must not hold the loading
@@ -162,6 +169,7 @@ export function AuthProvider({ children }) {
     // sign-out — on a shared phone the next signer would otherwise
     // inherit the previous student's record (see App.jsx).
     saveVerification(null);
+    try { sessionStorage.removeItem("pm-recovery"); } catch { /* ignore */ }
     setUser(null);
   }
 

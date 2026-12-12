@@ -23,14 +23,14 @@ import { currencySymbol, ngnRateFor } from "./data";
 import { graceFeeWaived } from "./grace";
 
 export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
-  const p = Math.max(0, Math.round(Number(price) || 0));
+  const raw = Number(price); const p = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
   if (method === "cash" || p === 0) {
     return { price: p, serviceFee: 0, secureFee: 0, total: p, method, currency };
   }
   const R = ngnRateFor(currency);
-  const flat = Math.max(2, Math.round(150 / R));
-  const threshold = Math.max(1, Math.round(5000 / R));
   const cap = Math.max(1, Math.ceil(2000 / R));
+  const flat = Math.min(cap, Math.max(2, Math.round(150 / R))); // Night 2026-12-12: label must match clamped charge (KWD-class)
+  const threshold = Math.max(1, Math.round(5000 / R));
   const secureFlat = Math.max(1, Math.round(100 / R));
   // Milestone 42 (B2): the percent branch never drops below the
   // flat fee — before this, $3–$9 foreign items paid a $0 service
@@ -82,9 +82,9 @@ export function formatNaira(n) {
 // cap / secure-flat amounts.
 export function feeLabels(currency = "NGN") {
   const R = ngnRateFor(currency);
-  const flat = Math.max(2, Math.round(150 / R));
-  const threshold = Math.max(1, Math.round(5000 / R));
   const cap = Math.max(1, Math.ceil(2000 / R));
+  const flat = Math.min(cap, Math.max(2, Math.round(150 / R))); // Night 2026-12-12: label must match clamped charge (KWD-class)
+  const threshold = Math.max(1, Math.round(5000 / R));
   const secureFlat = Math.max(1, Math.round(100 / R));
   const sym = currencySymbol(currency);
   return {

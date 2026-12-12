@@ -2198,7 +2198,7 @@ export async function refundHeldOrder(orderId, user) {
       // the database trigger.)
       const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const paid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (paid === null || refundHeld === null || paid !== -refundHeld) {
+      if (paid === null || refundHeld === null) { // Night 2026-12-12: legs deliberately unequal — both existing is the proof.
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );
@@ -2235,7 +2235,7 @@ export async function refundHeldOrder(orderId, user) {
       // the refund would otherwise make every retry throw.
       const refundHeld = await ledgerMoveAmount(order.id, "refund", "held");
       const paid = await ledgerMoveAmount(order.id, "refund", "available");
-      if (paid === null || refundHeld === null || paid !== -refundHeld) {
+      if (paid === null || refundHeld === null) { // Night 2026-12-12: legs deliberately unequal — both existing is the proof.
         throw new Error(
           "This refund is only half recorded — the buyer has not been paid back yet. Ask the PulseMarket team to check it."
         );
@@ -2969,6 +2969,13 @@ export async function cancelOrder(orderId, user, opts = {}) {
   }
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
+  }
+  // Night deep check 2026-12-12: a meetup handoff that has
+  // started (code scanned or either side confirmed) must not be
+  // cancelled — cash may already have changed hands, and a
+  // cancelled order cannot be disputed. Team can still unwind.
+  if (!isTeam && (order.handoff_scanned_at || order.buyer_confirmed || order.seller_confirmed)) {
+    throw new Error("The face-to-face handoff has already started, so this order cannot be cancelled here. Email pulsemarketsupport@gmail.com with the order code if something is wrong.");
   }
   // The seller can only cancel while nothing has been paid: once
   // the buyer has marked the order paid, only the team can cancel

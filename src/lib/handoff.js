@@ -324,6 +324,11 @@ export async function scanSellerCode(orderId, code) {
   if (["cancelled", "released", "refunded"].includes(order.status)) {
     throw new Error("This order is already closed — there is no handoff to complete.");
   }
+  // Night deep check 2026-12-12: same money-in gate as
+  // ensureSellerCode/confirmHandoff — no scanning before held.
+  if (!moneyInForHandoff(order)) {
+    throw new Error("The money has not been held yet — the handoff starts once the team confirms the transfer arrived.");
+  }
   const { data, error } = await supabase.rpc("verify_seller_code", {
     p_order_id: orderId,
     p_code: typed,
@@ -412,6 +417,11 @@ export async function uploadHandoffPhoto(orderId, role, dataUrl) {
   // evidence to a handoff the team has frozen for review.
   if (order.handoff_locked) {
     throw new Error("This handoff is locked — contact support.");
+  }
+  // Night deep check 2026-12-12: no staging handover photos
+  // before the money is held (cash face-to-face unaffected).
+  if (!moneyInForHandoff(order)) {
+    throw new Error("The money has not been held yet — handover photos come once the team confirms the transfer arrived.");
   }
   const blob = await dataUrlToBlob(dataUrl);
   // A handoff photo with no checks used to accept any file at any

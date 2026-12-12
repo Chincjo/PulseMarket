@@ -932,8 +932,11 @@ export async function deleteEvidence(id) {
   // filters by the owner's id, so the ownership check above is not
   // the only thing standing between a direct API call and someone
   // else's evidence.
-  const { error } = await supabase.from("evidence").delete().eq("id", id).eq("user_id", user.id);
+  const { data: deleted, error } = await supabase.from("evidence").delete().eq("id", id).eq("user_id", user.id).select("id");
   if (error) throw error;
+  // Night deep check 2026-12-12: a 0-row delete (already gone /
+  // refused) still deleted the file, leaving a dangling row.
+  if (!deleted || deleted.length === 0) throw new Error("This evidence could not be deleted — it may already be gone. Refresh and check.");
   const path = storagePathFromUrl(row.url);
   if (path) {
     const { error: storageError } = await supabase.storage

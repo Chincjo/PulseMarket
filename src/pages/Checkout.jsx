@@ -136,6 +136,12 @@ export default function Checkout() {
     // the buyer's own state, so this reset cannot strand one.)
     setShipToState("");
     setPaymentMethod("cash");
+    // Night deep check 2026-12-12: a failed verification read
+    // latched Reserve off for the life of the page, and the
+    // previous buyer's state/country priced the next checkout.
+    setVerifFailed(false);
+    setBuyerState("");
+    setBuyerCountry("");
     // Night deep check 2026-12-01: the checked listing read tells a
     // failed read apart from a missing listing — the unchecked
     // fetchListing returned null for both, so a network blip

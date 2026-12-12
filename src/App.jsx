@@ -85,7 +85,7 @@ function NotFound() {
 }
 
 function Shell() {
-  const { user, loading } = useAuth();
+  const { user, loading, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [verification, setVerification] = useState(() => getVerification());
@@ -704,6 +704,8 @@ function Shell() {
               This account cannot use PulseMarket right now. If you think this is a mistake, email the PulseMarket team.
             </p>
             <CopySupportEmail />
+            {/* Night deep check 2026-12-12: no way out on a shared phone. */}
+            <button onClick={() => signOut().catch(() => {})} className="mt-4 rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold dark:border-neutral-700">Sign out</button>
           </main>
         </div>
       );
