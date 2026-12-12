@@ -1300,6 +1300,47 @@ async function requireUnboxingEvidence(order) {
 // orders the buyer confirms delivery only after the handoff — the code
 // scanned, both handover photos taken and both sides confirmed.
 // Night deep check 2026-12-09: for shipping orders the 6-digit
+// PIN lock 2026-12-11: the delivery PIN is checked server-side now
+// (verify_delivery_pin RPC, supabase/pin-lock.sql) — never compared
+// in the browser, so a wrong guess actually reaches the server and
+// counts. 2 wrong tries lock the PIN. A malformed PIN is refused
+// here before any attempt is counted, as scanSellerCode does for
+// the seller code. The RPC raises when the PIN is already locked.
+export async function checkDeliveryPin(orderId, pin) {
+  const typed = String(pin || "").trim();
+  if (!/^[0-9]{6}$/.test(typed)) {
+    throw new Error("Enter the 6-digit delivery PIN from the Tracking page — delivery cannot be confirmed without it.");
+  }
+  const { data, error } = await supabase.rpc("verify_delivery_pin", {
+    p_order_id: orderId,
+    p_pin: typed,
+  });
+  if (error) throw new Error(error.message || "Could not check the delivery PIN — check your connection and try again.");
+  if (data) return true;
+  // Wrong PIN: the RPC counted it. Re-read the PIN row (the buyer
+  // can read attempts/locked only — never the PIN itself) to say
+  // how many tries are left, or that the PIN just locked.
+  let row = null;
+  try {
+    const { data: pinRow } = await supabase
+      .from("delivery_pins")
+      .select("attempts, locked")
+      .eq("order_id", orderId)
+      .single();
+    row = pinRow;
+  } catch {
+    // Row read failed — fall through to the generic wrong-PIN message.
+  }
+  if (row?.locked) {
+    throw new Error("This delivery PIN is locked after 2 wrong tries — ask the PulseMarket team to unlock it.");
+  }
+  const left = Math.max(0, 2 - (row?.attempts || 0));
+  if (left === 1) {
+    throw new Error("Wrong PIN — 1 try left before this PIN locks. Check the PIN on the Tracking page and try again.");
+  }
+  throw new Error("That PIN does not match. Check the PIN on this page and try again — nothing has been marked as delivered.");
+}
+
 // delivery PIN is required here too — the OrderDetail button used to
 // call this directly with no PIN, so a buyer who never opened the
 // Tracking page confirmed delivery with no handover at all. The PIN
@@ -1462,6 +1503,9 @@ export async function confirmDelivery(orderId, userId, pin) {
   // shipping order — the buyer types the PIN the driver says back
   // (or the one on the Tracking page). Without it, delivery could
   // be confirmed on a parcel nobody handed over.
+  // PIN lock 2026-12-11: checked server-side now (checkDeliveryPin
+  // above) — never compared in the browser, so a wrong guess
+  // reaches the server, counts, and locks at 2.
   if (order.delivery_method === "shipping") {
     if (!order.delivery_pin) {
       throw new Error("This order has no delivery PIN yet — the seller has not submitted shipping proof.");
@@ -1471,13 +1515,11 @@ export async function confirmDelivery(orderId, userId, pin) {
   const alreadyHeld = await recheckBeforeFlip();
   if (alreadyHeld) return alreadyHeld;
   // (M56) M1: the PIN is checked LAST, right before the flip — a
-  // buyer who typed it wrong is only refused once delivery could
-  // otherwise confirm (unboxing evidence present, order not
-  // already delivered by another tap).
+  // wrong guess used to count (and lock at 2) even when delivery
+  // could not confirm anyway (unboxing evidence missing, or the
+  // order already delivered by another tap).
   if (order.delivery_method === "shipping") {
-    if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
-      throw new Error("Enter the 6-digit delivery PIN from the Tracking page — delivery cannot be confirmed without it.");
-    }
+    await checkDeliveryPin(orderId, pin);
   }
   // Morning deep check 2026-12-05: the seller was never told the
   // buyer confirmed delivery — so they never knew the 48-hour

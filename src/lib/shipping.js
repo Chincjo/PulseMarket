@@ -522,6 +522,10 @@ export async function submitShippingProof(
   // both devices reached STEP 2. Now only the first writer lands;
   // the loser gets 0 rows back and falls into the catch below,
   // which returns the already-shipped outcome instead.
+  // PIN lock 2026-12-11: the PIN is generated once here so the same
+  // value goes on the order row and into delivery_pins (recorded
+  // below) — the two can never disagree about what the buyer types.
+  const deliveryPin = generateDeliveryPin();
   let shipped;
   try {
     const { data: shippedRow, error: shipError } = await supabase
@@ -534,7 +538,7 @@ export async function submitShippingProof(
         receipt_photo: receiptUrl,
         driver_phone: cleanDriverPhone || null,
         shipping_proof_at: new Date().toISOString(),
-        delivery_pin: generateDeliveryPin(),
+        delivery_pin: deliveryPin,
         status: "shipped",
         updated_at: new Date().toISOString(),
       })
@@ -544,6 +548,20 @@ export async function submitShippingProof(
       .single();
     if (shipError) throw shipError;
     shipped = shippedRow;
+    // PIN lock 2026-12-11: record the PIN in delivery_pins so the
+    // server can count guesses and lock at 2 (record_delivery_pin,
+    // supabase/pin-lock.sql). A failed record must not throw the
+    // proof away — the order is already shipped, and the verify
+    // RPC seeds the row from the order row on the first check.
+    try {
+      const { error: pinError } = await supabase.rpc("record_delivery_pin", {
+        p_order_id: orderId,
+        p_pin: deliveryPin,
+      });
+      if (pinError) console.error("[PulseMarket] shipping: could not record delivery PIN:", pinError.message || pinError);
+    } catch (pinErr) {
+      console.error("[PulseMarket] shipping: could not record delivery PIN:", pinErr?.message || pinErr);
+    }
   } catch (err) {
     // Lost a race: another device already shipped this order with
     // its own proof. The order is shipped — say so instead of
@@ -1138,9 +1156,10 @@ export async function confirmDeliveryWithPin(orderId, pin, userId) {
   if (!order.delivery_pin) {
     throw new Error("This order has no delivery PIN yet — the seller has not submitted shipping proof.");
   }
-  if (String(pin || "").trim() !== String(order.delivery_pin).trim()) {
-    throw new Error("That PIN does not match. Check the PIN on this page and try again — nothing has been marked as delivered.");
-  }
+  // PIN lock 2026-12-11: the PIN is checked server-side inside
+  // confirmDelivery (checkDeliveryPin in orders.js) — never compared
+  // in the browser. One check per confirmation, so a wrong guess
+  // counts exactly once.
   return confirmDelivery(orderId, user.id, pin);
 }
 

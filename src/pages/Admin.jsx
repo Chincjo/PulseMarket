@@ -38,7 +38,7 @@ import {
 import { checkSellerDebtForPayout, formatDebtByCurrency } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
 import { notifyUser } from "../lib/notifications";
-import { fetchLockedHandoffs, unlockHandoff } from "../lib/handoff";
+import { fetchLockedHandoffs, fetchLockedPins, unlockDeliveryPin, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
 import {
   DISPUTE_OUTCOMES,
@@ -146,6 +146,7 @@ export default function Admin() {
   const [frozenOrders, setFrozenOrders] = useState([]);
   const [heldOrders, setHeldOrders] = useState([]);
   const [lockedHandoffs, setLockedHandoffs] = useState([]);
+  const [lockedPins, setLockedPins] = useState([]);
   const [pendingVerifications, setPendingVerifications] = useState([]);
   const [pendingError, setPendingError] = useState("");
   const [photoUrls, setPhotoUrls] = useState({});
@@ -302,12 +303,13 @@ export default function Admin() {
     // five AND left "Could not load the team panel." over sections
     // that loaded fine on their own. Each list now settles on its
     // own, and the banner names only the lists that actually failed.
-    const [disputesRes, logRes, frozenRes, heldRes, lockedRes] = await Promise.allSettled([
+    const [disputesRes, logRes, frozenRes, heldRes, lockedRes, lockedPinsRes] = await Promise.allSettled([
       fetchAllDisputes(),
       fetchSecurityLog(100),
       fetchFrozenOrders(),
       fetchHeldOrders(user),
       fetchLockedHandoffs(),
+      fetchLockedPins(),
     ]);
     const failedLists = [];
     if (disputesRes.status === "fulfilled") setDisputes(disputesRes.value || []);
@@ -320,6 +322,8 @@ export default function Admin() {
     else failedLists.push("held orders");
     if (lockedRes.status === "fulfilled") setLockedHandoffs(lockedRes.value || []);
     else failedLists.push("locked handoffs");
+    if (lockedPinsRes.status === "fulfilled") setLockedPins(lockedPinsRes.value || []);
+    else failedLists.push("locked delivery PINs");
     if (failedLists.length > 0) {
       setError(
         `Could not load: ${failedLists.join(", ")}. The other sections below loaded on their own — try again for the failed ones.`
@@ -1022,6 +1026,38 @@ export default function Admin() {
       await load(true);
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not unlock this handoff.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  // Locked delivery PIN: 2 wrong PINs bricked the delivery, so the
+  // held money can neither be delivered nor released. Unlocking
+  // resets the attempt count. Confirm first, same as the handoff
+  // unlock above.
+  async function handleUnlockPin(order) {
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Unlock the delivery PIN for order ${order.code}? The buyer gets 2 fresh tries at the PIN.`
+      )
+    ) {
+      return;
+    }
+    actionRef.current = `unlock-pin-${order.id}`;
+    setError("");
+    setNotice("");
+    setBusyAction(`unlock-pin-${order.id}`);
+    try {
+      await withTimeout(unlockDeliveryPin(order.id));
+      setNotice(`Delivery PIN unlocked for order ${order.code} — the buyer can try the PIN again.`);
+      await load(true);
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not unlock this delivery PIN.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -2615,6 +2651,39 @@ export default function Admin() {
                         onClick={() => handleUnlockHandoff(o)}
                       >
                         {busyAction === `unlock-${o.id}` ? "Unlocking…" : "Unlock handoff"}
+                      </GhostButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* (f) Locked delivery PINs */}
+          <section className="mt-8">
+            <h2 className="font-semibold">Locked delivery PINs ({lockedPins.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Two wrong PINs locked these deliveries — the held money can neither be
+              delivered nor released until the PIN is unlocked. Unlocking resets the
+              attempt count so the buyer gets 2 fresh tries.
+            </p>
+            {lockedPins.length === 0 ? (
+              <p className="mt-2 text-sm text-neutral-500">No locked delivery PINs.</p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {lockedPins.map((o) => (
+                  <li
+                    key={o.id}
+                    className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+                  >
+                    <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
+                    {formatMoney(o.total, o.currency)} · {o.pin_attempts || 2} wrong PINs · {timeAgo(o.created_at)}
+                    <div className="mt-2">
+                      <GhostButton
+                        disabled={busyAction !== ""}
+                        onClick={() => handleUnlockPin(o)}
+                      >
+                        {busyAction === `unlock-pin-${o.id}` ? "Unlocking…" : "Unlock delivery PIN"}
                       </GhostButton>
                     </div>
                   </li>

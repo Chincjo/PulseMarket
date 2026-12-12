@@ -597,6 +597,68 @@ export async function fetchLockedHandoffs() {
 }
 
 // ---------------------------------------------------------------------------
+// Locked delivery PINs — team recovery.
+// Two wrong PINs lock the delivery, and until now nothing in the app
+// could unlock it: the buyer cannot confirm delivery and the held
+// money can neither be delivered nor released — so it sat frozen
+// in hold for ever. Only the PulseMarket team unlocks it (the
+// unlock_delivery_pin RPC, supabase/pin-lock.sql — it must be an
+// RPC, not a direct update like unlockHandoff, because
+// delivery_pins has no UPDATE policy). Unlocking resets the attempt
+// count so the buyer can try the PIN again. The RPC logs the unlock
+// itself ('pin_unlocked'), so this helper does not log again.
+// ---------------------------------------------------------------------------
+export async function unlockDeliveryPin(orderId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data: user } = await supabase.auth.getUser();
+  if (!user?.user || !isOwnerEmail(user.user.email)) {
+    throw new Error("Only the PulseMarket team can unlock a delivery PIN.");
+  }
+  const { data, error } = await supabase.rpc("unlock_delivery_pin", {
+    p_order_id: orderId,
+  });
+  if (error) throw new Error(error.message || "Could not unlock this delivery PIN.");
+  return data;
+}
+
+// Team-only read: every order whose delivery PIN is locked, for
+// /admin. Same paging as fetchLockedHandoffs above — the rows are
+// shaped for the Admin list (order code, status, total, attempts).
+// The PIN itself is never selected: the team does not need it, and
+// the buyer already sees it on the Tracking page.
+export async function fetchLockedPins() {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data: user } = await supabase.auth.getUser();
+  if (!user?.user || !isOwnerEmail(user.user.email)) {
+    throw new Error("This page is not available.");
+  }
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("delivery_pins")
+      .select("order_id, attempts, locked, created_at, orders(code, status, total, currency, created_at)")
+      .eq("locked", true)
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all.push(
+      ...(data || []).map((row) => ({
+        id: row.order_id,
+        code: row.orders?.code || row.order_id,
+        status: row.orders?.status || "",
+        total: row.orders?.total || 0,
+        currency: row.orders?.currency || "NGN",
+        pin_attempts: row.attempts || 2,
+        created_at: row.orders?.created_at || row.created_at,
+      }))
+    );
+    if (!data || data.length < PAGE) break;
+  }
+  return all;
+}
+
+// ---------------------------------------------------------------------------
 // Status — the order's handoff fields plus whether release is unblocked.
 // ---------------------------------------------------------------------------
 
