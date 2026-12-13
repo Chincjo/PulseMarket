@@ -45,6 +45,26 @@ function timeAgo(iso) {
   });
 }
 
+// Design 3 (Richard, 2026-12-13): day separator label + clock
+// time inside bubbles, from the message timestamps already here.
+function dayLabel(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = new Date(d);
+  day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff <= 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
+}
+function clockTime(iso) {
+  return new Date(iso).toLocaleTimeString("en-NG", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 // Morning deep check 2026-12-08: a send with a ~15s ceiling —
 // send / offer / respond / meetup used to await with no ceiling,
 // so a hung connection left Send disabled until reload and the
@@ -859,32 +879,62 @@ export default function ChatThread({ verification }) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-24">
       <div>
         <Link to="/chat" className="text-sm font-semibold text-brown">
           ← All chats
         </Link>
-        <h1 className="mt-2 text-xl font-bold">{conversation.listing_title || "Listing"}</h1>
-        <p className="text-sm text-neutral-500">
-          {conversation.buyer_id === user.id
-            ? `Seller: ${conversation.seller_label}`
-            : "You are the seller"}{" "}
-          · Listed at {formatMoney(conversation.listing_price, conversation.listing_currency || "NGN")}
-          {dealLive
-            ? ` · Agreed price: ${formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}`
-            : ""}
-        </p>
-        {conversation.listing_id ? (
-          <Link to={`/listing/${conversation.listing_id}`} className="text-sm font-semibold text-brown underline">
-            View listing
-          </Link>
-        ) : null}
+        {/* Design 3: item card pinned at the top of the chat.
+            No listing photo rides on the conversation row, so the
+            tile is a plain item mark — never a fake photo. Buy /
+            View opens the listing, where checkout lives. */}
+        <div className="mt-3 flex items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-3.5 dark:border-neutral-800 dark:bg-neutral-950">
+          <span
+            aria-hidden="true"
+            className="flex shrink-0 items-center justify-center rounded-xl bg-neutral-200 text-xl dark:bg-neutral-800"
+            style={{ height: 52, width: 52 }}
+          >
+            ▦
+          </span>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-bold">
+              {conversation.listing_title || "Listing"}
+            </h1>
+            <p className="text-sm font-bold text-brown">
+              {formatMoney(
+                dealLive ? conversation.agreed_price : conversation.listing_price,
+                conversation.listing_currency || "NGN"
+              )}
+              {dealLive ? (
+                <span className="font-semibold text-neutral-500"> · agreed price</span>
+              ) : (
+                <span className="font-semibold text-neutral-500">
+                  {" "}· listed at{" "}
+                  {formatMoney(conversation.listing_price, conversation.listing_currency || "NGN")}
+                </span>
+              )}
+            </p>
+            <p className="truncate text-xs text-neutral-500">
+              {conversation.buyer_id === user.id
+                ? `Seller: ${conversation.seller_label}${sellerNoLongerVerified ? "" : " ✓ verified"}`
+                : `You are the seller${buyerNoLongerVerified ? "" : " · buyer ✓ verified"}`}
+            </p>
+          </div>
+          {conversation.listing_id ? (
+            <Link
+              to={`/listing/${conversation.listing_id}`}
+              className="pressable shrink-0 rounded-full bg-brown px-5 py-2.5 text-sm font-bold text-white"
+            >
+              {conversation.buyer_id === user.id ? "Buy" : "View"}
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {!verification ? (
-        <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
-          <p className="font-bold text-brown-dark">Only verified people can chat</p>
-          <p className="mt-1 text-brown-dark/80">
+        <div className="rounded-[18px] border border-brown/40 bg-brown-soft p-5 text-sm dark:bg-brown-dark/40">
+          <p className="font-bold text-brown-dark dark:text-brown-soft">Only verified people can chat</p>
+          <p className="mt-1 text-brown-dark/80 dark:text-brown-soft/80">
             Get verified first, then you can message sellers and buyers.
           </p>
           <Link to="/verify" className="mt-3 inline-block">
@@ -989,8 +1039,15 @@ export default function ChatThread({ verification }) {
             No messages yet. Say hello — agree the price and where to meet before you pay anything.
           </p>
         ) : (
-          messages.map((m) => {
+          messages.map((m, i) => {
             const mine = m.sender_id === user.id;
+            const showDay =
+              i === 0 || dayLabel(messages[i - 1].created_at) !== dayLabel(m.created_at);
+            const daySep = showDay ? (
+              <p className="py-1 text-center text-xs font-semibold text-neutral-400">
+                {dayLabel(m.created_at)}
+              </p>
+            ) : null;
             if (m.kind === "offer") {
               // Bargain price: a bargain offer is a plain offer
               // whose body reads "Bargain completed at …" (see
@@ -1017,9 +1074,10 @@ export default function ChatThread({ verification }) {
               const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
               const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired && !hasOpenOrder;
               return (
+                <div key={m.id} className="space-y-3">
+                  {daySep}
                 <div
-                  key={m.id}
-                  className={`rounded-2xl border p-4 ${
+                  className={`rounded-[18px] border p-4 ${
                     mine
                       ? "ml-8 border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
                       : "mr-8 border-brown/40 bg-brown-soft"
@@ -1081,21 +1139,38 @@ export default function ChatThread({ verification }) {
                     </p>
                   ) : null}
                 </div>
+                </div>
               );
             }
+            // Read tick from the other side's real last-read stamp
+            // on the conversation row — ✓ sent, ✓✓ seen.
+            const otherReadAt =
+              conversation.buyer_id === user.id
+                ? conversation.seller_last_read_at
+                : conversation.buyer_last_read_at;
+            const seen =
+              mine && otherReadAt && new Date(m.created_at) <= new Date(otherReadAt);
             return (
-              <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm ${
-                    mine
-                      ? "bg-brown text-white"
-                      : "border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900"
-                  }`}
-                >
-                  <p>{m.body}</p>
-                  <p className={`mt-1 text-[11px] ${mine ? "text-white/70" : "text-neutral-400"}`}>
-                    {timeAgo(m.created_at)}
-                  </p>
+              <div key={m.id} className="space-y-3">
+                {daySep}
+                <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                  <div
+                    className={`max-w-[80%] rounded-[18px] px-4 py-3 text-sm leading-relaxed ${
+                      mine
+                        ? "rounded-br-md bg-brown text-white"
+                        : "rounded-bl-md border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900"
+                    }`}
+                  >
+                    <p>{m.body}</p>
+                    <p
+                      className={`mt-1 text-right text-[11px] ${
+                        mine ? "text-white/75" : "text-neutral-400"
+                      }`}
+                    >
+                      {clockTime(m.created_at)}
+                      {mine ? (seen ? " ✓✓" : " ✓") : ""}
+                    </p>
+                  </div>
                 </div>
               </div>
             );
@@ -1121,12 +1196,38 @@ export default function ChatThread({ verification }) {
           open order exists for this chat, even when the seller is
           no longer verified, so delivery can still be coordinated.
           Offers and meetups below stay paused. */}
-      <form onSubmit={handleSend} className="flex gap-2">
+      {/* Design 3 action pills — wired to the existing offer /
+          bargain / meetup handlers below. There is no photo
+          message kind in chat yet, so no fake Send-photo pill. */}
+      <div className="flex gap-2.5">
+        <button
+          type="button"
+          disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+          onClick={() => {
+            setBargainMode(true);
+            setShowOffer(true);
+          }}
+          className="pressable min-h-11 flex-1 rounded-full border border-brown px-4 text-sm font-bold text-brown disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Bargain {currencySymbol(conversation.listing_currency || "NGN").trim() || "₦"}
+        </button>
+        <button
+          type="button"
+          disabled={!verification || isBlocked || otherNoLongerVerified}
+          onClick={() => setShowPickup(true)}
+          className="pressable min-h-11 flex-1 rounded-full border border-neutral-300 px-4 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700"
+        >
+          Plan meetup
+        </button>
+      </div>
+
+      <form onSubmit={handleSend} className="flex items-center gap-2.5">
         <input
-          className={inputCls}
+          className="min-h-12 flex-1 rounded-full border border-neutral-300 bg-white px-5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
           value={draft}
           onChange={(e) => setDraft(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
-          placeholder="Write a message…"
+          placeholder="Message…"
+          aria-label="Write a message"
           maxLength={MAX_MESSAGE_LENGTH}
           // Night deep check 2026-11-29: the box used to stay enabled
           // for an unverified viewer even though the banner above
@@ -1134,9 +1235,14 @@ export default function ChatThread({ verification }) {
           // on send. Disable it until verification is approved.
           disabled={!verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}
         />
-        <PrimaryButton type="submit" disabled={sending || !draft.trim() || !verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}>
-          Send
-        </PrimaryButton>
+        <button
+          type="submit"
+          aria-label="Send message"
+          disabled={sending || !draft.trim() || !verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}
+          className="pressable flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brown text-lg text-white shadow-[0_2px_10px_rgb(74_46_21/0.3)] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          ➤
+        </button>
       </form>
 
       {/* Offer — and bargain price: the same offer flow, opened

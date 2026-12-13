@@ -6,18 +6,28 @@ import { fetchConversationsChecked, fetchParticipantsVerified } from "../lib/cha
 import { agreedPriceLive } from "../lib/listings";
 import { formatMoney } from "../lib/fees";
 
+// Design 3 (Richard, 2026-12-13): WhatsApp-style stamp —
+// time today, "Yesterday", then the date.
 function timeAgo(iso) {
   if (!iso) return "";
-  const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return "Just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  const d = new Date(iso);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = new Date(d);
+  day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff <= 0)
+    return d.toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" });
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString("en-NG", { day: "numeric", month: "short" });
 }
 
 export default function Chat({ verification }) {
   const { user } = useAuth();
   const [conversations, setConversations] = useState([]);
+  // Design 3: search chats by name or item (client-side only —
+  // filters the chats already loaded, no extra reads).
+  const [query, setQuery] = useState("");
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -252,12 +262,12 @@ export default function Chat({ verification }) {
   }, [user, retryTick]);
 
   return (
-    <div className="space-y-8">
-      <h1 className="text-2xl font-bold">Chat</h1>
+    <div className="space-y-6 pb-24">
+      <h1 className="text-2xl font-extrabold">Chat</h1>
       {!verification ? (
-        <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">
-          <p className="font-bold text-brown-dark">Only verified people can chat</p>
-          <p className="mt-1 text-brown-dark/80">
+        <div className="rounded-[18px] border border-brown/40 bg-brown-soft p-5 text-sm dark:bg-brown-dark/40">
+          <p className="font-bold text-brown-dark dark:text-brown-soft">Only verified people can chat</p>
+          <p className="mt-1 text-brown-dark/80 dark:text-brown-soft/80">
             Get verified first, then you can message sellers and buyers.
           </p>
           <Link to="/verify" className="mt-3 inline-block">
@@ -318,69 +328,112 @@ export default function Chat({ verification }) {
         />
       ) : (
         <>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search name or item…"
+            aria-label="Search chats"
+            className="min-h-12 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-base focus:border-brown dark:border-neutral-800 dark:bg-neutral-950 sm:text-sm"
+          />
+          {(() => {
+            const q = query.trim().toLowerCase();
+            const shown = q
+              ? conversations.filter((c) =>
+                  [c.listing_title, c.seller_label, c.lastMessage?.body]
+                    .filter(Boolean)
+                    .some((v) => v.toLowerCase().includes(q))
+                )
+              : conversations;
+            if (shown.length === 0)
+              return (
+                <p className="py-6 text-center text-sm text-neutral-500">
+                  No chats match “{query.trim()}”.
+                </p>
+              );
+            return (
+              <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                {shown.map((c) => {
+                  const isBuyer = c.buyer_id === user?.id;
+                  const other = isBuyer ? c.seller_label || "Seller" : "Buyer";
+                  const lapsed = isBuyer
+                    ? unverifiedSellerIds[c.seller_id]
+                    : unverifiedBuyerIds[c.buyer_id];
+                  const dealLive = agreedPriceLive(c.agreed_price, c.agreed_terms);
+                  const preview =
+                    c.lastMessage?.kind === "offer"
+                      ? `Offer: ${formatMoney(c.lastMessage.offer_amount, c.listing_currency || "NGN")}`
+                      : c.lastMessage?.body || "Chat started";
+                  const unread = c.unreadCount > 0;
+                  return (
+                    <li key={c.id}>
+                      <Link
+                        to={`/chat/${c.id}`}
+                        className="flex min-h-[76px] items-center gap-3.5 px-1 py-3.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-extrabold text-white ${
+                            isBuyer ? "bg-brown" : "bg-neutral-500 dark:bg-neutral-700"
+                          }`}
+                        >
+                          {(other.trim()[0] || "?").toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className="truncate font-bold">
+                              {other}
+                              {!lapsed ? (
+                                <span className="text-brown" title="Verified"> ✓</span>
+                              ) : null}
+                            </span>
+                            <span
+                              className={`shrink-0 text-xs ${
+                                unread ? "font-bold text-brown" : "text-neutral-400"
+                              }`}
+                            >
+                              {timeAgo(c.last_message_at || c.created_at)}
+                            </span>
+                          </span>
+                          <span
+                            className={`mt-0.5 block truncate text-sm ${
+                              unread
+                                ? "font-bold text-neutral-900 dark:text-white"
+                                : "text-neutral-500"
+                            }`}
+                          >
+                            {preview}
+                          </span>
+                          <span className="mt-0.5 block truncate text-xs text-neutral-400">
+                            {c.listing_title || "Listing"} ·{" "}
+                            {formatMoney(
+                              dealLive ? c.agreed_price : c.listing_price,
+                              c.listing_currency || "NGN"
+                            )}
+                            {dealLive ? " (agreed price)" : ""}
+                            {isBuyer ? "" : " · You are the seller"}
+                          </span>
+                          {lapsed ? (
+                            <span className="mt-0.5 block text-xs font-semibold text-neutral-500">
+                              This {isBuyer ? "seller" : "buyer"} is no longer verified
+                            </span>
+                          ) : null}
+                        </span>
+                        {unread ? (
+                          <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-brown px-1.5 text-xs font-extrabold text-white">
+                            {c.unreadCount}
+                          </span>
+                        ) : null}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          })()}
           <p className="text-sm text-neutral-500">
             Showing the first {conversations.length} {conversations.length === 1 ? "chat" : "chats"}
             {hasMore ? " — older chats are below." : "."}
           </p>
-          <ul className="space-y-3">
-            {conversations.map((c) => {
-            const isBuyer = c.buyer_id === user?.id;
-            const other = isBuyer ? c.seller_label : "Buyer";
-            // (Milestone 40b) A deal older than 48 hours has
-            // lapsed: the list shows the listing price, not a
-            // dead agreed price.
-            const dealLive = agreedPriceLive(c.agreed_price, c.agreed_terms);
-            const preview =
-              c.lastMessage?.kind === "offer"
-                ? `Offer: ${formatMoney(c.lastMessage.offer_amount, c.listing_currency || "NGN")}`
-                : c.lastMessage?.body || "Chat started";
-            return (
-              <li key={c.id}>
-                <Link
-                  to={`/chat/${c.id}`}
-                  className="block rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{c.listing_title || "Listing"}</p>
-                      <p className="mt-0.5 text-sm text-neutral-500">
-                        {isBuyer ? `Seller: ${other}` : "You are the seller"} ·{" "}
-                        {formatMoney(dealLive ? c.agreed_price : c.listing_price, c.listing_currency || "NGN")}
-                        {dealLive ? " (agreed price)" : ""}
-                      </p>
-                      {/* Milestone 19: buyer-side only — the other
-                          party is the seller, and that seller is no
-                          longer verified. */}
-                      {isBuyer && unverifiedSellerIds[c.seller_id] ? (
-                        <p className="mt-1 text-sm font-semibold text-neutral-500">
-                          This seller is no longer verified
-                        </p>
-                      ) : null}
-                      {/* (M56) L5: seller-side mirror — the buyer is
-                          no longer verified. */}
-                      {!isBuyer && unverifiedBuyerIds[c.buyer_id] ? (
-                        <p className="mt-1 text-sm font-semibold text-neutral-500">
-                          This buyer is no longer verified
-                        </p>
-                      ) : null}
-                      <p className="mt-1 truncate text-sm text-neutral-500">{preview}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="text-xs text-neutral-400">
-                        {timeAgo(c.last_message_at || c.created_at)}
-                      </span>
-                      {c.unreadCount > 0 ? (
-                        <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-brown px-1.5 text-xs font-bold text-white">
-                          {c.unreadCount}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                </Link>
-              </li>
-            );
-          })}
-          </ul>
           {hasMore && (
             <GhostButton className="w-full py-3" disabled={loadingMore} onClick={loadMore}>
               {loadingMore ? "Loading…" : "Load more"}
