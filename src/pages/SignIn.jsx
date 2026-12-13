@@ -6,6 +6,8 @@ import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function friendlyError(err) {
   const msg = err?.message || "";
   if (/invalid login credentials/i.test(msg))
@@ -64,6 +66,15 @@ export default function SignIn() {
   // so a same-tick double-tap passed them twice. One ref covers all
   // of them: no two may run at once.
   const inFlightRef = useRef(false);
+  const emailRef = useRef(null);
+  // Browser autofill can fill the box without firing onChange, so
+  // React state stays empty while the email is on screen. Always
+  // read the box itself (and sync state) before validating.
+  function currentEmail() {
+    const v = (emailRef.current?.value ?? email).trim();
+    if (v !== email) setEmail(v);
+    return v;
+  }
   // Milestone 20 (APP-16): password reset — sends a reset link to
   // the email typed above, nothing more. The link returns to this
   // page, where the student sets a new password.
@@ -157,7 +168,8 @@ export default function SignIn() {
     if (resetBusy) return;
     setError("");
     setResetSent(false);
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) {
+    const addr = currentEmail();
+    if (!EMAIL_RE.test(addr)) {
       setError("Enter your email address first, then tap Forgot password.");
       return;
     }
@@ -174,7 +186,7 @@ export default function SignIn() {
     setResetBusy(true);
     try {
       const { error: resetError } = await withTimeout(
-        supabase.auth.resetPasswordForEmail(email.trim(), {
+        supabase.auth.resetPasswordForEmail(addr, {
           redirectTo: `${window.location.origin}/signin`,
         })
       );
@@ -200,7 +212,8 @@ export default function SignIn() {
     }
     // A whitespace-only email used to reach Supabase and come back as
     // a confusing "invalid credentials" error.
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    const addr = currentEmail();
+    if (!EMAIL_RE.test(addr)) {
       setError("Enter a valid email address.");
       return;
     }
@@ -216,7 +229,7 @@ export default function SignIn() {
     inFlightRef.current = true;
     setBusy(true);
     try {
-      await signInEmail(email.trim(), password);
+      await signInEmail(addr, password);
       navigate("/");
     } catch (err) {
       setError(friendlyError(err));
@@ -308,9 +321,14 @@ export default function SignIn() {
           <label className="block text-sm font-semibold">
             Email address
             <input
+              ref={emailRef}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onInput={(e) => setEmail(e.target.value)}
               type="email"
+              name="email"
+              autoComplete="email"
+              inputMode="email"
               placeholder="you@example.com"
               className={`${inputCls} mt-1`}
             />
@@ -343,9 +361,14 @@ export default function SignIn() {
         <label className="block text-sm font-semibold">
           Email address
           <input
+            ref={emailRef}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onInput={(e) => setEmail(e.target.value)}
             type="email"
+            name="email"
+            autoComplete="email"
+            inputMode="email"
             placeholder="you@example.com"
             className={`${inputCls} mt-1`}
           />
@@ -356,6 +379,8 @@ export default function SignIn() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             type="password"
+            name="password"
+            autoComplete="current-password"
             placeholder="Your password"
             className={`${inputCls} mt-1`}
           />
