@@ -4,59 +4,89 @@ import { isBoosted } from "../lib/listings";
 
 export function BoostedBadge() {
   return (
-    <span className="inline-block rounded-full bg-brown px-2 py-0.5 text-xs font-bold text-white">
+    <span className="inline-block rounded-full bg-brown px-2.5 py-1 text-xs font-bold text-white">
       Boosted
     </span>
   );
 }
 
-export function ListingCard({ listing }) {
-  // Milestone 25: country badge + price in the seller's currency.
-  // Listings from before Milestone 25 carry no country — Nigeria.
+// Fix 9 (Richard, 2026-12-13): normal-size card, photo on top,
+// Boosted badge on the photo, save = bookmark button on the photo
+// top-right (dark circle outline / brown filled when saved), title,
+// seller/state/condition description, brown price. Save wiring is
+// optional: pages that pass saved + onToggleSave get the button
+// (Home, wired to the watchlist); other pages render as before.
+export function ListingCard({ listing, saved, onToggleSave }) {
   const country = listing.country || "Nigeria";
   const currency = listing.currency || "NGN";
+  const desc = [
+    listing.seller_label ? `${listing.seller_label} ✓` : null,
+    listing.state || country,
+    listing.condition,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <Link
-      to={`/listing/${listing.id}`}
-      className="pressable block rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800"
-    >
-      {listing.photos?.[0] ? (
-        <img
-          src={listing.photos[0]}
-          alt={listing.title}
-          className="h-32 w-full rounded-xl object-cover"
-          loading="lazy"
-        />
-      ) : (
-        <div className="flex h-32 items-center justify-center rounded-xl bg-neutral-100 text-sm text-neutral-400 dark:bg-neutral-900">
-          No photo yet
+    <div className="relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+      <Link to={`/listing/${listing.id}`} className="pressable block">
+        {listing.photos?.[0] ? (
+          <img
+            src={listing.photos[0]}
+            alt={listing.title}
+            className="h-32 w-full object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <div className="flex h-32 items-center justify-center bg-neutral-100 text-sm text-neutral-400 dark:bg-neutral-900">
+            No photo yet
+          </div>
+        )}
+        <div className="p-3.5">
+          <p className="truncate text-sm font-semibold">{listing.title}</p>
+          <p className="mt-1 truncate text-[13px] text-neutral-500">{desc}</p>
+          <p className="mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft">
+            {formatMoney(listing.price, currency)}
+          </p>
+          <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+            {listing.ships_to === "nationwide"
+              ? country !== "Nigeria"
+                ? "Ships worldwide"
+                : "Ships nationwide"
+              : country !== "Nigeria"
+                ? "Same region only"
+                : "Same state only"}
+          </span>
         </div>
-      )}
-      <div className="mt-2 flex items-start justify-between gap-2">
-        <p className="text-sm font-semibold">{listing.title}</p>
-        {isBoosted(listing) ? <BoostedBadge /> : null}
-      </div>
-      <p className="text-sm text-neutral-500">
-        {listing.condition}
-        {listing.university ? ` · ${listing.university}` : ""}
-      </p>
-      <p className="text-sm text-neutral-500">{listing.state}</p>
-      <p className="mt-1 font-bold">{formatMoney(listing.price, currency)}</p>
-      <span className="mt-1 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-        {country}
-      </span>{" "}
-      {listing.ships_to === "nationwide" ? (
-        <span className="mt-1 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-          {/* Night deep check 2026-11-29: "nationwide" means anywhere
-              in the world for a non-Nigerian seller, not "within
-              Nigeria". */}
-          {country !== "Nigeria" ? "Ships worldwide" : "Ships nationwide"}
+      </Link>
+      {isBoosted(listing) ? (
+        <span className="absolute left-2.5 top-2.5">
+          <BoostedBadge />
         </span>
-      ) : (
-        <span className="mt-1 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-          {country !== "Nigeria" ? "Same region only" : "Same state only"}
-        </span>
-      )}
-    </Link>
+      ) : null}
+      {onToggleSave ? (
+        <button
+          type="button"
+          aria-label={saved ? "Remove from saved items" : "Save item"}
+          aria-pressed={!!saved}
+          onClick={() => onToggleSave(listing)}
+          className={`pressable absolute right-2.5 top-2.5 flex h-[38px] w-[38px] items-center justify-center rounded-full ${
+            saved ? "bg-brown" : "bg-black/55"
+          }`}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill={saved ? "#fff" : "none"}
+            stroke="#fff"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 3h12v18l-6-4-6 4z" />
+          </svg>
+        </button>
+      ) : null}
+    </div>
   );
 }

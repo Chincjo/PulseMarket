@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CATEGORIES, UNIVERSITY_NAMES, universityState } from "../lib/data";
+import { universityState } from "../lib/data";
 import { EmptyState, PrimaryButton, Reveal } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
 import GracePicker from "../components/GracePicker";
@@ -13,7 +13,7 @@ import {
   onGracePickerClosedChange,
   setGracePickerClosed,
 } from "../lib/grace";
-import { fetchActiveListingsChecked, fetchBoostedListingsChecked, sortListings, visibleTo } from "../lib/listings";
+import { fetchActiveListingsChecked, fetchBoostedListingsChecked, fetchWatchlistIds, isBoosted, setWatchlisted, sortListings, visibleTo } from "../lib/listings";
 
 export default function Home({ user, verification }) {
   const navigate = useNavigate();
@@ -25,6 +25,24 @@ export default function Home({ user, verification }) {
   const [loadFailed, setLoadFailed] = useState(false);
   // Re-run the load effect (retry button below).
   const [retryTick, setRetryTick] = useState(0);
+  // Fix 9: feed tabs + saved (watchlist) ids for the bookmark button.
+  const [tab, setTab] = useState("foryou");
+  const [savedIds, setSavedIds] = useState(() => new Set());
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    fetchWatchlistIds(user.id).then((ids) => {
+      if (!cancelled) setSavedIds(new Set(ids));
+    });
+    return () => { cancelled = true; };
+  }, [user]);
+  const toggleSave = async (listing) => {
+    if (!user) { navigate("/signin"); return; }
+    const next = !savedIds.has(listing.id);
+    setSavedIds((prev) => { const s = new Set(prev); if (next) s.add(listing.id); else s.delete(listing.id); return s; });
+    const ok = await setWatchlisted(user.id, listing.id, next);
+    if (!ok) setSavedIds((prev) => { const s = new Set(prev); if (next) s.delete(listing.id); else s.add(listing.id); return s; });
+  };
   // Milestone 42 (B2): the new-user grace picker. `graceRow`
   // starts undefined (not loaded yet); null means "loaded, no
   // row" — only then does the picker show. A failed read leaves
@@ -198,11 +216,9 @@ export default function Home({ user, verification }) {
       myState ? l.state === myState : myCountry ? (l.country || "Nigeria") === myCountry : false
     )
   );
-  // Milestone 20 (APP-16): "Just dropped" must not repeat the
-  // near-you items above it — the same listing used to show twice
-  // on one screen.
-  const nearYouIds = new Set(nearYou.map((l) => l.id));
-  const justDropped = sortListings(visible.filter((l) => !nearYouIds.has(l.id)));
+  const forYou = sortListings(visible);
+  const boostedFeed = sortListings(visible.filter((l) => isBoosted(l)));
+  const verified = verification?.status === "approved";
 
   return (
     <div className="space-y-8">
@@ -222,198 +238,93 @@ export default function Home({ user, verification }) {
           />
         )}
       <Reveal>
-      <section className="pt-2">
-        <h1 className="text-3xl font-bold leading-tight sm:text-4xl">
-          Buy and sell safely with verified sellers.
-        </h1>
-        <p className="mt-2 text-neutral-500">
-          Across Nigeria and around the world. Your money stays on hold until you
-          meet, inspect and approve.
-        </p>
-        <form
-          className="mt-4 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const q = (new FormData(e.target).get("q") || "").toString().trim().slice(0, 200);
-            navigate(`/search?q=${encodeURIComponent(q)}`);
-          }}
-        >
-          <input
-            name="q"
-            maxLength={200}
-            placeholder="Search items, e.g. calculator"
-            className="min-h-11 w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
-          />
-          <button className="pressable rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white">
-            Search
-          </button>
-        </form>
-      </section>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const q = (new FormData(e.target).get("q") || "").toString().trim().slice(0, 200);
+          navigate(`/search?q=${encodeURIComponent(q)}`);
+        }}
+      >
+        <input
+          name="q"
+          maxLength={200}
+          placeholder="Search PulseMarket"
+          aria-label="Search PulseMarket"
+          className="min-h-12 w-full rounded-full border border-neutral-200 bg-neutral-50 px-5 py-3 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-800 dark:bg-neutral-950 sm:text-sm"
+        />
+      </form>
       </Reveal>
 
       <Reveal>
-      <section>
-        <h2 className="text-lg font-bold">Trending</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {CATEGORIES.map((c) => (
-            <Link
-              key={c}
-              to={`/search?category=${encodeURIComponent(c)}`}
-              className="rounded-full border border-neutral-300 px-3 py-1.5 text-sm dark:border-neutral-700"
+      <nav aria-label="Categories" className="grid grid-cols-4 gap-3.5 text-center text-xs">
+        {[
+          ["Phones", "▦", "/search?category=Phones%20%26%20gadgets"],
+          ["Fashion", "👕", "/search?category=Fashion"],
+          ["Books", "📚", "/search?category=Books%20%26%20study"],
+          ["Swap", "⇄", "/swap"],
+        ].map(([label, icon, to]) => (
+          <Link key={label} to={to} className="pressable block">
+            <span className="flex items-center justify-center rounded-[18px] border border-neutral-200 bg-neutral-50 py-4 text-[22px] dark:border-neutral-800 dark:bg-neutral-950" aria-hidden="true">{icon}</span>
+            <span className="mt-2 block">{label}</span>
+          </Link>
+        ))}
+      </nav>
+      </Reveal>
+
+      <div>
+        <div className="flex gap-5 overflow-x-auto font-bold" role="tablist" aria-label="Home feed">
+          {[["foryou", "For you"], ["near", "Near you"], ["swap", "Swap"], ["boosted", "Boosted"]].map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => (id === "swap" ? navigate("/swap") : setTab(id))}
+              className={`pressable min-h-11 shrink-0 border-b-[3px] pb-2 ${tab === id ? "border-brown text-brown-dark dark:text-brown-soft" : "border-transparent text-neutral-500"}`}
             >
-              {c}
-            </Link>
+              {label}
+            </button>
           ))}
         </div>
-      </section>
-      </Reveal>
-
-      <Reveal>
-      <section>
-        <h2 className="text-lg font-bold">Near you{myState ? ` — ${myState}` : ""}</h2>
-        <div className="mt-3">
+        <div className="mt-5">
           {loadingListings ? (
             <p className="text-sm text-neutral-500">Loading listings…</p>
           ) : loadFailed ? (
             <div className="space-y-2">
-              <p className="text-sm text-neutral-500">
-                Could not load listings — check your connection and try again.
-              </p>
-              <PrimaryButton
-                onClick={() => {
-                  setLoadFailed(false);
-                  setLoadingListings(true);
-                  setRetryTick((t) => t + 1);
-                }}
-              >
-                Try again
-              </PrimaryButton>
+              <p className="text-sm text-neutral-500">Could not load listings — check your connection and try again.</p>
+              <PrimaryButton onClick={() => { setLoadFailed(false); setLoadingListings(true); setRetryTick((t) => t + 1); }}>Try again</PrimaryButton>
             </div>
-          ) : nearYou.length === 0 ? (
-            // No state is known yet (verification has no university)
-            // — "nothing near you" would be a lie, because the page
-            // has no idea where "near you" is.
-            myState ? (
-              <EmptyState
-                title="Nothing listed near you yet"
-                // Morning deep check 2026-12-01 (m39): only the 60
-                // newest listings are fetched, so "nothing near you"
-                // only means nothing near you among those — say so
-                // instead of claiming the campus is empty.
-                body="No listings near you among the newest items yet. Be the first seller on your campus — post your first item and students nearby will see it here."
-                action={
-                  <Link to="/sell">
-                    <PrimaryButton>Post your first item</PrimaryButton>
-                  </Link>
-                }
-              />
-            ) : (
-              // Night deep check 2026-11-28: ordinary (Milestone 25)
-              // users have no university and never will — telling
-              // them to wait for one is wrong. They get the area line.
-              // Morning deep check 2026-12-01 (m40): while the
-              // verification prop has not arrived yet (null), do not
-              // claim the university "is not set" — that line only
-              // shows once verification has loaded and has no
-              // university.
-              <p className="text-sm text-neutral-500">
-                {verification?.accountType === "ordinary"
-                  ? "Listings near you will appear here once items are listed in your area."
-                  : verification
-                    ? "Listings near you will appear here once your university is set."
-                    : // Night deep check 2026-12-01: App.jsx already
-                      // passes the signed-in user — a signed-in
-                      // student whose verification has not loaded
-                      // yet must not be told to "Sign in".
-                      user
-                      ? "Get verified to see listings near you."
-                      : "Sign in and get verified to see listings near you."}
-              </p>
-            )
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              {nearYou.slice(0, 6).map((l) => (
-                <ListingCard key={l.id} listing={l} />
-              ))}
+          ) : tab === "near" && !verified ? (
+            <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#2a1c0e]">
+              <p className="font-bold">Get verified to see listings near you</p>
+              <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300">Verification shows your area, then nearby items appear here.</p>
+              <Link to="/verify" className="mt-4 inline-block"><PrimaryButton>Get verified</PrimaryButton></Link>
             </div>
-          )}
+          ) : (() => {
+            const feed = tab === "near" ? nearYou : tab === "boosted" ? boostedFeed : forYou;
+            if (feed.length === 0) {
+              return tab === "boosted" ? (
+                <EmptyState title="No boosted items yet" body="Boosted items will show here. Boost yours from ₦500." action={<Link to="/plans"><PrimaryButton>Plans &amp; Boost</PrimaryButton></Link>} />
+              ) : tab === "near" ? (
+                <EmptyState title="Nothing listed near you yet" body="No listings near you among the newest items yet. Be the first seller in your area." action={<Link to="/sell"><PrimaryButton>Post your first item</PrimaryButton></Link>} />
+              ) : (
+                <EmptyState title="No items yet — be the first to sell" body="Post your first item and buyers will see it here." action={<Link to="/sell"><PrimaryButton>Sell an item</PrimaryButton></Link>} />
+              );
+            }
+            return (
+              <>
+                <div className="grid grid-cols-2 gap-[18px]">
+                  {feed.slice(0, 12).map((l) => (
+                    <ListingCard key={l.id} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
+                  ))}
+                </div>
+                {listings.length >= 60 ? (
+                  <p className="mt-4 text-sm text-neutral-500">Showing the newest 60 listings — search to see more.</p>
+                ) : null}
+              </>
+            );
+          })()}
         </div>
-      </section>
-      </Reveal>
-
-      <Reveal>
-      <section>
-        <h2 className="text-lg font-bold">Just dropped</h2>
-        <div className="mt-3">
-          {loadingListings ? (
-            <p className="text-sm text-neutral-500">Loading listings…</p>
-          ) : loadFailed ? (
-            <div className="space-y-2">
-              <p className="text-sm text-neutral-500">
-                Could not load listings — check your connection and try again.
-              </p>
-              <PrimaryButton
-                onClick={() => {
-                  setLoadFailed(false);
-                  setLoadingListings(true);
-                  setRetryTick((t) => t + 1);
-                }}
-              >
-                Try again
-              </PrimaryButton>
-            </div>
-          ) : justDropped.length === 0 ? (
-            // Fix 2 (Richard, 2026-12-13): with the test listing
-            // gone, an empty Just dropped says so plainly and
-            // points at selling — real items only here.
-            <EmptyState
-              title="No items yet — be the first to sell"
-              body="Post your first item and buyers will see it here."
-              action={
-                <Link to="/sell">
-                  <PrimaryButton>Sell an item</PrimaryButton>
-                </Link>
-              }
-            />
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              {justDropped.slice(0, 6).map((l) => (
-                <ListingCard key={l.id} listing={l} />
-              ))}
-            </div>
-          )}
-          {/* Night deep check 2026-12-06: the feed only ever loads
-              60 rows — older listings past that line were invisible
-              with no sign they existed. Say so, so a student looking
-              for an older item knows to search instead of assuming
-              it is gone. */}
-          {listings.length >= 60 ? (
-            <p className="mt-3 text-sm text-neutral-500">
-              Showing the newest 60 listings — search to see more.
-            </p>
-          ) : null}
-        </div>
-      </section>
-      </Reveal>
-
-      <Reveal>
-      <section>
-        <h2 className="text-lg font-bold">Universities on PulseMarket</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {UNIVERSITY_NAMES.slice(0, 12).map((u) => (
-            <span
-              key={u}
-              className="rounded-full bg-neutral-100 px-3 py-1.5 text-sm dark:bg-neutral-900"
-            >
-              {u}
-            </span>
-          ))}
-          <span className="rounded-full bg-brown-soft px-3 py-1.5 text-sm font-semibold text-brown-dark">
-            + more across Nigeria
-          </span>
-        </div>
-      </section>
-      </Reveal>
+      </div>
     </div>
   );
 }
