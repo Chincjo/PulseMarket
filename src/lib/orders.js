@@ -581,8 +581,8 @@ export async function createOrder({
     // a second read that could disagree.
     // (Milestone 40b) The agreed price is charged only while the
     // deal is live: 48 hours after acceptance it lapses and the
-    // buyer pays the listing price. A price with no snapshot has
-    // no accept time to measure and is honoured as before.
+    // buyer pays the listing price. A price with no snapshot is
+    // dead too (M66) — it cannot be revived after expiry/cancel.
     const serverAgreed = agreedPriceLive(agreedConv?.agreed_price, agreedConv?.agreed_terms)
       ? Number(agreedConv?.agreed_price)
       : NaN;

@@ -392,14 +392,14 @@ export function liveAgreedTerms(raw) {
 
 // The agreed PRICE is live only while the deal is: a snapshot
 // with an accept time lapses 48 hours after it, and the price
-// lapses with it. A price with NO snapshot (a deal agreed before
-// snapshots existed) has no accept time to measure, so it is
-// honoured as before — the expiry rule never breaks a live deal
-// that predates it.
+// lapses with it. A price with NO snapshot is dead (M66): clearing
+// then resetting an old accepted amount used to strip the expiry
+// and revive it forever, so only a fresh respond_offer snapshot
+// honours a price — the server enforces the same at order insert.
 export function agreedPriceLive(agreedPrice, rawTerms) {
   if (agreedPrice == null) return false;
   const terms = parseAgreedTerms(rawTerms);
-  if (!terms) return true;
+  if (!terms) return false;
   return !agreedDealExpired(terms.acceptedAt);
 }
 
