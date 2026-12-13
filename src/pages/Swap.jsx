@@ -191,7 +191,7 @@ export default function Swap({ verification }) {
   );
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-8 pb-24">
       <SellSwapTabs active="swap" />
       <Link to="/plans" className="block rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
         <span className="font-bold">Plans &amp; Boost →</span>{" "}

@@ -198,7 +198,7 @@ export default function Settings({ applyAppearance }) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <h1 className="text-2xl font-bold">Settings</h1>
 
       <section className="space-y-3">

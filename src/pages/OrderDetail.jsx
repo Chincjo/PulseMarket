@@ -382,7 +382,7 @@ export default function OrderDetail() {
   const copyEmail = () => copyText(OWNER_EMAIL, (ok) => setCopied(ok ? "Email copied." : "Copy failed — the email is " + OWNER_EMAIL));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <Link to="/dashboard" className="text-sm font-semibold text-brown">
         ← Back to dashboard
       </Link>

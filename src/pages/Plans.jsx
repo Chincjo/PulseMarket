@@ -59,7 +59,7 @@ export default function Plans() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-bold">Plans &amp; Boost</h1>
         <p className="mt-1 text-sm text-neutral-500">

@@ -252,7 +252,7 @@ export default function Chat({ verification }) {
   }, [user, retryTick]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <h1 className="text-2xl font-bold">Chat</h1>
       {!verification ? (
         <div className="rounded-2xl border border-brown/40 bg-brown-soft p-4 text-sm">

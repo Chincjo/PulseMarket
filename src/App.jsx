@@ -53,8 +53,6 @@ const TABS = [
   { to: "/search", label: "Search", icon: "⌕" },
   { to: "/sell", label: "Sell", icon: "+" },
   { to: "/chat", label: "Chat", icon: "✉" },
-  { to: "/dashboard", label: "Dashboard", icon: "▦" },
-  { to: "/wallet", label: "Wallet", icon: "◈" },
   { to: "/profile", label: "Profile", icon: "○" },
 ];
 
@@ -769,7 +767,7 @@ function Shell() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:pb-24">
+      <main className="mx-auto max-w-2xl px-4 pb-36 pt-6 sm:pb-32">
         <Routes key={user.id}>
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
@@ -838,7 +836,7 @@ function Shell() {
         graceUi.offer &&
         isGraceOfferLive(graceUi.offer) &&
         graceClosed &&
-        // (M56) M6: hidden on /sell — the ball (fixed bottom-20
+        // (M56) M6: hidden on /sell — the ball (fixed bottom-24
         // right-4) sat on top of the Sell Publish button (the Sell
         // action bar is fixed bottom-16, full width). The bar
         // itself never moves.
@@ -864,7 +862,7 @@ function Shell() {
         className={`to-top${scrolled && location.pathname !== "/sell" && location.pathname !== "/swap" ? " show" : ""}`}
         style={
           graceUi.loaded && graceUi.row === null && graceUi.offer && isGraceOfferLive(graceUi.offer) && graceClosed
-            ? { bottom: "10rem" }
+            ? { bottom: "10.75rem" }
             : undefined
         }
       >
@@ -872,17 +870,17 @@ function Shell() {
       </button>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
-        <div className="mx-auto grid max-w-2xl grid-cols-7">
+        <div className="mx-auto grid max-w-2xl grid-cols-5 px-2">
           {TABS.map((t) => (
             <NavLink
               key={t.to}
               to={t.to}
               end={t.to === "/"}
               className={({ isActive }) =>
-                `flex min-h-14 flex-col items-center justify-center gap-0.5 py-2 text-xs font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
+                `flex min-h-16 flex-col items-center justify-center gap-1 py-2 text-[13px] font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
               }
             >
-              <span className={`flex h-8 w-8 items-center justify-center rounded-full text-base leading-none ${t.label === "Sell" ? "bg-brown text-lg text-white shadow-[0_2px_10px_rgb(74_46_21/0.35)]" : ""}`}>
+              <span className={`flex items-center justify-center rounded-full leading-none ${t.label === "Sell" ? "-mt-6 h-12 w-12 bg-brown text-[22px] text-white shadow-[0_4px_14px_rgb(74_46_21/0.4)] ring-4 ring-white dark:ring-black" : "h-9 w-9 text-lg"}`}>
                 {t.icon}
               </span>
               {t.label}

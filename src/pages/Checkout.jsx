@@ -763,7 +763,7 @@ export default function Checkout() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <Link to={`/listing/${listing.id}`} className="text-sm font-semibold text-brown">
         ← Back to item
       </Link>

@@ -453,7 +453,7 @@ export default function Handoff() {
   // attempt failed with "This order is closed" on top of it.
   if (["cancelled", "refunded", "released"].includes(order.status)) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-8">
         <Link to={`/order/${order.id}`} className="text-sm font-semibold text-brown">
           ← Back to order
         </Link>
@@ -466,7 +466,7 @@ export default function Handoff() {
   }
   if (order.delivery_method !== "meetup") {
     return (
-      <div className="space-y-5">
+      <div className="space-y-8">
         <Link to={`/order/${order.id}`} className="text-sm font-semibold text-brown">
           ← Back to order
         </Link>
@@ -488,7 +488,7 @@ export default function Handoff() {
   const canConfirm = status?.scanned && myPhotoDone && !myConfirmed;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <Link to={`/order/${order.id}`} className="text-sm font-semibold text-brown">
         ← Back to order
       </Link>

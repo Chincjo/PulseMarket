@@ -570,7 +570,7 @@ export default function ListingDetail() {
   const hiddenByState = !visibleTo(listing, buyerState, buyerCountry || null);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       {listing.photos?.length ? (
         <div>
           <img

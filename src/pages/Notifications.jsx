@@ -327,7 +327,7 @@ export default function Notifications() {
     boostsEndingSoon.length;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Notifications</h1>

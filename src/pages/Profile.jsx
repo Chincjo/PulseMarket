@@ -94,7 +94,7 @@ export default function Profile({ user, verification }) {
       : verification?.university;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-8 pb-24">
       <div className="pt-3 text-center">
         <div className="mx-auto flex h-[84px] w-[84px] items-center justify-center rounded-full bg-brown text-[34px] font-bold text-white">
           {(user?.email?.[0] || "P").toUpperCase()}
@@ -121,9 +121,9 @@ export default function Profile({ user, verification }) {
       </div>
 
       <Group title="My shop">
-        <Row icon="listings" label="My listings" to="/dashboard" />
-        <Row icon="boost" label="Plans & Boost" to="/plans" />
-        <Row icon="wallet" label="Wallet" to="/wallet" last />
+        <Row icon="listings" label="Dashboard" to="/dashboard" />
+        <Row icon="wallet" label="Wallet" to="/wallet" />
+        <Row icon="boost" label="Plans & Boost" to="/plans" last />
       </Group>
 
       <Group title="Account">

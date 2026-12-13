@@ -164,7 +164,7 @@ export default function Search({ verification }) {
   }, [all, q, category, condition, university, country, state, minNum, maxNum, sort, myState, myCountry]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <h1 className="text-2xl font-bold">Search</h1>
       <input
         value={q}

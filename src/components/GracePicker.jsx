@@ -135,7 +135,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
 // The minimised picker: a small ball in the corner with a LIVE
 // 24-hour countdown (the offer clock — 24h from when the picker
 // first appeared). Tapping it re-opens the picker. It sits above
-// the bottom nav (bottom-20). It is hidden on /sell (App.jsx) —
+// the bottom nav (bottom-24). It is hidden on /sell (App.jsx) —
 // it used to cover the Sell Publish button. When the countdown
 // reaches zero it removes itself; the offer is over. The countdown
 // is a display only: the server trigger is the authority on whether
@@ -158,7 +158,7 @@ export function GraceBall({ offerRow, onOpen }) {
       onClick={onOpen}
       aria-label="Your free-days offer — tap to pick a box"
       title="Your free-days offer — tap to pick a box"
-      className="fixed bottom-20 right-4 z-40 flex h-16 w-16 flex-col items-center justify-center rounded-full bg-brown text-white shadow-lg"
+      className="fixed bottom-24 right-4 z-40 flex h-[58px] w-[58px] flex-col items-center justify-center rounded-full bg-brown text-white shadow-lg"
     >
       <span className="text-[11px] font-bold leading-none">
         {hh}:{mm}:{ss}

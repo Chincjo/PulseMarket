@@ -357,7 +357,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex-1 text-2xl font-bold">Dashboard</h1>
         <Link to="/plans"><PrimaryButton>Plans &amp; Boost</PrimaryButton></Link>
