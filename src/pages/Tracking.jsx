@@ -911,7 +911,12 @@ export default function Tracking() {
                   {CHECKPOINT_LABELS[c.status] || c.status}
                   {c.location ? <span className="font-normal text-neutral-500"> · {c.location}</span> : null}
                 </p>
-                <p className="text-xs text-neutral-500">{timeAgo(c.created_at)}</p>
+                <p className="text-xs text-neutral-500">
+                  {timeAgo(c.created_at)} ·{" "}
+                  {c.source === "team" ? "Team update"
+                    : c.source === "carrier" ? "Carrier update"
+                    : "Seller-reported update — not carrier-confirmed"}
+                </p>
                 {c.note && <p className="mt-1 text-sm">{c.note}</p>}
                 {c.photo && (
                   <a href={signedPhotoUrls.get(c.photo) || c.photo} target="_blank" rel="noreferrer" className="text-sm font-semibold text-brown underline">

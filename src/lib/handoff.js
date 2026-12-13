@@ -253,11 +253,15 @@ export async function ensureSellerCode(orderId) {
   // the code that won instead of failing.
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const code = generateSellerCode();
-    const { error } = await supabase
+    // M70: the server generates the code (guard trigger replaces
+    // whatever we send) — read the stored code back and show THAT.
+    const { data: made, error } = await supabase
       .from("handoff_codes")
-      .insert({ order_id: orderId, code });
-    if (!error) {
+      .insert({ order_id: orderId, code: generateSellerCode() })
+      .select("code")
+      .single();
+    const code = made?.code;
+    if (!error && code) {
       // Night deep check 2026-12-06: nobody was told the seller
       // code was created — the seller only knew by opening the
       // page, and the buyer never knew to ask for it. Tell both

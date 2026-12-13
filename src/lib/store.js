@@ -47,11 +47,20 @@ export function saveSettings(s) {
   save("pm-settings", s);
 }
 
-// Student verification record (server copy lands in Milestone 3; the
-// device copy stays as the offline fallback).
+// Verification device copy (M70): MINIMAL only — userId, status,
+// accountType. Names, student ID, invite code and photo paths are
+// PII and no longer persist in localStorage (shared phone / XSS);
+// the server row refills the full record on sign-in. Legacy full
+// copies are stripped on first read.
+const minimalVerification = (v) =>
+  v ? { userId: v.userId || null, status: v.status || null, accountType: v.accountType || null } : null;
 export function getVerification() {
-  return load("pm-verification", null);
+  const v = load("pm-verification", null);
+  if (!v) return null;
+  const m = minimalVerification(v);
+  if (Object.keys(v).length > 3) save("pm-verification", m);
+  return m;
 }
 export function saveVerification(v) {
-  save("pm-verification", v);
+  save("pm-verification", minimalVerification(v));
 }

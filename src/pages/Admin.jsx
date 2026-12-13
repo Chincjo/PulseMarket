@@ -1864,6 +1864,11 @@ export default function Admin() {
                       {timeAgo(v.created_at)}
                     </p>
                     <p className="mt-1 text-xs text-neutral-500">User: {v.user_id}</p>
+                    {v.duplicate_warning ? (
+                      <p className="mt-2 rounded-lg bg-red-50 p-2 text-sm font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                        ⚠ {v.duplicate_warning}
+                      </p>
+                    ) : null}
                     {v.account_type === "ordinary" ? (
                       !v.face_photo_url ? (
                         <p className="mt-2 text-sm text-red-600">

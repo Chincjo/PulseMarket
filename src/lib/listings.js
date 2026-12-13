@@ -988,6 +988,17 @@ export async function replaceFaceVerificationPhotos(userId, selfieFile, govIdFil
 // (no updated_at column), so the queue keeps working during the
 // deploy window instead of erroring.
 export async function fetchPendingVerifications() {
+  const rows = await fetchPendingVerificationsInner();
+  // M70 duplicate/evasion warnings (best effort, team queue only).
+  try {
+    const { data } = await supabase.rpc("admin_duplicate_warnings");
+    const byId = Object.fromEntries((data || []).map((r) => [r.user_id, r.warning]));
+    for (const r of rows) if (byId[r.user_id]) r.duplicate_warning = byId[r.user_id];
+  } catch { /* warnings are advisory; queue still loads */ }
+  return rows;
+}
+
+async function fetchPendingVerificationsInner() {
   if (!supabase) return [];
   await requireOwner();
   const selectCols =
@@ -1193,6 +1204,19 @@ export const TEST_LISTING_ID = "7e7ba0ac-c895-41d7-896e-0a572e0b7a42";
 const isFeedListing = (l) =>
   l.id !== TEST_LISTING_ID && l.listing_type !== "swap" && !isListingExpired(l);
 
+// M70 trust ladder: batch-attach server-counted sales (distinct
+// buyers, released only) so listing cards can show real tiers.
+// Best effort — a missing RPC leaves seller_sales unset.
+async function attachSellerSales(rows) {
+  const ids = [...new Set((rows || []).map((r) => r.seller_id).filter(Boolean))];
+  if (!supabase || !ids.length) return rows;
+  const { data, error } = await supabase.rpc("seller_sales_counts", { p_ids: ids.slice(0, 200) });
+  if (error) return rows;
+  const byId = Object.fromEntries((data || []).map((r) => [r.seller_id, r.sales]));
+  for (const r of rows) r.seller_sales = byId[r.seller_id] ?? 0;
+  return rows;
+}
+
 export async function fetchActiveListings(limit = 200) {
   if (!supabase) return [];
   const { data, error } = await supabase
@@ -1205,7 +1229,7 @@ export async function fetchActiveListings(limit = 200) {
     dbError(error, "fetch listings");
     return [];
   }
-  return (data || []).filter(isFeedListing);
+  return attachSellerSales((data || []).filter(isFeedListing));
 }
 
 // Morning deep check 2026-12-01: checked version of
@@ -1224,7 +1248,7 @@ export async function fetchActiveListingsChecked(limit = 200) {
     dbError(error, "fetch listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter(isFeedListing), failed: false };
+  return { rows: await attachSellerSales((data || []).filter(isFeedListing)), failed: false };
 }
 
 // Night deep check 2026-12-02: boosted listings older than the
@@ -1246,7 +1270,7 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     dbError(error, "fetch boosted listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter(isFeedListing), failed: false };
+  return { rows: await attachSellerSales((data || []).filter(isFeedListing)), failed: false };
 }
 
 // One query for many listings (e.g. Evidence Locker titles) —

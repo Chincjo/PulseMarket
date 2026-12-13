@@ -1,1 +1,31 @@
-{"headers":[{"headers":[{"key":"X-Frame-Options","value":"DENY"},{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"}],"source":"/(.*)"}],"rewrites":[{"destination":"/index.html","source":"/(.*)"}]}
+{
+  "headers": [
+    {
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'sha256-hA9T5Sug9dKUrR6v3QGk4Z5B4ZAIEwm7k3P/pTsY55k=' https://va.vercel-scripts.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://jkvrkhqmzvpiovalhybf.supabase.co; media-src 'self' blob: https://jkvrkhqmzvpiovalhybf.supabase.co; connect-src 'self' https://jkvrkhqmzvpiovalhybf.supabase.co wss://jkvrkhqmzvpiovalhybf.supabase.co https://va.vercel-scripts.com https://vitals.vercel-insights.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; worker-src 'self' blob:"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ],
+      "source": "/(.*)"
+    }
+  ],
+  "rewrites": [
+    {
+      "destination": "/index.html",
+      "source": "/(.*)"
+    }
+  ]
+}

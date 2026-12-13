@@ -4,7 +4,6 @@
 import { formatMoney } from "./fees";
 import { estimateSwapValue } from "./swap";
 import { supabase } from "./supabase";
-import { notifyUser } from "./notifications";
 
 export function trustTier(sales) {
   if (sales >= 20) return { label: "Top Seller", icon: "🏆" };
@@ -12,14 +11,18 @@ export function trustTier(sales) {
   return null; // Verified ✓ is the base badge, shown separately.
 }
 
-// Completed sales = released/delivered orders. RLS may hide other
-// people's orders; then this returns null and no tier is claimed.
-export async function fetchSellerSales(sellerId) {
+// Completed sales (M70): server-counted released orders per
+// distinct buyer (seller_trust RPC) — RLS no longer hides them,
+// and wash sales to one alt account count once. Null = unknown,
+// no tier claimed.
+export async function fetchSellerTrust(sellerId) {
   if (!supabase || !sellerId) return null;
-  const { count, error } = await supabase.from("orders")
-    .select("id", { count: "exact", head: true })
-    .eq("seller_id", sellerId).in("status", ["released", "delivered"]);
-  return error ? null : count ?? 0;
+  const { data, error } = await supabase.rpc("seller_trust", { p_seller_id: sellerId });
+  return error ? null : data;
+}
+export async function fetchSellerSales(sellerId) {
+  const t = await fetchSellerTrust(sellerId);
+  return t ? t.sales ?? 0 : null;
 }
 
 export function shareText(listing) {
@@ -98,6 +101,15 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 2) {
 }
 
 export async function makeStatusCard(listing, tier = null) {
+  // M70: never assert Verified / money-held unconditionally.
+  // Real seller trust from the server; a sold/expired listing
+  // gets a plain card with no safety claims.
+  const trust = await fetchSellerTrust(listing.seller_id).catch(() => null);
+  const live = listing.status === "active" &&
+    !(listing.expires_at && new Date(listing.expires_at).getTime() <= Date.now());
+  const verified = live && trust?.verified === true;
+  if (!tier && trust) tier = trustTier(trust.sales || 0);
+  if (!live) tier = null;
   const W = 1080, H = 1920;
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
@@ -115,7 +127,8 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillStyle = "#ffffff";
   ctx.font = "800 52px system-ui, sans-serif";
   ctx.textAlign = "left"; ctx.fillText("PulseMarket", 64, 160);
-  const badge = tier ? `${tier.icon} ${tier.label}` : "✓ Verified";
+  const badge = tier && verified ? `${tier.icon} ${tier.label}`
+    : verified ? "✓ Verified" : "PulseMarket";
   ctx.font = "700 36px system-ui, sans-serif";
   const bw = ctx.measureText(badge).width + 56;
   ctx.fillStyle = "rgba(255,255,255,.14)";
@@ -154,7 +167,7 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillStyle = "#cccccc";
   ctx.font = "400 44px system-ui, sans-serif";
   const meta = [listing.condition, listing.state,
-    listing.seller_label ? `${listing.seller_label} ✓` : "Verified seller ✓"]
+    listing.seller_label ? `${listing.seller_label}${verified ? " ✓" : ""}` : verified ? "Verified seller ✓" : "Seller"]
     .filter(Boolean).join(" · ");
   ctx.fillText(meta.slice(0, 44), 64, y); y += 104;
   ctx.fillStyle = "#e8b07d";
@@ -162,7 +175,7 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillText(formatMoney(listing.price, listing.currency || "NGN"), 64, y); y += 72;
   ctx.fillStyle = "#bbbbbb";
   ctx.font = "400 42px system-ui, sans-serif";
-  ctx.fillText("🔒 Money held until you confirm", 64, y);
+  ctx.fillText(live ? "🔒 Money held until you confirm" : "See this item on PulseMarket", 64, y);
 
   // Tap pill + link text (Status viewers tap the shared link).
   const url = `${window.location.origin}/listing/${listing.id}`;
@@ -226,38 +239,25 @@ export function smartFill(fileName = "", currency = "NGN") {
   };
 }
 
-// Saves count for one listing. RLS may only expose own rows; then
-// the count is a floor, and the hint simply may not trigger.
+// Saves count (M70): server aggregate RPC — watchlist RLS only
+// ever showed the seller their own saves, so the hint was dead.
 export async function fetchSaveCount(listingId) {
   if (!supabase || !listingId) return null;
-  const { count, error } = await supabase.from("watchlist")
-    .select("listing_id", { count: "exact", head: true }).eq("listing_id", listingId);
-  return error ? null : count ?? 0;
+  const { data, error } = await supabase.rpc("listing_save_count", { p_listing_id: listingId });
+  return error ? null : data ?? 0;
 }
 export async function fetchSaveCounts(ids) {
   const out = {};
-  await Promise.all((ids || []).slice(0, 30).map(async (id) => {
-    const n = await fetchSaveCount(id); if (n != null) out[id] = n;
-  }));
+  if (!supabase || !ids?.length) return out;
+  const { data, error } = await supabase.rpc("listing_save_counts", { p_ids: ids.slice(0, 100) });
+  if (!error) for (const r of data || []) out[r.listing_id] = r.saves;
   return out;
 }
 
-// Price dropped: tell savers we can see (watchlist rows readable to
-// us). insert_notification kind allowlist may refuse unknown kinds —
-// failures are swallowed, the saved-items badge still shows it.
-export async function notifyPriceDrop(listing, oldPrice) {
-  if (!supabase || !(listing.price < oldPrice)) return 0;
-  const { data } = await supabase.from("watchlist")
-    .select("user_id").eq("listing_id", listing.id).limit(100);
-  let sent = 0;
-  for (const row of data || []) {
-    if (row.user_id === listing.seller_id) continue;
-    const ok = await notifyUser(row.user_id, {
-      kind: "system", title: "Price drop on a saved item",
-      body: `${listing.title}: ${formatMoney(oldPrice, listing.currency || "NGN")} → ${formatMoney(listing.price, listing.currency || "NGN")}`,
-      link: `/listing/${listing.id}`,
-    }).catch(() => false);
-    if (ok) sent++;
-  }
-  return sent;
+// Price dropped (M70): savers are notified by the server trigger
+// (pm_notify_price_drop) — the seller cannot read their watchlist
+// rows, so the old client path never fired. Kept as a no-op so
+// call sites stay unchanged.
+export async function notifyPriceDrop() {
+  return 0;
 }

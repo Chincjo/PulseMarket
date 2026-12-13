@@ -567,64 +567,47 @@ async function requireOwner() {
   return user;
 }
 
+// M70: full rows (incl. team-internal resolution_note) come from
+// the owner-only admin_disputes RPC — the column is no longer
+// selectable directly, so reporters cannot read it. Falls back to
+// the old select only if the RPC is not live yet.
+async function adminDisputes(args) {
+  const { data, error } = await supabase.rpc("admin_disputes", args);
+  if (!error) return data || [];
+  if (error.code !== "PGRST202" && error.code !== "42883") throw error;
+  return null;
+}
+
 export async function fetchAllDisputes() {
   if (!supabase) throw new Error("Supabase is not configured.");
   await requireOwner();
-  // Night deep check 2026-11-28: the old read stopped at 1000 rows,
-  // so an open dispute older than the newest 1000 disputes was
-  // invisible in the open list. Page through all of them (same
-  // pattern as fetchHeldOrders in orders.js).
-  const all = [];
-  const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from("disputes")
-      .select("*")
-      .order("created_at", { ascending: false })
-      // Morning deep check 2026-12-03: same-instant rows need a
-      // deterministic tiebreak or range paging can skip or repeat
-      // them — same fix as fetchStuckMoneyOrders on 2026-12-02.
-      .order("id", { ascending: false })
-      .range(from, from + PAGE - 1);
-    if (error) throw error;
-    all.push(...(data || []));
-    if (!data || data.length < PAGE) break;
-  }
-  return all;
+  const rows = await adminDisputes({});
+  if (rows) return rows;
+  const { data, error } = await supabase.from("disputes").select("*")
+    .order("created_at", { ascending: false }).limit(1000);
+  if (error) throw error;
+  return data || [];
 }
 
 export async function fetchOpenDisputes() {
   if (!supabase) throw new Error("Supabase is not configured.");
   await requireOwner();
-  // Query the open statuses server-side (paged) instead of filtering
-  // the newest-1000 list client-side — same 1000-row hole as above.
-  const all = [];
-  const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from("disputes")
-      .select("*")
-      .in("status", ["open", "under_review"])
-      .order("created_at", { ascending: false })
-      // Morning deep check 2026-12-03: tiebreak, same as
-      // fetchAllDisputes above (fetchStuckMoneyOrders, 2026-12-02).
-      .order("id", { ascending: false })
-      .range(from, from + PAGE - 1);
-    if (error) throw error;
-    all.push(...(data || []));
-    if (!data || data.length < PAGE) break;
-  }
-  return all;
+  const rows = await adminDisputes({ p_status: "open" });
+  if (rows) return rows;
+  const { data, error } = await supabase.from("disputes").select("*")
+    .in("status", ["open", "under_review"])
+    .order("created_at", { ascending: false }).limit(1000);
+  if (error) throw error;
+  return data || [];
 }
 
 export async function fetchDisputeDetail(disputeId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   await requireOwner();
-  const { data, error } = await supabase
-    .from("disputes")
-    .select("*")
-    .eq("id", disputeId)
-    .maybeSingle();
+  const rows = await adminDisputes({ p_id: disputeId });
+  if (rows) return rows[0] || null;
+  const { data, error } = await supabase.from("disputes").select("*")
+    .eq("id", disputeId).maybeSingle();
   if (error) throw error;
   return data;
 }
@@ -912,7 +895,7 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
     })
     .eq("id", disputeId)
     .in("status", ["open", "under_review"])
-    .select()
+    .select("id, ticket_id, order_id, reporter_id, category, explanation, email, status, created_at, resolved_at, resolution_outcome, agreement_accepted_at")
     .single();
   if (error) {
     // Morning deep check 2026-11-28: two admins resolving one
@@ -921,11 +904,7 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
     // because the first admin had already resolved it. Re-read:
     // if it is already resolved, return that row instead of failing.
     if (error.code === "PGRST116") {
-      const { data: again } = await supabase
-        .from("disputes")
-        .select("*")
-        .eq("id", disputeId)
-        .maybeSingle();
+      const again = await fetchDisputeDetail(disputeId).catch(() => null);
       if (again && again.status === "resolved") {
         // Milestone 51: same as the already-resolved branch above
         // — a retry with an outcome fills a missing one, never
@@ -1062,7 +1041,7 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
       // Marker lost — a retry may re-notify. Benign.
     }
   }
-  return data;
+  return { ...data, resolution_note: note };
 }
 
 export async function fetchSecurityLog(limit = 100) {
