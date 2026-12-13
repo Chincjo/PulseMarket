@@ -653,17 +653,6 @@ function Shell() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Welcome />} />
           </Routes>
-
-          <footer className="mt-12 border-t border-neutral-200 pt-6 text-sm text-neutral-500 dark:border-neutral-800">
-            <p className="font-bold text-neutral-900 dark:text-white">PulseMarket</p>
-            <p className="mt-1">
-              Buy and sell safely with verified sellers around the world.
-            </p>
-            <p className="mt-2"><CopySupportEmail /></p>
-            <p className="mt-3 text-xs text-neutral-400">
-              Cash face-to-face deals have no fees. Held payments release only after the buyer confirms.
-            </p>
-          </footer>
         </main>
       </div>
     );
@@ -805,23 +794,6 @@ function Shell() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
-
-        <footer className="mt-12 border-t border-neutral-200 pt-6 text-sm text-neutral-500 dark:border-neutral-800">
-          <p className="font-bold text-neutral-900 dark:text-white">PulseMarket</p>
-          <p className="mt-1">
-            Buy and sell safely with verified sellers around the world.
-          </p>
-          <p className="mt-2">
-            <CopySupportEmail />
-          </p>
-          <p className="mt-2 flex flex-wrap gap-3">
-            <Link to="/invite" className="underline">Invite friends</Link>
-            <Link to="/settings" className="underline">About, Terms &amp; Privacy</Link>
-          </p>
-          <p className="mt-3 text-xs text-neutral-400">
-            Cash face-to-face deals have no fees. Held payments release only after the buyer confirms.
-          </p>
-        </footer>
       </main>
 
       {/* Milestone 42b: the minimised grace picker — a small ball
