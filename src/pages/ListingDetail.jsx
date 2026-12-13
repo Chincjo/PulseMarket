@@ -25,6 +25,7 @@ import {
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
+import SwapPanel from "../components/SwapPanel.jsx";
 import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
 import { useAuth } from "../lib/auth";
@@ -683,6 +684,10 @@ export default function ListingDetail() {
           days, the service fee is waived at checkout and the held total is lower.
         </p>
         </div>
+      ) : null}
+
+      {listing.listing_type === "swap" ? (
+        <SwapPanel listing={listing} user={user} isOwner={isOwner} />
       ) : null}
 
       {/* Buyer actions */}

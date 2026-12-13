@@ -4,6 +4,7 @@ import { Analytics } from "@vercel/analytics/react";
 import Home from "./pages/Home.jsx";
 import Search from "./pages/Search.jsx";
 import Sell from "./pages/Sell.jsx";
+import Swap from "./pages/Swap.jsx";
 import Chat from "./pages/Chat.jsx";
 import ChatThread from "./pages/ChatThread.jsx";
 import Checkout from "./pages/Checkout.jsx";
@@ -758,6 +759,7 @@ function Shell() {
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
           <Route path="/sell" element={<Sell verification={verification} />} />
+          <Route path="/swap" element={<Swap verification={verification} />} />
           <Route path="/listing/:id" element={<ListingDetail key={location.pathname} />} />
           <Route path="/chat" element={<Chat verification={verification} />} />
           {/* key remounts the thread when the chat changes, so the
@@ -825,7 +827,7 @@ function Shell() {
         // right-4) sat on top of the Sell Publish button (the Sell
         // action bar is fixed bottom-16, full width). The bar
         // itself never moves.
-        location.pathname !== "/sell" && (
+        location.pathname !== "/sell" && location.pathname !== "/swap" && (
           <GraceBall
             offerRow={graceUi.offer}
             onOpen={() => {
@@ -844,7 +846,7 @@ function Shell() {
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
           })
         }
-        className={`to-top${scrolled && location.pathname !== "/sell" ? " show" : ""}`}
+        className={`to-top${scrolled && location.pathname !== "/sell" && location.pathname !== "/swap" ? " show" : ""}`}
         style={
           graceUi.loaded && graceUi.row === null && graceUi.offer && isGraceOfferLive(graceUi.offer) && graceClosed
             ? { bottom: "10rem" }

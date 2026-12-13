@@ -205,6 +205,37 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
       throw new Error("Each listing photo must be a different photo.");
     }
   }
+  // Swap section (2026-12-13): a swap item is a listing with
+  // listing_type 'swap'. Estimate/wants/video only make sense on
+  // one; a sell listing carrying them is refused.
+  if (clean.listing_type !== undefined && !["sell", "swap"].includes(clean.listing_type)) {
+    throw new Error("A listing is either sell or swap.");
+  }
+  if (clean.swap_estimate !== undefined && clean.swap_estimate !== null) {
+    const n = Number(clean.swap_estimate);
+    if (!Number.isInteger(n) || n < 0 || n > maxPriceFor(currency)) {
+      throw new Error("That swap estimate does not look right.");
+    }
+    clean.swap_estimate = n;
+  }
+  if (clean.swap_wants !== undefined && clean.swap_wants !== null) {
+    const w = String(clean.swap_wants).trim();
+    if (w.length > 200) throw new Error("Keep what you want in exchange under 200 characters.");
+    clean.swap_wants = w || null;
+  }
+  if (clean.swap_video_url !== undefined && clean.swap_video_url !== null) {
+    // Same own-folder rule as photos: the video must be the public
+    // URL of an upload under this seller's own folder.
+    const prefix = supabase?.supabaseUrl
+      ? `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`
+      : null;
+    const v = String(clean.swap_video_url);
+    if ((prefix && (!v.startsWith(prefix) || !v.slice(prefix.length).startsWith(`${ownerId}/`)))
+        || v.includes("..") || v.length > 500) {
+      throw new Error("A swap video must be a video you uploaded yourself.");
+    }
+    clean.swap_video_url = v;
+  }
   if (clean.status !== undefined && !["active", "reserved", "sold"].includes(clean.status)) {
     throw new Error("A listing status can only be active, reserved or sold.");
   }
@@ -1137,7 +1168,7 @@ export async function fetchActiveListings(limit = 200) {
     dbError(error, "fetch listings");
     return [];
   }
-  return data || [];
+  return (data || []).filter((l) => l.listing_type !== "swap");
 }
 
 // Morning deep check 2026-12-01: checked version of
@@ -1156,7 +1187,7 @@ export async function fetchActiveListingsChecked(limit = 200) {
     dbError(error, "fetch listings");
     return { rows: [], failed: true };
   }
-  return { rows: data || [], failed: false };
+  return { rows: (data || []).filter((l) => l.listing_type !== "swap"), failed: false };
 }
 
 // Night deep check 2026-12-02: boosted listings older than the
@@ -1178,7 +1209,7 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     dbError(error, "fetch boosted listings");
     return { rows: [], failed: true };
   }
-  return { rows: data || [], failed: false };
+  return { rows: (data || []).filter((l) => l.listing_type !== "swap"), failed: false };
 }
 
 // One query for many listings (e.g. Evidence Locker titles) —
@@ -1365,6 +1396,10 @@ export async function createListingRow(row) {
       "meetup_spot",
       "photos",
       "status",
+      "listing_type",
+      "swap_estimate",
+      "swap_video_url",
+      "swap_wants",
       // Fresh-copy fields only: duplicateListing() copies a listing
       // with its boost cleared and views reset. A NEW listing is
       // never born boosted or already viewed — those values must be

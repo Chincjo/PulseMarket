@@ -21,7 +21,7 @@ import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel, suggestPrice } f
 import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, uploadListingPhotos } from "../lib/listings";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
-import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
+import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
 
 const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "Meet-up & safety"];
@@ -406,6 +406,7 @@ export default function Sell({ verification }) {
 
   return (
     <div className="space-y-5 pb-24">
+      <SellSwapTabs active="sell" />
       <h1 className="text-2xl font-bold">Sell an item</h1>
       <div className="flex flex-wrap gap-1.5">
         {STEPS.map((s, i) => {

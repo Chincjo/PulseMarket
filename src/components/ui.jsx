@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 // Scroll reveal (web animations, Dec 2026): wraps a section, fades
 // it in once when it enters view. Reduced-motion users see it
@@ -106,3 +107,15 @@ export function GhostButton({ children, className = "", ...props }) {
 
 export const inputCls =
   "w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black";
+
+// Sell | Swap tabs at the top of both pages (Richard, 2026-12-13).
+export function SellSwapTabs({ active }) {
+  const cls = (on) =>
+    `flex-1 rounded-full px-4 py-2 text-center text-sm font-bold ${on ? "bg-brown text-white" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"}`;
+  return (
+    <div className="flex gap-2">
+      <Link to="/sell" className={cls(active === "sell")}>Sell</Link>
+      <Link to="/swap" className={cls(active === "swap")}>Swap</Link>
+    </div>
+  );
+}
