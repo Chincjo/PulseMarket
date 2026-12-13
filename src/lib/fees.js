@@ -1,6 +1,8 @@
-// PulseMarket fee rules. Cash face-to-face deals have NO fee.
-// Held / in-app payments: service fee + secure payment fee, both buyer-paid.
-// Seller always keeps the full item price.
+// PulseMarket fee rules (Richard locked 2026-12-13). Cash face-to-face
+// deals have NO fee. Held / in-app payments: buyer pays a flat 6%
+// service fee on the item price; no separate secure fee (secureFee
+// stays 0 for order-row compatibility). Seller keeps full item price.
+// Server twin pm_fee_breakdown matches (milestone-62).
 //
 // Milestone 25 — currency-aware, SAME formula as the database
 // (pm_fee_breakdown). NGN constants: flat 150, threshold 5000, cap 2000,
@@ -27,18 +29,13 @@ export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
   if (method === "cash" || p === 0) {
     return { price: p, serviceFee: 0, secureFee: 0, total: p, method, currency };
   }
-  const R = ngnRateFor(currency);
-  const cap = Math.max(1, Math.ceil(2000 / R));
-  const flat = Math.min(cap, Math.max(2, Math.round(150 / R))); // Night 2026-12-12: label must match clamped charge (KWD-class)
-  const threshold = Math.max(1, Math.round(5000 / R));
-  const secureFlat = Math.max(1, Math.round(100 / R));
   // Milestone 42 (B2): the percent branch never drops below the
   // flat fee — before this, $3–$9 foreign items paid a $0 service
   // fee (round(price × 0.05) is 0 there) while the label promised
   // 5%. NGN is unchanged: above its ₦5,000 threshold 5% is always
   // ≥ ₦250, above the ₦150 flat. The SQL twin (pm_fee_breakdown)
   // changes in the same way, so the two sides still agree exactly.
-  let serviceFee = p < threshold ? flat : Math.max(flat, Math.min(Math.round(p * 0.05), cap));
+  let serviceFee = Math.round(p * 0.06);
   // Milestone 42 (B2): a new user's grace period waives the
   // SERVICE fee only — the secure fee (the payment cost) still
   // applies. opts.serviceFeeWaived wins when given (the Sell
@@ -56,9 +53,8 @@ export function feeBreakdown(price, method, currency = "NGN", opts = {}) {
   // OMR/JOD): the flat minimum 2 sits above the cap 1, so the
   // fee broke its own cap while the label promised it. Clamp to
   // the cap — pm_fee_breakdown (M56 §17) clamps the same way.
-  serviceFee = Math.min(serviceFee, cap);
   if (waived) serviceFee = 0;
-  const secureFee = Math.round(p * 0.015) + secureFlat;
+  const secureFee = 0; // folded into the 6% (2026-12-13)
   return { price: p, serviceFee, secureFee, total: p + serviceFee + secureFee, method, currency };
 }
 
@@ -85,12 +81,11 @@ export function feeLabels(currency = "NGN") {
   const cap = Math.max(1, Math.ceil(2000 / R));
   const flat = Math.min(cap, Math.max(2, Math.round(150 / R))); // Night 2026-12-12: label must match clamped charge (KWD-class)
   const threshold = Math.max(1, Math.round(5000 / R));
-  const secureFlat = Math.max(1, Math.round(100 / R));
   const sym = currencySymbol(currency);
   return {
     serviceFlat: `(flat ${sym}${flat.toLocaleString("en-NG")} under ${sym}${threshold.toLocaleString("en-NG")})`,
-    servicePercent: `(5%, capped at ${sym}${cap.toLocaleString("en-NG")})`,
-    secure: `(1.5% + ${sym}${secureFlat.toLocaleString("en-NG")})`,
+    servicePercent: `(6%)`,
+    secure: `(included in the 6%)`,
     cashNoFee: "(cash — no fee)",
   };
 }
@@ -113,11 +108,6 @@ export function serviceFeeLabel(price, currency = "NGN", opts = {}) {
     opts.serviceFeeWaived === true ||
     (opts.serviceFeeWaived === undefined && graceFeeWaived());
   if (waived) return "(no service fee — your free days)";
-  const R = ngnRateFor(currency);
-  const flat = Math.max(2, Math.round(150 / R));
-  const threshold = Math.max(1, Math.round(5000 / R));
-  const p = Number(price) || 0;
-  if (p < threshold || Math.round(p * 0.05) < flat) return labels.serviceFlat;
   return labels.servicePercent;
 }
 

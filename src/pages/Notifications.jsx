@@ -365,7 +365,7 @@ export default function Notifications() {
             // half the shipping fee already went out as the
             // shipping advance when proof was submitted (see
             // lib/shipping.js), so only the rest releases now.
-            const shippingFee = order.shipping_fee || 0;
+            const shippingFee = (order.shipping_fee || 0) - (order.handling_fee || 0);
             const shippingAdvance = order.shipping_advance_released
               ? Math.floor(shippingFee / 2)
               : 0;

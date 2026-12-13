@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
-import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
+import { feeBreakdown, feeLabels, formatMoney } from "../lib/fees";
 import { fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
 import { isListingExpired } from "../lib/plans";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
@@ -47,6 +47,7 @@ export default function Checkout() {
   const [meetupSpot, setMeetupSpot] = useState("");
   const [shipToState, setShipToState] = useState("");
   const [reserving, setReserving] = useState(false);
+  const [step, setStep] = useState(1); // 2-step checkout (Richard approved 2026-12-13)
   const [error, setError] = useState("");
   // Morning deep check 2026-12-01 (m4): the listing fetch had no
   // timeout — on a dead connection the spinner hung for ever. A
@@ -137,6 +138,7 @@ export default function Checkout() {
     // the buyer's own state, so this reset cannot strand one.)
     setShipToState("");
     setPaymentMethod("cash");
+    setStep(1);
     // Night deep check 2026-12-12: a failed verification read
     // latched Reserve off for the life of the page, and the
     // previous buyer's state/country priced the next checkout.
@@ -342,7 +344,11 @@ export default function Checkout() {
         : null,
     [deliveryMethod, shipToState, buyerCountry, listing, listingCountry, listingCurrency]
   );
-  const shippingFee = zone ? zone.fee : 0;
+  // Shipping shown = zone/carrier fee + 5% handling (locked
+  // 2026-12-13), matching createOrder's stored shipping_fee.
+  const shippingBase = zone ? zone.fee : 0;
+  const shippingHandling = Math.round(shippingBase * 0.05);
+  const shippingFee = shippingBase + shippingHandling;
   const total = fees ? fees.total + shippingFee : 0;
   // Morning deep check 2026-12-01 (m1): the summary estimate is
   // the FULL total (fees + shipping), not fees.total alone.
@@ -762,129 +768,155 @@ export default function Checkout() {
     );
   }
 
-  return (
-    <div className="space-y-8">
-      <Link to={`/listing/${listing.id}`} className="text-sm font-semibold text-brown">
-        ← Back to item
-      </Link>
-      <h1 className="text-2xl font-bold">Checkout</h1>
-
-      <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-        <p className="font-semibold">{listing.title}</p>
-        <p className="text-sm text-neutral-500">
-          {listing.seller_label} · {listing.state} · {listing.condition}
-        </p>
-        <p className="mt-1 text-lg font-bold">{formatMoney(effectivePrice, listingCurrency)}</p>
-        {approxItemPrice !== null ? (
-          <p className="text-sm text-neutral-500">
-            About {formatMoney(approxItemPrice, buyerCurrency)} in your currency (estimate — rates are approximate).
-          </p>
-        ) : null}
-        {effectivePrice !== null && effectivePrice < listing.price ? (
-          <p className="text-sm text-neutral-500">
-            Agreed price — listed at {formatMoney(listing.price, listingCurrency)}.
-          </p>
-        ) : null}
+  const shipLabel =
+    buyerCountry && listingCountry && buyerCountry !== listingCountry
+      ? "Shipping outside your country"
+      : shipToState.trim() && listing.state && shipToState.trim().toLowerCase() === String(listing.state).trim().toLowerCase()
+        ? "Shipping within your state"
+        : "Shipping outside your state";
+  const totalLabel =
+    deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency);
+  const optionCls = (on) =>
+    `pressable fx-tile w-full rounded-2xl border px-4 py-4 text-left text-sm font-semibold disabled:opacity-40 ${
+      on ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
+    }`;
+  const progress = (
+    <div>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">{step === 1 ? "Checkout" : "Delivery & pay"}</h1>
+        <span className="text-sm text-neutral-500">Step {step} of 2</span>
       </div>
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-bold">How do you want to pay?</h2>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              deliveryTouchedRef.current = true;
-              setPaymentMethod("cash");
-              // Cash settles face to face, so it always means meeting in person —
-              // unless the seller does not offer meetups at all, in which
-              // case there is no cash path for this item.
-              if (canMeet) setDeliveryMethod("meetup");
-            }}
-            className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold ${
-              paymentMethod === "cash" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
-            }`}
-          >
-            Cash — face to face
-            <span className="block text-xs font-normal text-neutral-500">No fees. Pay the seller when you meet.</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              deliveryTouchedRef.current = true;
-              setPaymentMethod("held");
-            }}
-            className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold ${
-              paymentMethod === "held" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
-            }`}
-          >
-            Pay through the app (held)
-            <span className="block text-xs font-normal text-neutral-500">Bank transfer to PulseMarket. Held until you confirm.</span>
-          </button>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+        <div className="h-full rounded-full bg-brown transition-all duration-300" style={{ width: step === 1 ? "50%" : "100%" }} />
+      </div>
+    </div>
+  );
+  const breakdown = (
+    <dl className="space-y-1 text-sm">
+      <div className="flex justify-between"><dt>Item</dt><dd className="font-semibold">{formatMoney(fees.price, listingCurrency)}</dd></div>
+      <div className="flex justify-between">
+        <dt>Service fee {paymentMethod === "cash" ? labels.cashNoFee : "(6%)"}</dt>
+        <dd className="font-semibold">{formatMoney(fees.serviceFee, listingCurrency)}</dd>
+      </div>
+      {deliveryMethod === "shipping" ? (
+        <>
+          <div className="flex justify-between">
+            <dt>Shipping {zone?.isEstimate ? "(estimate)" : ""}</dt>
+            <dd className="font-semibold">{!zone ? "—" : zone.teamConfirmed ? "To be confirmed" : formatMoney(shippingBase, listingCurrency)}</dd>
+          </div>
+          {zone && !zone.teamConfirmed ? (
+            <div className="flex justify-between"><dt>Handling (5%)</dt><dd className="font-semibold">{formatMoney(shippingHandling, listingCurrency)}</dd></div>
+          ) : null}
+        </>
+      ) : null}
+      <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
+        <dt>Total{zone?.teamConfirmed ? " to pay now" : ""}</dt><dd>{totalLabel}</dd>
+      </div>
+      {showApproxTotal ? (
+        <div className="flex justify-between text-xs text-neutral-500">
+          <dt>About that in {buyerCurrency} (estimate)</dt>
+          <dd>{formatMoney(approxTotalInBuyerCurrency, buyerCurrency)}</dd>
         </div>
+      ) : null}
+    </dl>
+  );
+
+  if (step === 1) {
+    return (
+      <div className="fx-page space-y-6">
+        <Link to={`/listing/${listing.id}`} className="text-sm font-semibold text-brown">← Back to item</Link>
+        {progress}
+        <div
+          className="fx-card overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-50 p-5 text-center shadow-sm dark:border-neutral-800 dark:bg-neutral-950"
+          onPointerMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            const x = (e.clientX - r.left) / r.width - 0.5;
+            const y = (e.clientY - r.top) / r.height - 0.5;
+            e.currentTarget.style.transform = `perspective(700px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg)`;
+          }}
+          onPointerLeave={(e) => { e.currentTarget.style.transform = ""; }}
+        >
+          <span className="fx-shine" aria-hidden="true" />
+          {listing.photos?.[0] ? (
+            <img src={listing.photos[0]} alt={listing.title} className="fx-photo mx-auto h-28 w-28 rounded-3xl object-cover" />
+          ) : (
+            <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-3xl bg-neutral-200 text-5xl dark:bg-neutral-800">🛍</div>
+          )}
+          <p className="mt-4 text-lg font-bold">{listing.title}</p>
+          <p className="text-sm text-neutral-500">{listing.seller_label} ✓ · {listing.state} · {listing.condition}</p>
+          {effectivePrice !== null && effectivePrice < listing.price ? (
+            <p className="mt-1 text-sm text-neutral-500">Agreed price — listed at {formatMoney(listing.price, listingCurrency)}.</p>
+          ) : null}
+          <p className="fx-pop mt-3 text-3xl font-extrabold text-brown">{totalLabel}</p>
+          <p className="text-sm text-neutral-500">total, fees shown openly — no hidden charges</p>
+          {approxItemPrice !== null ? (
+            <p className="mt-1 text-sm text-neutral-500">Item about {formatMoney(approxItemPrice, buyerCurrency)} in your currency (estimate).</p>
+          ) : null}
+        </div>
+        <section className="rounded-3xl border border-neutral-200 p-5 dark:border-neutral-800">
+          {breakdown}
+          <p className="mt-3 text-xs text-neutral-500">
+            {paymentMethod === "cash"
+              ? "Cash face-to-face deals have no fees — you pay the seller the item price when you meet."
+              : "The seller keeps the full item price. The 6% service fee is yours as the buyer."}
+            {" "}Delivery and payment choice on the next step can change the total.
+          </p>
+        </section>
+        <PrimaryButton onClick={() => setStep(2)} className="w-full py-3 text-base">Continue</PrimaryButton>
+        <p className="text-center text-xs text-neutral-500">🔒 Money paid through the app is held until you confirm delivery.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fx-page space-y-6">
+      <button type="button" onClick={() => setStep(1)} className="text-sm font-semibold text-brown">← Back</button>
+      {progress}
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-bold">Delivery</h2>
+        <button
+          type="button" disabled={!canMeet}
+          onClick={() => { deliveryTouchedRef.current = true; setPaymentMethod("cash"); setDeliveryMethod("meetup"); }}
+          className={optionCls(paymentMethod === "cash" && deliveryMethod === "meetup")}
+        >
+          🤝 Cash in hand
+          <span className="float-right font-bold text-brown">No fee</span>
+          <span className="block text-xs font-normal text-neutral-500">Meet the seller, inspect, pay cash.</span>
+        </button>
+        <button
+          type="button" disabled={!canMeet}
+          onClick={() => { deliveryTouchedRef.current = true; setPaymentMethod("held"); setDeliveryMethod("meetup"); }}
+          className={optionCls(paymentMethod === "held" && deliveryMethod === "meetup")}
+        >
+          🤝 Meet in person, pay through the app
+          <span className="block text-xs font-normal text-neutral-500">Money held until you confirm at the meetup.</span>
+        </button>
+        <button
+          type="button" disabled={!canShip}
+          onClick={() => { deliveryTouchedRef.current = true; setPaymentMethod("held"); setDeliveryMethod("shipping"); }}
+          className={optionCls(deliveryMethod === "shipping")}
+        >
+          📦 {shipLabel}
+          <span className="float-right font-bold">{zone && !zone.teamConfirmed ? formatMoney(shippingFee, listingCurrency) : ""}</span>
+          <span className="block text-xs font-normal text-neutral-500">Sent with {listingTransport || "transport to be agreed"}. Money held until you confirm.</span>
+        </button>
+        {buyerCountry === listingCountry ? (
+          <button type="button" disabled className={optionCls(false)}>
+            🌍 Shipping outside your country
+            <span className="float-right font-bold">Soon</span>
+          </button>
+        ) : null}
         {paymentMethod === "cash" && !canMeet && (
           <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-            Cash is paid face to face, but this seller only ships — choose “Pay through the app” above to buy this item.
+            Cash is paid face to face, but this seller only ships — choose shipping above to buy this item.
           </p>
         )}
-        {paymentMethod === "held" && (
-          <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-            Your money is HELD by PulseMarket until you confirm you received the item
-            (with photo/video). If you do not confirm within 48 hours of delivery, it
-            is released to the seller automatically. The seller keeps the full item
-            price — the fees below are paid by you.
-            {listingCurrency !== "NGN" ? " The PulseMarket team will share payment details by email." : ""}
-          </p>
-        )}
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-bold">How do you want to get it?</h2>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={!canMeet}
-            onClick={() => {
-              deliveryTouchedRef.current = true;
-              setDeliveryMethod("meetup");
-            }}
-            className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold disabled:opacity-40 ${
-              deliveryMethod === "meetup" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
-            }`}
-          >
-            Meet in person
-            <span className="block text-xs font-normal text-neutral-500">At a safe spot on campus.</span>
-          </button>
-          <button
-            type="button"
-            disabled={!canShip || paymentMethod === "cash"}
-            onClick={() => {
-              deliveryTouchedRef.current = true;
-              setDeliveryMethod("shipping");
-            }}
-            className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold disabled:opacity-40 ${
-              deliveryMethod === "shipping" ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
-            }`}
-          >
-            Ship it
-            <span className="block text-xs font-normal text-neutral-500">Sent with the transport the seller named.</span>
-          </button>
-        </div>
         {deliveryMethod === "meetup" && (
           <label className="block text-sm font-semibold">
             Safe meetup spot
-            <select
-              value={meetupSpot}
-              onChange={(e) => {
-                spotTouchedRef.current = true;
-                setMeetupSpot(e.target.value);
-              }}
-              className={`${inputCls} mt-1`}
-            >
-              {meetupOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
+            <select value={meetupSpot} onChange={(e) => { spotTouchedRef.current = true; setMeetupSpot(e.target.value); }} className={`${inputCls} mt-1`}>
+              {meetupOptions.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
         )}
@@ -893,169 +925,87 @@ export default function Checkout() {
             {buyerCountry !== "Nigeria" ? (
               <label className="block text-sm font-semibold">
                 Ship to (state / region{buyerCountry ? ` in ${buyerCountry}` : ""})
-                <input
-                  value={shipToState}
-                  onChange={(e) => setShipToState(e.target.value)}
-                  maxLength={120}
-                  placeholder="e.g. Greater Accra"
-                  className={`${inputCls} mt-1`}
-                />
+                <input value={shipToState} onChange={(e) => setShipToState(e.target.value)} maxLength={120} placeholder="e.g. Greater Accra" className={`${inputCls} mt-1`} />
               </label>
             ) : (
               <label className="block text-sm font-semibold">
                 Ship to (state)
-                <select
-                  value={shipToState}
-                  onChange={(e) => {
-                    setShipToState(e.target.value);
-                  }}
-                  className={`${inputCls} mt-1`}
-                >
+                <select value={shipToState} onChange={(e) => setShipToState(e.target.value)} className={`${inputCls} mt-1`}>
                   <option value="">Choose a state…</option>
-                  {NIGERIAN_STATES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
+                  {NIGERIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </label>
             )}
-            <p className="text-sm">
-              Transport: Sent with{" "}
-              <span className="font-semibold">{listingTransport || "transport to be agreed"}</span>
-              {" "}— the seller's stated transport. The seller adds the plate or
-              flight number when they submit shipping proof.
-            </p>
+            <p className="text-sm">Transport: Sent with <span className="font-semibold">{listingTransport || "transport to be agreed"}</span> — the seller adds the plate or flight number when they submit shipping proof.</p>
             {zone && (
               <p className="text-sm text-neutral-500">
-                Shipping zone: {zone.label} — {zone.teamConfirmed ? "to be confirmed by the team" : formatMoney(zone.fee, listingCurrency)}
-                {zone.isEstimate ? " (estimate — the exact fee is confirmed by the team when the parcel is booked)" : ""}
+                Shipping zone: {zone.label} — {zone.teamConfirmed ? "to be confirmed by the team" : `${formatMoney(shippingBase, listingCurrency)} + ${formatMoney(shippingHandling, listingCurrency)} handling`}
+                {zone.isEstimate ? " (estimate — exact fee confirmed by the team when the parcel is booked)" : ""}
               </p>
             )}
+            {!zone && <p className="text-xs text-neutral-500">Choose the state to ship to — the shipping fee and total will update.</p>}
           </div>
         )}
       </section>
 
-      <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-        <h2 className="text-lg font-bold">Summary</h2>
-        <dl className="mt-2 space-y-1 text-sm">
-          <div className="flex justify-between">
-            <dt>Item price</dt>
-            <dd className="font-semibold">{formatMoney(fees.price, listingCurrency)}</dd>
-          </div>
-          <div className="flex justify-between">
-            <dt>
-              Service fee{" "}
-              {paymentMethod === "cash"
-                ? labels.cashNoFee
-                : serviceFeeLabel(effectivePrice, listingCurrency)}
-            </dt>
-            <dd className="font-semibold">{formatMoney(fees.serviceFee, listingCurrency)}</dd>
-          </div>
-          <div className="flex justify-between">
-            <dt>
-              Secure payment fee{" "}
-              {paymentMethod === "cash" ? labels.cashNoFee : labels.secure}
-            </dt>
-            <dd className="font-semibold">{formatMoney(fees.secureFee, listingCurrency)}</dd>
-          </div>
-          <div className="flex justify-between">
-            <dt>Shipping {zone?.isEstimate ? "(estimate)" : ""}</dt>
-            <dd className="font-semibold">
-              {/* Night deep check 2026-11-29: an international order
-                  used to show "Shipping $0" next to a note saying
-                  no fee is shown yet — the buyer could read the
-                  total as final. Show "To be confirmed" instead. */}
-              {deliveryMethod === "shipping" && !zone
-                ? "—"
-                : zone?.teamConfirmed
-                  ? "To be confirmed"
-                  : formatMoney(shippingFee, listingCurrency)}
-            </dd>
-          </div>
-          {zone?.teamConfirmed ? (
-            <p className="text-xs text-neutral-500">
-              Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total below now; the team will confirm the shipping fee and tell you the extra amount to top up before the parcel is booked.
-            </p>
-          ) : null}
-          <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
-            <dt>
-              Total to pay{zone?.teamConfirmed ? " now" : ""}
-              {deliveryMethod === "shipping" && !zone ? " (+ shipping)" : ""}
-            </dt>
-            {/* Morning deep check 2026-11-30 (M9): with no shipping
-                destination chosen the total below excluded shipping
-                entirely, so the bold number read as final. Show "To
-                be confirmed" until a state is picked — the item,
-                service and secure rows above already show their parts. */}
-            <dd>{deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency)}</dd>
-          </div>
-          {showApproxTotal ? (
-            <div className="flex justify-between text-xs text-neutral-500">
-              <dt>About that in {buyerCurrency} (estimate)</dt>
-              <dd>{formatMoney(approxTotalInBuyerCurrency, buyerCurrency)}</dd>
-            </div>
-          ) : null}
-        </dl>
-        <p className="mt-2 text-xs text-neutral-500">
-          {paymentMethod === "cash"
-            ? "Cash face-to-face deals have no fees — you pay the seller the item price when you meet."
-            : "The seller keeps the full item price. The service and secure fees are yours as the buyer."}
-        </p>
-        {deliveryMethod === "shipping" && !zone && (
-          <p className="mt-2 text-xs text-neutral-500">
-            Choose the state to ship to above — the shipping fee and total will update.
+      <section className="space-y-3">
+        <h2 className="text-lg font-bold">Pay with</h2>
+        <div className="grid grid-cols-3 gap-2 text-center text-sm font-bold">
+          <button
+            type="button"
+            onClick={() => { deliveryTouchedRef.current = true; setPaymentMethod("held"); if (deliveryMethod === "meetup" && !canMeet) setDeliveryMethod("shipping"); }}
+            className={`pressable fx-tile rounded-2xl px-2 py-4 ${paymentMethod === "held" ? "bg-brown text-white" : "bg-neutral-100 dark:bg-neutral-900"}`}
+          >🏦 Transfer</button>
+          <button type="button" disabled className="rounded-2xl bg-neutral-100 px-2 py-4 opacity-50 dark:bg-neutral-900">💳 Card<span className="block text-xs font-normal">Coming soon</span></button>
+          <button type="button" disabled className="rounded-2xl bg-neutral-100 px-2 py-4 opacity-50 dark:bg-neutral-900">📱 USSD<span className="block text-xs font-normal">Coming soon</span></button>
+        </div>
+        {paymentMethod === "cash" ? (
+          <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">Cash in hand chosen — you pay the seller directly when you meet. No fee, nothing held.</p>
+        ) : (
+          <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+            Bank transfer to PulseMarket — never directly to the seller. Your money is HELD until you confirm you received the item (with photo/video). If you do not confirm within 48 hours of delivery, it is released to the seller automatically. The seller keeps the full item price.
+            {listingCurrency !== "NGN" ? " The PulseMarket team will share payment details by email." : ""}
           </p>
         )}
+      </section>
+
+      <section className="rounded-3xl border border-neutral-200 p-5 dark:border-neutral-800">
+        {breakdown}
+        {zone?.teamConfirmed ? (
+          <p className="mt-2 text-xs text-neutral-500">Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total above now; the team will confirm the shipping fee and tell you the extra amount to top up before the parcel is booked.</p>
+        ) : null}
       </section>
 
       {convFailed && (
         <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
           Could not check your agreed price — check your connection and try again.{" "}
-          <button type="button" onClick={retryConversation} className="font-semibold underline">
-            Try again
-          </button>
+          <button type="button" onClick={retryConversation} className="font-semibold underline">Try again</button>
         </p>
       )}
-
       {verifFailed && (
         <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
           Could not check your verification — check your connection and try again.{" "}
-          <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">
-            Try again
-          </button>
+          <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Try again</button>
         </p>
       )}
-
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-
       {hiddenByState && (
         <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
           This item is only for buyers in {listing?.state || listing?.country || "the seller's area"} — you are in {buyerState || buyerCountry}. You cannot reserve it.
         </p>
       )}
-
-      {/* Morning deep check 2026-12-01 (m3): a signed-out visitor
-          used to get a dead disabled Reserve button with no
-          explanation — say plainly that signing in is the way in. */}
       {!user && (
         <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-          Sign in to reserve this item.{" "}
-          <Link to="/signin" className="font-semibold text-brown underline">
-            Sign in
-          </Link>
+          Sign in to reserve this item. <Link to="/signin" className="font-semibold text-brown underline">Sign in</Link>
         </p>
       )}
 
       <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
-        {/* Night deep check 2026-12-01: a cash order holds nothing —
-            "Put on Hold" promised a hold that never happens. Cash
-            reserves without the hold wording. */}
-        {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : "Reserve — Put on Hold"}
+        {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : `Reserve — Put on Hold${deliveryMethod === "shipping" && !zone ? "" : ` · ${totalLabel}`}`}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">
         Reserving holds this item for you. {paymentMethod === "cash" ? "You pay nothing now." : "You will get the transfer instructions on the next screen — the PulseMarket team shares the account details by email."}
-        Questions? {OWNER_EMAIL}
+        {" "}Questions? {OWNER_EMAIL}
       </p>
     </div>
   );

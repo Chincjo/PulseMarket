@@ -630,7 +630,11 @@ export async function createOrder({
           listing.currency || "NGN"
         )
       : null;
-  const shippingFee = zone ? zone.fee : 0;
+  // Shipping = carrier/zone fee + 5% handling (Richard locked
+  // 2026-12-13; server twin pm_shipping_fee, milestone-62). The
+  // handling split is stamped server-side into handling_fee and
+  // kept by PulseMarket at release.
+  const shippingFee = zone ? zone.fee + Math.round(zone.fee * 0.05) : 0;
   const total = fees.total + shippingFee;
 
   const orderRow = {
@@ -1825,7 +1829,7 @@ async function legacyReleaseOrder(order, user) {
   const heldAmount = -Math.max(0, order.total - advance - partial);
   const availableAmount = Math.max(
     0,
-    order.item_price + ((order.shipping_fee || 0) - advance - partial)
+    order.item_price + ((order.shipping_fee || 0) - (order.handling_fee || 0) - advance - partial)
   );
   // The double-release check comes before the status / frozen /
   // handoff gates on purpose: a retry after a completed release
@@ -2166,7 +2170,7 @@ export async function refundHeldOrder(orderId, user) {
   const partial = await partialAlreadyReleased(order.id);
   const refundToBuyer = Math.max(
     0,
-    Number(order.item_price || 0) + Number(order.shipping_fee || 0) - partial
+    Number(order.item_price || 0) + Number(order.shipping_fee || 0) - Number(order.handling_fee || 0) - partial
   );
   if (supabase) {
     // Night deep check 2026-12-06: the read error used to be

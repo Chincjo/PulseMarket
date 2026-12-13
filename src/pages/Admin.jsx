@@ -1059,7 +1059,7 @@ export default function Admin() {
       const partial = await withTimeout(partialReleased(order.id));
       refundTotal = Math.max(
         0,
-        (order.item_price || 0) + (order.shipping_fee || 0) - partial
+        (order.item_price || 0) + (order.shipping_fee || 0) - (order.handling_fee || 0) - partial
       );
     } catch {
       actionRef.current = "";
@@ -2162,7 +2162,7 @@ export default function Admin() {
                           <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                             <p className="text-xs font-semibold text-neutral-500">Confirm the shipping fee</p>
                             <p className="mt-1 text-xs text-neutral-500">
-                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Setting the fee re-prices the total — the buyer is told to top up the difference before the money is held.
+                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Enter the carrier fee (e.g. the GIG quote) — 5% handling is added on top. Setting it re-prices the total; the buyer is told to top up the difference before the money is held.
                             </p>
                             <form onSubmit={handleSetShippingFee} className="mt-2 flex flex-wrap items-end gap-2">
                               <div>

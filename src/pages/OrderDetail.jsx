@@ -241,12 +241,12 @@ export default function OrderDetail() {
         try {
           const partial = await partialReleased(next.id);
           const advance = next.shipping_advance_released
-            ? Math.floor((next.shipping_fee || 0) / 2)
+            ? Math.floor(((next.shipping_fee || 0) - (next.handling_fee || 0)) / 2)
             : 0;
           amount = formatMoney(
             Math.max(
               0,
-              (next.item_price || 0) + (next.shipping_fee || 0) - advance - partial
+              (next.item_price || 0) + (next.shipping_fee || 0) - (next.handling_fee || 0) - advance - partial
             ),
             next.currency
           );
@@ -861,13 +861,13 @@ export default function OrderDetail() {
                 try {
                   const partial = await partialReleased(order.id);
                   const advance = order.shipping_advance_released
-                    ? Math.floor((order.shipping_fee || 0) / 2)
+                    ? Math.floor(((order.shipping_fee || 0) - (order.handling_fee || 0)) / 2)
                     : 0;
                   amountText = formatMoney(
                     Math.max(
                       0,
                       (order.item_price || 0) +
-                        (order.shipping_fee || 0) -
+                        (order.shipping_fee || 0) - (order.handling_fee || 0) -
                         advance -
                         partial
                     ),

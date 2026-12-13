@@ -507,7 +507,7 @@ export async function submitShippingProof(
   // A bus-park style proof (driver phone only, no receipt) and a
   // missing receipt photo earn no advance — the order still ships.
   const proofComplete = Boolean(waybill) && Boolean(receiptUrl);
-  const advanceAmount = Math.floor((Number(order.shipping_fee) || 0) / 2);
+  const advanceAmount = Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2);
 
   // STEP 1 — save the proof and ship the order FIRST. The database
   // (supabase/milestone-15.sql) only pays a shipping advance once
@@ -761,7 +761,7 @@ export async function retryShippingAdvance(orderId) {
   if (!order.waybill_number || !order.receipt_photo) {
     throw new Error("No shipping advance is due for this proof — it needs a waybill number and a receipt photo.");
   }
-  const advanceAmount = Math.floor((Number(order.shipping_fee) || 0) / 2);
+  const advanceAmount = Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2);
   if (advanceAmount <= 0) {
     throw new Error("No shipping advance is due for this order.");
   }
@@ -1367,7 +1367,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
 
   const total = Number(order.total) || 0;
   const itemPrice = Number(order.item_price) || 0;
-  const shippingFee = Number(order.shipping_fee) || 0;
+  const shippingFee = (Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0); // carrier base; handling stays with PulseMarket (M62)
   const advance = await advanceAlreadyReleased(order.id);
   // Milestone 51: a partial release already paid to the seller
   // comes out of every refund amount below — the same money cannot
