@@ -24,6 +24,7 @@ import Settings from "./pages/Settings.jsx";
 import Verify from "./pages/Verify.jsx";
 import Welcome from "./pages/Welcome.jsx";
 import SignIn from "./pages/SignIn.jsx";
+import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ListingDetail from "./pages/ListingDetail.jsx";
 import { CopySupportEmail, Logo } from "./components/ui.jsx";
 import { GraceBall } from "./components/GracePicker.jsx";
@@ -651,6 +652,7 @@ function Shell() {
           <Routes>
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
             <Route path="/signin" element={<SignIn />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Welcome />} />
           </Routes>
 
@@ -685,6 +687,7 @@ function Shell() {
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Routes key={user.id}>
             <Route path="/signin" element={<SignIn />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Verify onVerified={setVerification} />} />
           </Routes>
         </main>
@@ -726,6 +729,8 @@ function Shell() {
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           {location.pathname === "/signin" ? (
             <SignIn />
+          ) : location.pathname === "/forgot-password" ? (
+            <ForgotPassword />
           ) : (
             <Verify onVerified={setVerification} initialVerification={verification} />
           )}
@@ -799,6 +804,7 @@ function Shell() {
               the full app or the new-password form is
               unreachable and the reset dead-ends. */}
           <Route path="/signin" element={<SignIn />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
 

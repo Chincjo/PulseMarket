@@ -5,8 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { EMAIL_RE, withTimeout } from "../lib/email";
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -32,26 +31,6 @@ function friendlyError(err) {
   // the student cannot act on. Fall back to the plain generic
   // message instead of showing the raw text.
   return "Something went wrong. Please try again.";
-}
-
-// Night deep check 2026-12-06: the reset calls below had no timeout
-// — a hung connection left "Sending…" / "Saving…" on for ever with
-// no retry except a reload. Same 15s ceiling as the sign-in calls
-// in auth.jsx; the timer is cleared once the call settles.
-function withTimeout(promise, ms = 15000) {
-  let timer = null;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("Network timed out — check your connection and try again.")),
-      ms
-    );
-  });
-  return Promise.race([
-    promise.finally(() => {
-      if (timer) clearTimeout(timer);
-    }),
-    timeout,
-  ]);
 }
 
 export default function SignIn() {
@@ -403,19 +382,13 @@ export default function SignIn() {
         Continue with Google
       </GhostButton>
 
-      <button
-        type="button"
-        onClick={forgotPassword}
-        disabled={resetBusy}
-        className="w-full text-center text-sm font-semibold text-brown underline disabled:opacity-50"
+      <Link
+        to="/forgot-password"
+        state={{ email: email.trim() }}
+        className="flex min-h-11 w-full items-center justify-center text-center text-sm font-semibold text-brown underline"
       >
-        {resetSent ? "Send again" : resetBusy ? "Sending…" : "Forgot your password?"}
-      </button>
-      {resetSent ? (
-        <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-          Check your inbox — a password reset link is on its way to {email.trim()}.
-        </p>
-      ) : null}
+        Forgot your password?
+      </Link>
 
       <p className="text-center text-sm text-neutral-500">
         New to PulseMarket?{" "}
