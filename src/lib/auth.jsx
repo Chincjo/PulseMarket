@@ -97,7 +97,7 @@ export function AuthProvider({ children }) {
         // page mounts, and the link hash may already be cleaned.
         if (event === "PASSWORD_RECOVERY") {
           try {
-            sessionStorage.setItem("pm-recovery", "1");
+            sessionStorage.setItem("pm-recovery", String(Date.now()));
           } catch {
             // Storage unavailable — the hash check still applies.
           }

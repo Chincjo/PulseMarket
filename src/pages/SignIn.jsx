@@ -77,8 +77,6 @@ export default function SignIn() {
       });
       subscription = data?.subscription;
     }
-    const hash = window.location.hash || "";
-    const params = new URLSearchParams(window.location.search || "");
     // Implicit flow: #access_token=...&type=recovery. A bare ?code=
     // used to trigger recovery mode too, but any PKCE link can land
     // here with a code — a Google sign-in or an email confirmation
@@ -86,11 +84,8 @@ export default function SignIn() {
     // sign-in form. Recovery is detected by the PASSWORD_RECOVERY
     // event above (fired once the client exchanges the code) or by
     // an explicit type=recovery on the link itself.
-    if (
-      hash.includes("type=recovery") ||
-      params.get("type") === "recovery" ||
-      sessionStorage.getItem("pm-recovery") === "1"
-    ) {
+    const recoveryAt = Number(sessionStorage.getItem("pm-recovery") || 0);
+    if (recoveryAt && Date.now() - recoveryAt < 15 * 60 * 1000) {
       setRecoveryMode(true);
     }
     return () => {
@@ -127,6 +122,7 @@ export default function SignIn() {
     try {
       const { error: updateError } = await withTimeout(supabase.auth.updateUser({ password: newPassword }));
       if (updateError) throw updateError;
+      await supabase.auth.signOut({ scope: "others" }).catch(() => {});
       sessionStorage.removeItem("pm-recovery");
       navigate("/");
     } catch (err) {
