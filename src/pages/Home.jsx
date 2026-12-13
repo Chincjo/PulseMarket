@@ -258,13 +258,15 @@ export default function Home({ user, verification }) {
       <Reveal>
       <nav aria-label="Categories" className="grid grid-cols-4 gap-3.5 text-center text-xs">
         {[
-          ["Phones", "▦", "/search?category=Phones%20%26%20gadgets"],
-          ["Fashion", "👕", "/search?category=Fashion"],
-          ["Books", "📚", "/search?category=Books%20%26%20study"],
-          ["Swap", "⇄", "/swap"],
-        ].map(([label, icon, to]) => (
+          ["Phones", "/categories/phones.svg", "/search?category=Phones%20%26%20gadgets"],
+          ["Fashion", "/categories/fashion.svg", "/search?category=Fashion"],
+          ["Books", "/categories/books.svg", "/search?category=Books%20%26%20study"],
+          ["Swap", "/categories/swap.svg", "/swap"],
+        ].map(([label, img, to]) => (
           <Link key={label} to={to} className="pressable block">
-            <span className="flex items-center justify-center rounded-[18px] border border-neutral-200 bg-neutral-50 py-4 text-[22px] dark:border-neutral-800 dark:bg-neutral-950" aria-hidden="true">{icon}</span>
+            <span className="block overflow-hidden rounded-[18px] border border-neutral-200 shadow-[0_2px_10px_rgb(0_0_0/0.04)] dark:border-neutral-800">
+              <img src={img} alt="" aria-hidden="true" className="h-20 w-full object-cover" loading="lazy" />
+            </span>
             <span className="mt-2 block">{label}</span>
           </Link>
         ))}

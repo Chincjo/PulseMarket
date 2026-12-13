@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { getSettings, saveSettings } from "../lib/store";
-import { inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchBlockedIds } from "../lib/chat";
 import {
@@ -10,12 +9,6 @@ import {
   setNotificationPrefs,
 } from "../lib/notifications";
 
-const BACKGROUNDS = [
-  { id: "system", label: "System" },
-  { id: "white", label: "White" },
-  { id: "black", label: "Black" },
-  { id: "brown", label: "Brown" },
-];
 
 // Server pref kind -> device settings key, for the three kinds the
 // device settings ever knew (checkpoints / disputes / ratings).
@@ -203,25 +196,20 @@ export default function Settings({ applyAppearance }) {
 
       <section className="space-y-3">
         <h2 className="font-bold">Appearance</h2>
-        <label className="block text-sm font-semibold">Theme
-          <select value={settings.theme} onChange={(e) => update({ theme: e.target.value })} className={`${inputCls} mt-1`}>
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-        <p className="text-sm font-semibold">Background</p>
-        <div className="flex gap-2">
-          {BACKGROUNDS.map((b) => (
+        <p className="text-sm font-semibold">Theme</p>
+        <div className="flex gap-2" role="group" aria-label="Theme">
+          {[["light", "☀ Light"], ["dark", "☾ Dark"], ["system", "System"]].map(([id, label]) => (
             <button
-              key={b.id}
-              onClick={() => update({ background: b.id })}
-              className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${settings.background === b.id ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"}`}
+              key={id}
+              onClick={() => update({ theme: id })}
+              aria-pressed={settings.theme === id}
+              className={`min-h-11 flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${settings.theme === id ? "border-brown bg-brown text-white" : "border-neutral-300 bg-white dark:border-neutral-700 dark:bg-black"}`}
             >
-              {b.label}
+              {label}
             </button>
           ))}
         </div>
+        <p className="text-sm text-neutral-500">Light is white, Dark is black, System follows your phone.</p>
       </section>
 
       <section className="space-y-3">

@@ -59,9 +59,11 @@ const TABS = [
 function applyAppearance(s) {
   const root = document.documentElement;
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const dark = s.theme === "dark" || (s.theme === "system" && prefersDark) || s.background === "black";
+  // Fix 10: Background Black used to force dark and override
+  // Theme=Light, so Light appeared broken. Theme alone decides now.
+  const dark = s.theme === "dark" || (s.theme !== "light" && prefersDark);
   root.classList.toggle("dark", dark);
-  root.setAttribute("data-bg", s.background);
+  root.style.colorScheme = dark ? "dark" : "light";
   // Night deep check 2026-12-09: theme-color was hard-coded dark
   // in index.html, so in light mode the browser chrome stayed
   // near-black while the page was white. Match it to the mode.
@@ -201,6 +203,10 @@ function Shell() {
 
   useEffect(() => {
     applyAppearance(getSettings());
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyAppearance(getSettings());
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
   }, []);
 
   // Morning deep check 2026-12-01: the verification check runs on
