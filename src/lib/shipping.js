@@ -300,18 +300,50 @@ async function removeEvidencePhoto(publicUrl) {
 }
 
 // The delivery PIN belongs to the buyer only (they share it with the
-// driver at handover). Seller-facing reads strip it from the order
-// object so the PIN never sits in the seller's page state — the
-// database still returns the full row to a direct API call (see the
-// coordinator's report: hiding it from a determined caller needs a
-// server-side fetch), and the trigger already refuses any delivery
-// confirmation that is not the buyer's. Buyer-only functions
-// (confirmDeliveryWithPin) read the order through readOrder() and
-// are untouched by this.
+// driver at handover). Since M68 the server generates it at ship
+// time and the orders row carries only the sentinel '000000'; the
+// real PIN comes from the buyer-only get_delivery_pin RPC. Seller
+// reads strip the field entirely. Before M68 runs (push -> SQL
+// window) the RPC does not exist and the legacy seller-generated
+// value on the row is used, so shipping never breaks mid-deploy.
 function withoutDeliveryPin(order) {
   if (!order || !("delivery_pin" in order)) return order;
   const { delivery_pin: _delivery_pin, ...rest } = order;
   return rest;
+}
+
+function isMissingRpc(err) {
+  if (!err) return false;
+  if (err.code === "PGRST202" || err.code === "42883") return true;
+  return /could not find the function|function .* does not exist/i.test(
+    String(err.message || "")
+  );
+}
+
+// True once M68 is live. The seller probe is refused (buyer-only),
+// which still proves the RPC exists; only a missing-function error
+// means the old database.
+async function serverPinLive(orderId) {
+  const { error } = await supabase.rpc("get_delivery_pin", {
+    p_order_id: orderId,
+  });
+  return !isMissingRpc(error);
+}
+
+// Buyer tracking read: swap the sentinel for the real PIN via the
+// buyer-only RPC. Missing RPC = pre-M68 row value; any other failure
+// hides the PIN rather than showing the sentinel.
+async function withBuyerDeliveryPin(order, viewer) {
+  if (!viewer || order.buyer_id !== viewer.id) return withoutDeliveryPin(order);
+  if (order.status !== "shipped" || order.delivery_method !== "shipping") {
+    return order;
+  }
+  const { data, error } = await supabase.rpc("get_delivery_pin", {
+    p_order_id: order.id,
+  });
+  if (!error && data) return { ...order, delivery_pin: data };
+  if (isMissingRpc(error)) return order;
+  return { ...order, delivery_pin: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -522,10 +554,11 @@ export async function submitShippingProof(
   // both devices reached STEP 2. Now only the first writer lands;
   // the loser gets 0 rows back and falls into the catch below,
   // which returns the already-shipped outcome instead.
-  // PIN lock 2026-12-11: the PIN is generated once here so the same
-  // value goes on the order row and into delivery_pins (recorded
-  // below) — the two can never disagree about what the buyer types.
-  const deliveryPin = generateDeliveryPin();
+  // M68: the server generates the PIN on held -> shipped and the
+  // seller only sends the sentinel — the seller never knows the real
+  // PIN. Legacy generate+record runs only until M68 SQL lands.
+  const pinOnServer = await serverPinLive(orderId);
+  const deliveryPin = pinOnServer ? "000000" : generateDeliveryPin();
   let shipped;
   try {
     const { data: shippedRow, error: shipError } = await supabase
@@ -548,19 +581,19 @@ export async function submitShippingProof(
       .single();
     if (shipError) throw shipError;
     shipped = shippedRow;
-    // PIN lock 2026-12-11: record the PIN in delivery_pins so the
-    // server can count guesses and lock at 2 (record_delivery_pin,
-    // supabase/pin-lock.sql). A failed record must not throw the
-    // proof away — the order is already shipped, and the verify
-    // RPC seeds the row from the order row on the first check.
-    try {
-      const { error: pinError } = await supabase.rpc("record_delivery_pin", {
-        p_order_id: orderId,
-        p_pin: deliveryPin,
-      });
-      if (pinError) console.error("[PulseMarket] shipping: could not record delivery PIN:", pinError.message || pinError);
-    } catch (pinErr) {
-      console.error("[PulseMarket] shipping: could not record delivery PIN:", pinErr?.message || pinErr);
+    // Legacy only (pre-M68): record the PIN so the server can count
+    // guesses and lock at 2. On M68 the server already created the
+    // PIN row in the ship trigger and record_delivery_pin refuses.
+    if (!pinOnServer) {
+      try {
+        const { error: pinError } = await supabase.rpc("record_delivery_pin", {
+          p_order_id: orderId,
+          p_pin: deliveryPin,
+        });
+        if (pinError) console.error("[PulseMarket] shipping: could not record delivery PIN:", pinError.message || pinError);
+      } catch (pinErr) {
+        console.error("[PulseMarket] shipping: could not record delivery PIN:", pinErr?.message || pinErr);
+      }
     }
   } catch (err) {
     // Lost a race: another device already shipped this order with
@@ -1011,8 +1044,7 @@ export async function fetchTracking(orderId) {
   if (!order) return null;
   const checkpoints = await fetchCheckpoints(orderId);
   const viewer = await currentUser();
-  const safeOrder =
-    viewer && order.buyer_id === viewer.id ? order : withoutDeliveryPin(order);
+  const safeOrder = await withBuyerDeliveryPin(order, viewer);
   return { order: safeOrder, checkpoints };
 }
 
@@ -1038,8 +1070,7 @@ export async function fetchTrackingChecked(orderId) {
     return { order: null, checkpoints: [], failed: true };
   }
   const viewer = await currentUser();
-  const safeOrder =
-    viewer && data.buyer_id === viewer.id ? data : withoutDeliveryPin(data);
+  const safeOrder = await withBuyerDeliveryPin(data, viewer);
   return { order: safeOrder, checkpoints, failed: false };
 }
 
