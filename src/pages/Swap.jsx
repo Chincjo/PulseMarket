@@ -11,7 +11,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { formatMoney } from "../lib/fees";
 import { createListingRow, maxPriceFor, uploadListingPhotos } from "../lib/listings";
-import { DAMAGE_LEVELS, estimateSwapValue, fetchSwapListingsChecked, isOverpriced, uploadSwapVideo } from "../lib/swap";
+import { DAMAGE_LEVELS, estimateSwapValue, fetchSwapListingsChecked, isOverpriced, officialSwapEstimate, uploadSwapVideo } from "../lib/swap";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured } from "../lib/supabase";
 import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
@@ -150,6 +150,7 @@ export default function Swap({ verification }) {
         status: "active",
         listing_type: "swap",
         swap_estimate: estimate || null,
+        swap_estimate_status: "pending",
         swap_video_url: videoUrl,
         swap_wants: wants.trim() || null,
       });
@@ -171,7 +172,8 @@ export default function Swap({ verification }) {
         <p className="text-2xl font-bold">Your swap item is live</p>
         <p className="text-neutral-500">
           People can offer their own item or money for it — or buy it outright
-          for {formatMoney(published.price, currency)}.
+          for {formatMoney(published.price, currency)}. The team is checking
+          market prices and will set the official estimate soon.
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <PrimaryButton onClick={() => navigate(`/listing/${published.id}`)}>View your swap item</PrimaryButton>
@@ -274,9 +276,10 @@ export default function Swap({ verification }) {
 
       {estimate > 0 && (
         <p className="rounded-xl bg-brown-soft px-3 py-2 text-sm text-brown-dark">
-          Our estimate for this item: <b>{formatMoney(estimate, currency)}</b>
-          {newPrice ? " (from the new price, condition and damage)" : " (rough category estimate — add the new price for a better one)"}.
-          This is an estimate only.
+          Rough guide for this item: <b>{formatMoney(estimate, currency)}</b>
+          {newPrice ? " (from the new price, condition and damage)" : " (rough category guide — add the new price for a better one)"}.
+          After you post, the team checks real store prices against your photos
+          and video and sets the official estimate.
         </p>
       )}
 
@@ -287,7 +290,7 @@ export default function Swap({ verification }) {
         </label>
         {over && (
           <p className="mt-1 text-sm font-bold text-red-600">
-            Overpriced — that is way above our {formatMoney(estimate, currency)} estimate. People may not offer for it.
+            Overpriced — that is way above the {formatMoney(estimate, currency)} rough guide. People may not offer for it.
           </p>
         )}
         <p className="mt-1 text-sm text-neutral-500">
@@ -320,11 +323,13 @@ export default function Swap({ verification }) {
               ? <img src={l.photos[0]} alt="" className="h-20 w-20 rounded-xl object-cover" />
               : <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-neutral-100 text-xs text-neutral-400 dark:bg-neutral-900">No photo</div>}
             <div className="min-w-0">
-              <p className="truncate font-bold">{l.title}</p>
+              <p className="truncate font-bold">{l.title}{l.swap_condition_checked ? <span className="ml-2 rounded-full bg-brown px-2 py-0.5 text-xs font-bold text-white">✓ Condition checked</span> : null}</p>
               <p className="text-sm text-neutral-500">{l.condition} · {l.state}</p>
               <p className="text-sm font-semibold">
                 {formatMoney(l.price, l.currency || "NGN")}
-                {l.swap_estimate ? <span className="font-normal text-neutral-500"> · estimate {formatMoney(l.swap_estimate, l.currency || "NGN")}</span> : null}
+                {officialSwapEstimate(l)
+                  ? <span className="font-normal text-neutral-500"> · team estimate {formatMoney(l.swap_official_estimate, l.currency || "NGN")}</span>
+                  : <span className="font-normal text-neutral-500"> · team is checking market prices…</span>}
               </p>
               {l.swap_wants ? <p className="truncate text-sm text-neutral-500">Wants: {l.swap_wants}</p> : null}
             </div>

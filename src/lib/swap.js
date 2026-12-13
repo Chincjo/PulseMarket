@@ -51,6 +51,22 @@ export function isOverpriced(price, estimate) {
   return estimate > 0 && Number(price) > estimate * OVERPRICED_RATIO;
 }
 
+// Market-based estimate (Richard, 2026-12-13): swap_estimate is
+// only the formula rough guide. The OFFICIAL estimate is set by
+// the team after checking real store prices (Back Market, Jumia,
+// Konga, Slot…) against the photos/video condition, via /admin
+// and the owner-only set_swap_estimate RPC (milestone-59 §5).
+// Until then the listing is 'pending team estimate'.
+export function officialSwapEstimate(listing) {
+  return listing?.swap_estimate_status === "done" && listing?.swap_official_estimate > 0
+    ? listing.swap_official_estimate : 0;
+}
+// What the Overpriced box compares against: official when set,
+// else the rough guide (labelled as such in the UI).
+export function swapEstimateFor(listing) {
+  return officialSwapEstimate(listing) || listing?.swap_estimate || 0;
+}
+
 const notOn = (err) =>
   /relation .* does not exist|Could not find the table|column .* does not exist|schema cache/i.test(err?.message || "");
 
@@ -85,15 +101,51 @@ export async function fetchSwapListingsChecked(limit = 100) {
   return { rows: data || [], failed: false };
 }
 
-// Offer your own item, or money. Status starts 'pending'; the
-// listing owner accepts/declines, the offerer can withdraw.
-// Accepting moves no money and ships nothing (flow TBD).
-export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount }) {
+// Fairness meter (Richard, 2026-12-13): compare the listed
+// item's estimate with the offered item's estimate (+ any top-up
+// money the offerer adds). Top-up = cash added on top of an item
+// to balance unequal values, e.g. a ₦80k phone for a ₦100k phone
+// + ₦20k top-up. Returns who is short and by how much.
+export function swapFairness(listingEstimate, offerEstimate, topUp = 0) {
+  const a = Number(listingEstimate) || 0;
+  const b = (Number(offerEstimate) || 0) + (Number(topUp) || 0);
+  if (!a || !b) return null;
+  const diff = a - b; // >0: offer side is short
+  return { listing: a, offer: b, diff, fair: Math.abs(diff) <= a * 0.05 };
+}
+
+// Offers expire 48h after they are sent (server stamps
+// expires_at). No pg_cron: like auto-release, the app sweeps
+// overdue pending offers it can see whenever they load; the DB
+// guard only allows 'expired' once expires_at has passed, so a
+// wrong phone clock cannot expire an offer early.
+export const SWAP_OFFER_HOURS = 48;
+export function swapOfferExpired(offer, nowMs = Date.now()) {
+  return offer?.status === "pending" && offer?.expires_at
+    && new Date(offer.expires_at).getTime() <= nowMs;
+}
+export async function expireOverdueSwapOffers(offers) {
+  const due = (offers || []).filter((o) => swapOfferExpired(o));
+  await Promise.all(due.map((o) =>
+    supabase.from("swap_offers").update({ status: "expired" }).eq("id", o.id)
+      .then(() => {}, () => {})));
+  return due.length;
+}
+
+// Offer your own item (with optional top-up money to balance
+// values), or money only. Status starts 'pending'; the listing
+// owner accepts/declines, the offerer can withdraw. Accepting
+// moves NO money automatically: any top-up is paid through the
+// PulseMarket hold (manual Moniepoint bridge) and released only
+// when both sides confirm receipt — the team confirms first.
+export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount, topUpAmount, offerEstimate }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
     offer_title: title || null, offer_description: description || null,
     offer_photos: photos || [], money_amount: moneyAmount ?? null,
+    top_up_amount: offerType === "item" && topUpAmount > 0 ? topUpAmount : null,
+    offer_estimate: offerType === "item" && offerEstimate > 0 ? offerEstimate : null,
   }).select().single();
   if (error) {
     throw new Error(notOn(error)
@@ -115,10 +167,56 @@ export async function fetchSwapOffers(listingId) {
   return data || [];
 }
 
+// /admin queue: swap items still waiting for the team estimate,
+// oldest first. Pre-SQL this fails soft as notOn.
+export async function fetchPendingSwapEstimates() {
+  if (!supabase) return { rows: [], notOn: true };
+  const { data, error } = await supabase
+    .from("listings").select("*")
+    .eq("listing_type", "swap").eq("swap_estimate_status", "pending")
+    .order("created_at", { ascending: true }).limit(100);
+  if (error) return { rows: [], notOn: notOn(error), error: error.message };
+  return { rows: data || [], notOn: false };
+}
+
+// Owner-only in the database (pm_is_owner inside the RPC); the
+// note carries sources + condition reasoning shown to users.
+export async function setSwapEstimate(listingId, estimate, note, conditionChecked = false) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("set_swap_estimate", {
+    p_listing_id: listingId, p_estimate: Math.round(Number(estimate)),
+    p_note: (note || "").trim() || null,
+    p_condition_checked: !!conditionChecked,
+  });
+  if (error) throw new Error(notOn(error)
+    ? "Swap estimates are not switched on yet — milestone-59 has not run."
+    : error.message || "Could not set that estimate.");
+  return true;
+}
+
 export async function setSwapOfferStatus(offerId, status) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase
     .from("swap_offers").update({ status }).eq("id", offerId).select().single();
   if (error) throw new Error(error.message || "Could not update that offer.");
+  return data;
+}
+
+// Accepted-swap steps (shipping protection): each side marks
+// their own parcel shipped / the other's parcel received. The
+// DB guard stamps the times server-side and refuses fakes;
+// top-up paid/held/released is team-only in the database.
+export async function updateSwapExchange(offerId, patch) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const allowed = ["owner_shipped_at", "offerer_shipped_at",
+    "owner_received_at", "offerer_received_at", "exchange_status"];
+  const clean = Object.fromEntries(
+    Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
+  if (!Object.keys(clean).length) throw new Error("Nothing to update.");
+  const { data, error } = await supabase
+    .from("swap_offers").update(clean).eq("id", offerId).select().single();
+  if (error) throw new Error(notOn(error)
+    ? "Swap is not switched on yet — the owner is setting it up."
+    : error.message || "Could not update the swap.");
   return data;
 }

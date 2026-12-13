@@ -68,6 +68,7 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
+import { fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
 import { isKnownCurrency } from "../lib/data";
 import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
@@ -272,6 +273,11 @@ export default function Admin() {
   const [paidError, setPaidError] = useState("");
   // Milestone 20 (M-2): pending boost purchase requests.
   const [boostRequests, setBoostRequests] = useState([]);
+  // Swap market estimates (Richard, 2026-12-13): queue of swap
+  // items waiting for the team to check real store prices.
+  const [swapEstimates, setSwapEstimates] = useState([]);
+  const [swapEstimateError, setSwapEstimateError] = useState("");
+  const [swapEstimateInputs, setSwapEstimateInputs] = useState({});
   const [boostError, setBoostError] = useState("");
   // Milestone 20 (M-6): dispute evidence links open through
   // short-lived signed URLs (the evidence-media bucket goes
@@ -402,6 +408,15 @@ export default function Admin() {
     // Night deep check 2026-12-07: every secondary list above has
     // settled now (or failed with its own note) — the sections may
     // show their real empty lines.
+    try {
+      const swap = await withTimeout(fetchPendingSwapEstimates());
+      setSwapEstimates(swap.rows || []);
+      setSwapEstimateError(swap.notOn
+        ? "Swap estimates are not switched on yet — milestone-59 has not run."
+        : swap.error || "");
+    } catch (err) {
+      setSwapEstimateError(err?.message || "Could not load swap estimates.");
+    }
     setSecondaryLoading(false);
   }, [isOwner, user]);
 
@@ -414,6 +429,29 @@ export default function Admin() {
       }
     };
   }, [load]);
+
+  async function handleSetSwapEstimate(listing) {
+    const input = swapEstimateInputs[listing.id] || {};
+    const amount = Number(input.amount);
+    if (!Number.isInteger(amount) || amount <= 0) {
+      setSwapEstimateError("Put the official estimate (whole numbers only).");
+      return;
+    }
+    if (actionRef.current) return;
+    actionRef.current = `swap-estimate-${listing.id}`;
+    setBusyAction(actionRef.current);
+    try {
+      await setSwapEstimate(listing.id, amount, input.note || "", input.conditionChecked !== false);
+      setNotice(`Team estimate set for "${listing.title}": ${formatMoney(amount, listing.currency || "NGN")}.`);
+      setSwapEstimateError("");
+      load(true);
+    } catch (err) {
+      setSwapEstimateError(err?.message || "Could not set that estimate.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
 
   async function openDispute(dispute) {
     // (2026-12-12 morning check) Never switch disputes while a
@@ -2291,6 +2329,76 @@ export default function Admin() {
                 ))}
               </ul>
             )}
+          </section>
+
+          {/* Swap market estimates: check the photos/video, search
+              real store prices (Back Market, Jumia, Konga, Slot),
+              adjust for condition/dents/scratches, set the official
+              estimate + a short note users will see. */}
+          <section className="mt-8">
+            <h2 className="font-semibold">Swap estimates waiting ({swapEstimates.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Swap items waiting for the team estimate. Check the photos and video,
+              search what the exact item costs new and used, then set the official
+              estimate with a short note (sources + condition).
+            </p>
+            {swapEstimateError ? <p className="mt-2 text-sm text-red-600">{swapEstimateError}</p> : null}
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading swap estimates…</p>
+            ) : swapEstimates.length === 0 && !swapEstimateError ? (
+              <p className="mt-2 text-sm text-neutral-500">No swap items waiting for an estimate.</p>
+            ) : null}
+            {swapEstimates.length > 0 ? (
+              <ul className="mt-2 space-y-2">
+                {swapEstimates.map((l) => (
+                  <li key={l.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="font-bold">{l.title}</p>
+                    <p className="text-neutral-500">
+                      {l.condition} · {l.category} · owner price {formatMoney(l.price, l.currency || "NGN")}
+                      {l.swap_estimate ? ` · rough guide ${formatMoney(l.swap_estimate, l.currency || "NGN")}` : ""}
+                      {" · "}{timeAgo(l.created_at)}
+                    </p>
+                    {l.description ? <p className="mt-1 text-neutral-500">{l.description}</p> : null}
+                    {l.swap_wants ? <p className="mt-1 text-neutral-500">Wants: {l.swap_wants}</p> : null}
+                    {l.photos?.length ? (
+                      <div className="mt-2 flex gap-2">
+                        {l.photos.map((ph, i) => (
+                          <a key={i} href={ph} target="_blank" rel="noreferrer">
+                            <img src={ph} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                          </a>
+                        ))}
+                      </div>
+                    ) : null}
+                    {l.swap_video_url ? (
+                      <p className="mt-2">
+                        <a href={l.swap_video_url} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
+                          Watch condition video
+                        </a>
+                      </p>
+                    ) : null}
+                    <div className="mt-2 space-y-2">
+                      <input type="number" placeholder="Official estimate, e.g. 95000"
+                        value={swapEstimateInputs[l.id]?.amount || ""}
+                        onChange={(e) => setSwapEstimateInputs((prev) => ({ ...prev, [l.id]: { ...prev[l.id], amount: e.target.value } }))}
+                        className={inputCls} />
+                      <input maxLength={500} placeholder="Note, e.g. Used on Back Market ₦110k, Jumia new ₦180k; dents on back, battery 82%"
+                        value={swapEstimateInputs[l.id]?.note || ""}
+                        onChange={(e) => setSwapEstimateInputs((prev) => ({ ...prev, [l.id]: { ...prev[l.id], note: e.target.value } }))}
+                        className={inputCls} />
+                      <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox"
+                          checked={swapEstimateInputs[l.id]?.conditionChecked !== false}
+                          onChange={(e) => setSwapEstimateInputs((prev) => ({ ...prev, [l.id]: { ...prev[l.id], conditionChecked: e.target.checked } }))} />
+                        Condition checked — I verified the video/photos (shows the badge)
+                      </label>
+                      <PrimaryButton disabled={busyAction !== ""} onClick={() => handleSetSwapEstimate(l)}>
+                        {busyAction === `swap-estimate-${l.id}` ? "Setting…" : "Set team estimate"}
+                      </PrimaryButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </section>
 
           {/* Milestone 20 (M-2) — Boost requests: sellers asked for a

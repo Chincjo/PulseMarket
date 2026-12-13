@@ -1,14 +1,101 @@
-// Swap panel on a swap listing (Richard, 2026-12-13): shows the
-// estimate + what the owner wants + condition video, lets others
-// offer their own item or money, and lets the owner accept or
-// decline. Buy stays the normal button below this panel.
-// Accepting an offer moves NO money and ships nothing — how swap
-// shipping works is still to be designed, and the panel says so.
+// Swap panel on a swap listing (Richard, 2026-12-13): estimate +
+// "Condition checked" badge + what the owner wants + condition
+// video; others offer their own item (with optional top-up money
+// to balance unequal values) or money only. Fairness meter shows
+// both estimates side by side. Offers expire in 48 hours; the
+// owner is notified of a new offer by a database trigger.
+// Accepting moves NO money automatically: top-up is paid through
+// the PulseMarket hold (manual Moniepoint bridge) and released
+// only when both sides confirm receipt. Buy stays the normal
+// button below this panel.
 import { useEffect, useRef, useState } from "react";
+import { CATEGORIES, CONDITIONS } from "../lib/data";
 import { formatMoney } from "../lib/fees";
 import { uploadListingPhotos } from "../lib/listings";
-import { createSwapOffer, fetchSwapOffers, isOverpriced, setSwapOfferStatus } from "../lib/swap";
+import {
+  DAMAGE_LEVELS, createSwapOffer, estimateSwapValue, expireOverdueSwapOffers,
+  fetchSwapOffers, isOverpriced, officialSwapEstimate, setSwapOfferStatus,
+  swapEstimateFor, swapFairness, swapOfferExpired, updateSwapExchange,
+} from "../lib/swap";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
+
+function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
+  const f = swapFairness(swapEstimateFor(listing), offerEstimate, topUp);
+  if (!f) return null;
+  const official = !!officialSwapEstimate(listing);
+  return (
+    <div className="rounded-xl bg-neutral-100 p-3 dark:bg-neutral-900">
+      <p className="font-bold">Fairness meter</p>
+      <div className="mt-1 grid grid-cols-2 gap-2">
+        <p>This item<br /><b>{formatMoney(f.listing, currency)}</b>
+          <span className="text-neutral-500"> ({official ? "team estimate" : "rough guide"})</span></p>
+        <p>{offerLabel}<br /><b>{formatMoney(f.offer, currency)}</b>
+          <span className="text-neutral-500"> (rough guide{topUp > 0 ? ` incl. ${formatMoney(topUp, currency)} top-up` : ""})</span></p>
+      </div>
+      <p className="mt-1">
+        {f.fair
+          ? "Fair swap — both sides are about equal."
+          : f.diff > 0
+            ? `Offer side is short by ${formatMoney(f.diff, currency)} — adding that as top-up money would balance it.`
+            : `Offer side is worth ${formatMoney(-f.diff, currency)} more — the owner could add top-up money to balance it.`}
+      </p>
+    </div>
+  );
+}
+
+// Accepted swap: protected exchange steps. Both ship via GIG
+// (team gives the shipping estimate first), checkpoint tracking,
+// each confirms receipt; top-up releases after both confirm.
+function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
+  const mine = isOwner
+    ? { shipped: offer.owner_shipped_at, received: offer.offerer_received_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.owner_received_at }
+    : { shipped: offer.offerer_shipped_at, received: offer.owner_received_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.offerer_received_at };
+  const bothReceived = offer.owner_received_at && offer.offerer_received_at;
+  async function step(patch, msg) {
+    try { await updateSwapExchange(offer.id, patch); onChange(msg); }
+    catch (err) { onError(err?.message || "Could not update the swap."); }
+  }
+  const mark = (done) => done ? "✓ " : "• ";
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-brown p-3">
+      <p className="font-bold">Protected swap — next steps</p>
+      <ol className="space-y-1 text-neutral-600 dark:text-neutral-300">
+        <li>{mark(true)}1. Team confirms the exchange with both sides and gives the GIG shipping estimate for both parcels.</li>
+        {offer.top_up_amount ? (
+          <li>{mark(offer.top_up_status === "held" || offer.top_up_status === "released")}
+            2. Top-up {formatMoney(offer.top_up_amount, currency)} is paid into the PulseMarket hold
+            (transfer to PulseMarket, never straight to the other person).
+            Status: <b>{offer.top_up_status || "due"}</b>. It is released only when both sides confirm receipt.</li>
+        ) : null}
+        <li>{mark(offer.owner_shipped_at && offer.offerer_shipped_at)}
+          {offer.top_up_amount ? "3" : "2"}. Both sides drop their parcel at GIG and share the receipt. Follow the checkpoints — interstate is checkpoint stops, not live tracking.</li>
+        <li>{mark(bothReceived)}{offer.top_up_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount ? " and the top-up is released" : ""}.</li>
+      </ol>
+      {offer.exchange_status === "disputed" ? (
+        <p className="font-semibold text-red-600">Dispute opened — the PulseMarket team will resolve this with both sides. Do not send anything more until the team says so.</p>
+      ) : bothReceived ? (
+        <p className="font-semibold">Both sides confirmed receipt — swap complete. 🎉</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!mine.shipped && (
+            <PrimaryButton onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.")}>
+              I have shipped my item
+            </PrimaryButton>
+          )}
+          {mine.shipped && !mine.otherReceived && (
+            <PrimaryButton onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.")}>
+              I received the other item
+            </PrimaryButton>
+          )}
+          <GhostButton onClick={() => step({ exchange_status: "disputed" }, "Dispute opened. The team will step in.")}>
+            Something is wrong
+          </GhostButton>
+        </div>
+      )}
+      <p className="text-neutral-500">If one side goes quiet or an item never arrives, tap "Something is wrong" — the team holds any top-up money until it is resolved. Never pay outside PulseMarket.</p>
+    </div>
+  );
+}
 
 export default function SwapPanel({ listing, user, isOwner }) {
   const currency = listing.currency || "NGN";
@@ -17,13 +104,22 @@ export default function SwapPanel({ listing, user, isOwner }) {
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [money, setMoney] = useState("");
+  const [topUp, setTopUp] = useState("");
+  const [category, setCategory] = useState("");
+  const [condition, setCondition] = useState("");
+  const [damage, setDamage] = useState("");
+  const [newPrice, setNewPrice] = useState("");
   const [photoFiles, setPhotoFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const busyRef = useRef(false);
 
-  const load = () => fetchSwapOffers(listing.id).then(setOffers).catch(() => {});
+  const myEstimate = estimateSwapValue({ newPrice, condition, category, damage, currency });
+  const load = () => fetchSwapOffers(listing.id).then(async (rows) => {
+    if (await expireOverdueSwapOffers(rows)) return load();
+    setOffers(rows);
+  }).catch(() => {});
   useEffect(() => { if (user) load(); }, [listing.id, user?.id]); // eslint-disable-line
 
   async function send() {
@@ -32,11 +128,13 @@ export default function SwapPanel({ listing, user, isOwner }) {
     if (type === "money" && (!/^\d+$/.test(money.trim()) || Number(money) <= 0)) {
       setError("Put the money you are offering (whole numbers only)."); return;
     }
+    if (topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) {
+      setError("Top-up must be whole numbers, or leave it empty."); return;
+    }
     busyRef.current = true; setBusy(true); setError("");
     try {
       let photos = [];
       if (type === "item" && photoFiles.length) {
-        // Reuse the listing photo upload: data URLs in, public URLs out.
         const urls = await Promise.all(photoFiles.slice(0, 4).map((f) => new Promise((res, rej) => {
           const r = new FileReader();
           r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
@@ -48,9 +146,11 @@ export default function SwapPanel({ listing, user, isOwner }) {
         title: type === "item" ? title.trim() : null,
         description: desc.trim() || null, photos,
         moneyAmount: type === "money" ? Number(money) : null,
+        topUpAmount: type === "item" ? Number(topUp) || 0 : 0,
+        offerEstimate: type === "item" ? myEstimate : 0,
       });
-      setDone("Your offer was sent. The owner can accept or decline it here.");
-      setTitle(""); setDesc(""); setMoney(""); setPhotoFiles([]);
+      setDone("Your offer was sent — the owner has been notified. It expires in 48 hours if they do not respond.");
+      setTitle(""); setDesc(""); setMoney(""); setTopUp(""); setPhotoFiles([]);
       load();
     } catch (err) {
       setError(err?.message || "Could not send your offer. Try again.");
@@ -61,28 +161,47 @@ export default function SwapPanel({ listing, user, isOwner }) {
     try {
       await setSwapOfferStatus(offer.id, status);
       setDone(status === "accepted"
-        ? "Offer accepted. The team will confirm with both sides how the exchange happens before anything is sent."
+        ? "Offer accepted. Follow the protected swap steps below — the team confirms with both sides before anything is sent."
         : "Offer updated.");
       load();
     } catch (err) { setError(err?.message || "Could not update that offer."); }
   }
 
+  const selectCls = inputCls;
   return (
     <div className="space-y-3 rounded-2xl border border-brown p-4 text-sm">
-      <p className="font-bold">Up for swap</p>
-      {listing.swap_estimate ? (
-        <p>Our estimate: <b>{formatMoney(listing.swap_estimate, currency)}</b>
-          {isOverpriced(listing.price, listing.swap_estimate)
-            ? <span className="font-bold text-red-600"> · Overpriced</span> : null}
+      <p className="font-bold">Up for swap
+        {listing.swap_condition_checked ? (
+          <span className="ml-2 rounded-full bg-brown px-2 py-0.5 text-xs font-bold text-white">✓ Condition checked</span>
+        ) : null}
+      </p>
+      {officialSwapEstimate(listing) ? (
+        <div>
+          <p>Team estimate: <b>{formatMoney(listing.swap_official_estimate, currency)}</b>
+            {isOverpriced(listing.price, listing.swap_official_estimate)
+              ? <span className="font-bold text-red-600"> · Overpriced</span> : null}
+          </p>
+          {listing.swap_estimate_note
+            ? <p className="text-neutral-500">{listing.swap_estimate_note}</p> : null}
+        </div>
+      ) : (
+        <p className="text-neutral-500">
+          Team is checking market prices for the official estimate…
+          {listing.swap_estimate
+            ? <> Rough guide meanwhile: <b>{formatMoney(listing.swap_estimate, currency)}</b>
+              {isOverpriced(listing.price, swapEstimateFor(listing))
+                ? <span className="font-bold text-red-600"> · Overpriced</span> : null}</>
+            : null}
         </p>
-      ) : null}
+      )}
       {listing.swap_wants ? <p className="text-neutral-500">Owner wants: {listing.swap_wants}</p> : null}
       {listing.swap_video_url ? (
         <video src={listing.swap_video_url} controls playsInline className="w-full rounded-xl" />
       ) : null}
       <p className="text-neutral-500">
-        Offer your own item or money below — or buy it outright with the Buy button.
-        No money moves on a swap offer; the team confirms the exchange with both sides first.
+        Offer your own item — add top-up money if your item is worth less, so the swap balances —
+        or offer money only. Or buy it outright with the Buy button. No money moves automatically:
+        any top-up is held by PulseMarket and released only when both sides confirm receipt.
       </p>
 
       {error ? <p className="rounded-xl bg-red-50 p-3 text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
@@ -100,6 +219,32 @@ export default function SwapPanel({ listing, user, isOwner }) {
             <>
               <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120}
                 placeholder="Your item, e.g. Tecno Spark 10" className={inputCls} />
+              <div className="grid grid-cols-2 gap-2">
+                <select value={category} onChange={(e) => setCategory(e.target.value)} className={selectCls}>
+                  <option value="">Category…</option>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={condition} onChange={(e) => setCondition(e.target.value)} className={selectCls}>
+                  <option value="">Condition…</option>
+                  {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={damage} onChange={(e) => setDamage(e.target.value)} className={selectCls}>
+                  <option value="">Dents / scratches…</option>
+                  {DAMAGE_LEVELS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+                </select>
+                <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} type="number"
+                  placeholder="Price when new (optional)" className={inputCls} />
+              </div>
+              {myEstimate > 0 ? (
+                <>
+                  <Fairness listing={listing} offerEstimate={myEstimate}
+                    topUp={Number(topUp) || 0} currency={currency} offerLabel="Your item" />
+                  <input value={topUp} onChange={(e) => setTopUp(e.target.value)} type="number"
+                    placeholder="Top-up money you add to balance it (optional)" className={inputCls} />
+                </>
+              ) : (
+                <p className="text-neutral-500">Pick category, condition and dents/scratches to see the fairness meter.</p>
+              )}
               <label className="block rounded-xl border border-dashed border-neutral-300 p-3 text-center dark:border-neutral-700">
                 Photos of your item and its faults (optional, up to 4)
                 <input type="file" accept="image/*" multiple
@@ -116,37 +261,58 @@ export default function SwapPanel({ listing, user, isOwner }) {
           <PrimaryButton onClick={send} disabled={busy} className="w-full py-2.5">
             {busy ? "Sending…" : "Send swap offer"}
           </PrimaryButton>
+          <p className="text-neutral-500">Your offer expires in 48 hours if the owner does not respond.</p>
         </div>
       ) : null}
 
       {offers.length > 0 && (
         <div className="space-y-2">
           <p className="font-bold">{isOwner ? "Swap offers" : "Your offer"}</p>
-          {offers.map((o) => (
-            <div key={o.id} className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800">
-              <p className="font-semibold">
-                {o.offer_type === "money"
-                  ? `Money offer: ${formatMoney(o.money_amount || 0, currency)}`
-                  : o.offer_title}
-                <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">{o.status}</span>
-              </p>
-              {o.offer_description ? <p className="mt-1 text-neutral-500">{o.offer_description}</p> : null}
-              {o.offer_photos?.length ? (
-                <div className="mt-2 flex gap-2">
-                  {o.offer_photos.map((p, i) => <img key={i} src={p} alt="" className="h-16 w-16 rounded-lg object-cover" />)}
-                </div>
-              ) : null}
-              {isOwner && o.status === "pending" && (
-                <div className="mt-2 flex gap-2">
-                  <PrimaryButton onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
-                  <GhostButton onClick={() => act(o, "declined")}>Decline</GhostButton>
-                </div>
-              )}
-              {!isOwner && o.offerer_id === user?.id && o.status === "pending" && (
-                <div className="mt-2"><GhostButton onClick={() => act(o, "withdrawn")}>Withdraw offer</GhostButton></div>
-              )}
-            </div>
-          ))}
+          {offers.map((o) => {
+            const expired = o.status === "expired" || swapOfferExpired(o);
+            const hoursLeft = o.expires_at
+              ? Math.max(0, Math.ceil((new Date(o.expires_at) - Date.now()) / 3600000)) : null;
+            return (
+              <div key={o.id} className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800">
+                <p className="font-semibold">
+                  {o.offer_type === "money"
+                    ? `Money offer: ${formatMoney(o.money_amount || 0, currency)}`
+                    : o.offer_title}
+                  {o.top_up_amount ? ` + ${formatMoney(o.top_up_amount, currency)} top-up` : ""}
+                  <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+                    {expired && o.status === "pending" ? "expired" : o.status}
+                  </span>
+                </p>
+                {o.status === "pending" && !expired && hoursLeft !== null
+                  ? <p className="text-neutral-500">Expires in about {hoursLeft} hour{hoursLeft === 1 ? "" : "s"}.</p> : null}
+                {o.offer_description ? <p className="mt-1 text-neutral-500">{o.offer_description}</p> : null}
+                {o.offer_photos?.length ? (
+                  <div className="mt-2 flex gap-2">
+                    {o.offer_photos.map((p, i) => <img key={i} src={p} alt="" className="h-16 w-16 rounded-lg object-cover" />)}
+                  </div>
+                ) : null}
+                {o.offer_type === "item" && o.offer_estimate ? (
+                  <div className="mt-2">
+                    <Fairness listing={listing} offerEstimate={o.offer_estimate}
+                      topUp={o.top_up_amount || 0} currency={currency} offerLabel="Offered item" />
+                  </div>
+                ) : null}
+                {isOwner && o.status === "pending" && !expired && (
+                  <div className="mt-2 flex gap-2">
+                    <PrimaryButton onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
+                    <GhostButton onClick={() => act(o, "declined")}>Decline</GhostButton>
+                  </div>
+                )}
+                {!isOwner && o.offerer_id === user?.id && o.status === "pending" && !expired && (
+                  <div className="mt-2"><GhostButton onClick={() => act(o, "withdrawn")}>Withdraw offer</GhostButton></div>
+                )}
+                {o.status === "accepted" && (
+                  <ExchangeSteps offer={o} isOwner={isOwner} currency={currency}
+                    onChange={(msg) => { setDone(msg); load(); }} onError={setError} />
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

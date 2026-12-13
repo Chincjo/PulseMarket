@@ -218,6 +218,12 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     }
     clean.swap_estimate = n;
   }
+  // A new swap item starts 'pending team estimate'; the official
+  // estimate/note are team-only (RPC) and never client-set.
+  if (clean.swap_estimate_status !== undefined && clean.swap_estimate_status !== null
+      && clean.swap_estimate_status !== "pending") {
+    throw new Error("A new swap item starts with a pending team estimate.");
+  }
   if (clean.swap_wants !== undefined && clean.swap_wants !== null) {
     const w = String(clean.swap_wants).trim();
     if (w.length > 200) throw new Error("Keep what you want in exchange under 200 characters.");
@@ -1398,6 +1404,7 @@ export async function createListingRow(row) {
       "status",
       "listing_type",
       "swap_estimate",
+      "swap_estimate_status",
       "swap_video_url",
       "swap_wants",
       // Fresh-copy fields only: duplicateListing() copies a listing
