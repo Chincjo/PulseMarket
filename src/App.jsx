@@ -648,7 +648,7 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Routes key={user.id}>
+          <Routes>
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="*" element={<Welcome />} />
@@ -683,7 +683,7 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Routes>
+          <Routes key={user.id}>
             <Route path="/signin" element={<SignIn />} />
             <Route path="*" element={<Verify onVerified={setVerification} />} />
           </Routes>
@@ -765,7 +765,7 @@ function Shell() {
       </header>
 
       <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:pb-24">
-        <Routes>
+        <Routes key={user.id}>
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
           <Route path="/sell" element={<Sell verification={verification} />} />
