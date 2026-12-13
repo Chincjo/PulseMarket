@@ -1167,6 +1167,16 @@ export async function verificationIdPhotoUrl(path, expiresInSeconds = 3600) {
 // Listings (Milestone 4)
 // ---------------------------------------------------------------------------
 
+// Fix 2 (Richard, 2026-12-13): the old test listing must never show
+// in any feed. Filtered here, in the query layer, so Home, Search,
+// Trending, Just dropped and boosted can never surface it. The row
+// itself is deleted in milestone-61.sql at the SQL stage; this
+// filter covers the window before that runs (and stays harmless
+// after — the id simply never matches again).
+export const TEST_LISTING_ID = "7e7ba0ac-c895-41d7-896e-0a572e0b7a42";
+const isFeedListing = (l) =>
+  l.id !== TEST_LISTING_ID && l.listing_type !== "swap" && !isListingExpired(l);
+
 export async function fetchActiveListings(limit = 200) {
   if (!supabase) return [];
   const { data, error } = await supabase
@@ -1179,7 +1189,7 @@ export async function fetchActiveListings(limit = 200) {
     dbError(error, "fetch listings");
     return [];
   }
-  return (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l));
+  return (data || []).filter(isFeedListing);
 }
 
 // Morning deep check 2026-12-01: checked version of
@@ -1198,7 +1208,7 @@ export async function fetchActiveListingsChecked(limit = 200) {
     dbError(error, "fetch listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l)), failed: false };
+  return { rows: (data || []).filter(isFeedListing), failed: false };
 }
 
 // Night deep check 2026-12-02: boosted listings older than the
@@ -1220,7 +1230,7 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     dbError(error, "fetch boosted listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l)), failed: false };
+  return { rows: (data || []).filter(isFeedListing), failed: false };
 }
 
 // One query for many listings (e.g. Evidence Locker titles) —

@@ -85,3 +85,12 @@ revoke all on function public.admin_search_users(text) from public, anon;
 revoke all on function public.export_user_report(uuid) from public, anon;
 grant execute on function public.admin_search_users(text) to authenticated;
 grant execute on function public.export_user_report(uuid) to authenticated;
+
+-- ===========================================================================
+-- Fix 2 (Richard, 2026-12-13): delete the old test listing for good.
+-- "TEST LISTING - DELETE ME" was kept for the two-account test; Richard
+-- ordered it removed completely. The app already hides it in every feed
+-- (src/lib/listings.js TEST_LISTING_ID); this removes the row itself.
+-- ===========================================================================
+delete from public.listings
+where id = '7e7ba0ac-c895-41d7-896e-0a572e0b7a42';

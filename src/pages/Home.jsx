@@ -363,26 +363,16 @@ export default function Home({ user, verification }) {
               </PrimaryButton>
             </div>
           ) : justDropped.length === 0 ? (
-            // The "Get verified" line used to show to everyone,
-            // including students already approved — only offer it
-            // to someone who is not approved yet.
+            // Fix 2 (Richard, 2026-12-13): with the test listing
+            // gone, an empty Just dropped says so plainly and
+            // points at selling — real items only here.
             <EmptyState
-              title="Fresh listings land here"
-              body={
-                verification?.status === "approved"
-                  ? "No listings among the newest items yet. Post the item yourself and students across Nigeria will see it here."
-                  : "No listings among the newest items yet. Get verified so you can buy and sell the moment items appear."
-              }
+              title="No items yet — be the first to sell"
+              body="Post your first item and buyers will see it here."
               action={
-                verification?.status === "approved" ? (
-                  <Link to="/sell">
-                    <PrimaryButton>Sell an item</PrimaryButton>
-                  </Link>
-                ) : (
-                  <Link to="/verify">
-                    <PrimaryButton>Get verified</PrimaryButton>
-                  </Link>
-                )
+                <Link to="/sell">
+                  <PrimaryButton>Sell an item</PrimaryButton>
+                </Link>
               }
             />
           ) : (
