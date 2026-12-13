@@ -253,35 +253,6 @@ export default function Home({ user, verification }) {
 
       <Reveal>
       <section>
-        <h2 className="text-lg font-bold">How PulseMarket keeps you safe</h2>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-            <p className="text-sm font-bold">1. Money on hold</p>
-            <p className="mt-1 text-sm text-neutral-500">
-              The buyer pays into hold. The seller never touches it until the
-              buyer confirms.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-            <p className="text-sm font-bold">2. Meet + inspect</p>
-            <p className="mt-1 text-sm text-neutral-500">
-              Meet at a safe spot, scan the seller code, check the item with
-              photo and video.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-            <p className="text-sm font-bold">3. Released</p>
-            <p className="mt-1 text-sm text-neutral-500">
-              Money releases to the seller after the buyer confirms delivery — or automatically
-              48 hours after delivery.
-            </p>
-          </div>
-        </div>
-      </section>
-      </Reveal>
-
-      <Reveal>
-      <section>
         <h2 className="text-lg font-bold">Trending</h2>
         <div className="mt-3 flex flex-wrap gap-2">
           {CATEGORIES.map((c) => (
