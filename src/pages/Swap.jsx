@@ -308,7 +308,7 @@ export default function Swap({ verification }) {
         <div className="mx-auto max-w-2xl">
           <button onClick={post} disabled={posting}
             className="w-full rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
-            {posting ? "Posting…" : "Post swap item"}
+            {posting ? <><span className="fx-spinner" /> Please wait — posting…</> : "Post swap item"}
           </button>
         </div>
       </div>

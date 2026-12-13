@@ -1047,11 +1047,11 @@ export default function Checkout() {
         </p>
       )}
 
-      <PrimaryButton onClick={reserve} disabled={reserving || convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
+      <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
         {/* Night deep check 2026-12-01: a cash order holds nothing —
             "Put on Hold" promised a hold that never happens. Cash
             reserves without the hold wording. */}
-        {reserving ? "Reserving…" : convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : "Reserve — Put on Hold"}
+        {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : "Reserve — Put on Hold"}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">
         Reserving holds this item for you. {paymentMethod === "cash" ? "You pay nothing now." : "You will get the transfer instructions on the next screen — the PulseMarket team shares the account details by email."}

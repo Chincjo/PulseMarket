@@ -263,7 +263,7 @@ export default function Home({ user, verification }) {
           ["Books", "/categories/books.svg", "/search?category=Books%20%26%20study"],
           ["Swap", "/categories/swap.svg", "/swap"],
         ].map(([label, img, to]) => (
-          <Link key={label} to={to} className="pressable block">
+          <Link key={label} to={to} className="pressable fx-tile block">
             <span className="block overflow-hidden rounded-[18px] border border-neutral-200 shadow-[0_2px_10px_rgb(0_0_0/0.04)] dark:border-neutral-800">
               <img src={img} alt="" aria-hidden="true" className="h-20 w-full object-cover" loading="lazy" />
             </span>
@@ -289,7 +289,7 @@ export default function Home({ user, verification }) {
         </div>
         <div className="mt-5">
           {loadingListings ? (
-            <p className="text-sm text-neutral-500">Loading listings…</p>
+            <div className="grid grid-cols-2 gap-[18px]" aria-label="Loading listings">{[0,1,2,3].map((i)=>(<div key={i}><div className="fx-skeleton h-32" /><div className="fx-skeleton mt-3 h-4 w-3/4" /><div className="fx-skeleton mt-2 h-4 w-1/2" /></div>))}</div>
           ) : loadFailed ? (
             <div className="space-y-2">
               <p className="text-sm text-neutral-500">Could not load listings — check your connection and try again.</p>
@@ -315,8 +315,8 @@ export default function Home({ user, verification }) {
             return (
               <>
                 <div className="grid grid-cols-2 gap-[18px]">
-                  {feed.slice(0, 12).map((l) => (
-                    <ListingCard key={l.id} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
+                  {feed.slice(0, 12).map((l, i) => (
+                    <ListingCard key={l.id} index={i} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
                   ))}
                 </div>
                 {listings.length >= 60 ? (

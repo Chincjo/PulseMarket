@@ -81,26 +81,44 @@ export function EmptyState({ title, body, action }) {
   );
 }
 
-export function PrimaryButton({ children, className = "", ...props }) {
+// Anti-double-tap (Richard, 2026-12-13): busy locks the button and
+// shows spinner + "Please wait…"; ripple gives instant tap feedback.
+function ripple(e) {
+  const b = e.currentTarget, r = b.getBoundingClientRect(), d = Math.max(r.width, r.height);
+  const s = document.createElement("span");
+  s.className = "fx-rip";
+  s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;
+  b.appendChild(s);
+  setTimeout(() => s.remove(), 600);
+}
+export function Spinner() { return <span className="fx-spinner" aria-hidden="true" />; }
+
+export function PrimaryButton({ children, className = "", busy, busyLabel = "Please wait…", disabled, onPointerDown, ...props }) {
   return (
     <button
       type="button"
-      className={`pressable inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      disabled={disabled || busy}
+      aria-busy={!!busy}
+      onPointerDown={(e) => { if (!disabled && !busy) ripple(e); onPointerDown?.(e); }}
+      className={`pressable fx-ripple inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     >
-      {children}
+      {busy ? <><Spinner />{busyLabel}</> : children}
     </button>
   );
 }
 
-export function GhostButton({ children, className = "", ...props }) {
+export function GhostButton({ children, className = "", busy, busyLabel = "Please wait…", disabled, onPointerDown, ...props }) {
   return (
     <button
       type="button"
-      className={`pressable inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
+      disabled={disabled || busy}
+      aria-busy={!!busy}
+      onPointerDown={(e) => { if (!disabled && !busy) ripple(e); onPointerDown?.(e); }}
+      className={`pressable fx-ripple inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
       {...props}
     >
-      {children}
+      {busy ? <><Spinner />{busyLabel}</> : children}
     </button>
   );
 }

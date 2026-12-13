@@ -644,10 +644,11 @@ export default function OrderDetail() {
         {isBuyer && order.payment_method === "held" && order.status === "reserved" && (
           <PrimaryButton
             className="w-full py-3"
+            busy={busy === "paid"} busyLabel="Please wait — saving…"
             disabled={busy !== ""}
             onClick={() => run("paid", () => markPaid(order.id, user.id))}
           >
-            {busy === "paid" ? "Saving…" : "I have transferred"}
+            I have transferred
           </PrimaryButton>
         )}
         {isBuyer && ["held", "shipped"].includes(order.status) && (
@@ -746,6 +747,7 @@ export default function OrderDetail() {
                 security-log entry for doing what the UI invited. */}
             <PrimaryButton
               className="w-full py-3"
+              busy={busy === "delivered"} busyLabel="Please wait — saving…"
               disabled={
                 busy !== "" ||
                 order.frozen ||
@@ -753,7 +755,7 @@ export default function OrderDetail() {
               }
               onClick={() => run("delivered", () => confirmDelivery(order.id, user.id))}
             >
-              {busy === "delivered" ? "Saving…" : "Confirm meetup — I received the item"}
+              Confirm meetup — I received the item
             </PrimaryButton>
             {order.delivery_method === "meetup" && !handoffComplete(order) && (
               <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
@@ -810,10 +812,11 @@ export default function OrderDetail() {
             </p>
             <PrimaryButton
               className="w-full py-3"
+              busy={busy === "held"} busyLabel="Please wait — saving…"
               disabled={busy !== "" || order.frozen || !receivedAmount}
               onClick={() => run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then(() => { setReceivedAmount(""); setTransferRef(""); })}
             >
-              {busy === "held" ? "Saving…" : "Confirm receipt — money now held"}
+              Confirm receipt — money now held
             </PrimaryButton>
           </>
         )}

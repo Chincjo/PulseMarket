@@ -115,8 +115,8 @@ export default function Plans() {
                 (1/month, ₦500 value each) · team posting help
               </p>
             </div>
-            <PrimaryButton onClick={() => choose(plan)} disabled={busy !== null || !!pending}>
-              {busy === plan.months ? "Requesting…" : "Choose"}
+            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={busy !== null || !!pending}>
+              Choose
             </PrimaryButton>
           </div>
         ))}

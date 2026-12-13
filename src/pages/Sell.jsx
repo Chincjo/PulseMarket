@@ -656,7 +656,7 @@ export default function Sell({ verification }) {
             <PrimaryButton className="flex-1" onClick={nextStep}>Continue</PrimaryButton>
           ) : (
             <button onClick={publish} disabled={missingAll().length > 0 || publishing} className="flex-1 rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
-              {publishing ? "Publishing…" : "Publish listing"}
+              {publishing ? <><span className="fx-spinner" /> Please wait — publishing…</> : "Publish listing"}
             </button>
           )}
         </div>

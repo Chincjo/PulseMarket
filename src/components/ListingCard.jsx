@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { isBoosted } from "../lib/listings";
@@ -16,7 +17,19 @@ export function BoostedBadge() {
 // seller/state/condition description, brown price. Save wiring is
 // optional: pages that pass saved + onToggleSave get the button
 // (Home, wired to the watchlist); other pages render as before.
-export function ListingCard({ listing, saved, onToggleSave }) {
+export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
+  const ref = useRef(null);
+  const [pop, setPop] = useState(0);
+  // 3D tilt follows finger/mouse (Richard, 2026-12-13). Device
+  // orientation skipped: iOS needs a permission prompt for it.
+  const tilt = (e) => {
+    const el = ref.current; if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const r = el.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    el.style.transform = `perspective(650px) rotateY(${x * 16}deg) rotateX(${-y * 16}deg) scale(1.03)`;
+  };
+  const untilt = () => { if (ref.current) ref.current.style.transform = ""; };
   const country = listing.country || "Nigeria";
   const currency = listing.currency || "NGN";
   const desc = [
@@ -27,13 +40,16 @@ export function ListingCard({ listing, saved, onToggleSave }) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+    <div ref={ref} onPointerMove={tilt} onPointerDown={tilt} onPointerLeave={untilt} onPointerUp={untilt}
+      style={{ animationDelay: `${Math.min(index, 8) * 70}ms` }}
+      className="fx-card relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white shadow-[0_10px_28px_rgb(0_0_0/0.10)] dark:border-neutral-800 dark:bg-neutral-950">
+      <span className="fx-shine" aria-hidden="true" />
       <Link to={`/listing/${listing.id}`} className="pressable block">
         {listing.photos?.[0] ? (
           <img
             src={listing.photos[0]}
             alt={listing.title}
-            className="h-32 w-full object-cover"
+            className="fx-photo h-32 w-full object-cover"
             loading="lazy"
           />
         ) : (
@@ -44,7 +60,7 @@ export function ListingCard({ listing, saved, onToggleSave }) {
         <div className="p-3.5">
           <p className="truncate text-sm font-semibold">{listing.title}</p>
           <p className="mt-1 truncate text-[13px] text-neutral-500">{desc}</p>
-          <p className="mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft">
+          <p key={pop} className={`mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft ${pop ? "fx-pop" : ""}`}>
             {formatMoney(listing.price, currency)}
           </p>
           <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
@@ -64,12 +80,12 @@ export function ListingCard({ listing, saved, onToggleSave }) {
         </span>
       ) : null}
       {onToggleSave ? (
-        <button
+        <button key={pop}
           type="button"
           aria-label={saved ? "Remove from saved items" : "Save item"}
           aria-pressed={!!saved}
-          onClick={() => onToggleSave(listing)}
-          className={`pressable absolute right-2.5 top-2.5 flex h-[38px] w-[38px] items-center justify-center rounded-full ${
+          onClick={() => { setPop((n) => n + 1); onToggleSave(listing); }}
+          className={`pressable absolute right-2.5 top-2.5 z-[2] ${pop ? "fx-pop" : ""}  flex h-[38px] w-[38px] items-center justify-center rounded-full ${
             saved ? "bg-brown" : "bg-black/55"
           }`}
         >

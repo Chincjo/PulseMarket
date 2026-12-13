@@ -1153,7 +1153,7 @@ export default function ChatThread({ verification }) {
             return (
               <div key={m.id} className="space-y-3">
                 {daySep}
-                <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                <div className={`fx-bubble flex ${mine ? "justify-end" : "justify-start"}`}>
                   <div
                     className={`max-w-[80%] rounded-[18px] px-4 py-3 text-sm leading-relaxed ${
                       mine
@@ -1268,7 +1268,7 @@ export default function ChatThread({ verification }) {
                 placeholder="e.g. 45000"
               />
             </label>
-            <PrimaryButton type="submit" disabled={sending || !verification || isBlocked || otherNoLongerVerified}>
+            <PrimaryButton type="submit" busy={sending} busyLabel="Sending…" disabled={!verification || isBlocked || otherNoLongerVerified}>
               {bargainMode ? "Send bargain price" : "Send offer"}
             </PrimaryButton>
             <GhostButton

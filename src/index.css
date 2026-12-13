@@ -177,3 +177,40 @@ select:focus {
     transform: none;
   }
 }
+
+/* Effects + anti-double-tap (Richard, 2026-12-13). Lightweight
+   CSS only; reduced-motion block below kills all of it. */
+@keyframes fx-rise{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:none}}
+@keyframes fx-shine{from{transform:translateX(-140%) skewX(-18deg)}to{transform:translateX(260%) skewX(-18deg)}}
+@keyframes fx-pop{0%{transform:scale(.7)}60%{transform:scale(1.18)}100%{transform:scale(1)}}
+@keyframes fx-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes fx-slide{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes fx-page{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+@keyframes fx-shimmer{from{background-position:-200px 0}to{background-position:200px 0}}
+@keyframes fx-spin{to{transform:rotate(360deg)}}
+@keyframes fx-ripple{to{transform:scale(4);opacity:0}}
+.fx-card{animation:fx-rise .55s both;transform-style:preserve-3d;transition:transform .25s ease,box-shadow .25s ease;will-change:transform}
+.fx-card .fx-photo{transition:transform .3s ease}
+.fx-card:hover .fx-photo,.fx-card:active .fx-photo{transform:scale(1.08)}
+.fx-shine{position:absolute;top:0;bottom:0;width:40%;background:linear-gradient(90deg,transparent,rgb(255 255 255/.28),transparent);animation:fx-shine 1.2s .35s both;pointer-events:none;z-index:1}
+.fx-pop{animation:fx-pop .45s both}
+.fx-float{animation:fx-float 3.5s ease-in-out infinite}
+.fx-bubble{animation:fx-slide .35s both}
+.fx-page{animation:fx-page .28s ease both}
+.fx-skeleton{border-radius:14px;background:linear-gradient(90deg,#e7e7e7 25%,#f5f5f5 50%,#e7e7e7 75%);background-size:400px 100%;animation:fx-shimmer 1.2s infinite}
+.dark .fx-skeleton{background:linear-gradient(90deg,#1c1c1c 25%,#2e2e2e 50%,#1c1c1c 75%);background-size:400px 100%}
+.fx-spinner{display:inline-block;height:1em;width:1em;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:fx-spin .7s linear infinite;vertical-align:-.15em}
+.fx-ripple{position:relative;overflow:hidden}
+.fx-ripple>span.fx-rip{position:absolute;border-radius:50%;background:rgb(255 255 255/.45);transform:scale(0);animation:fx-ripple .55s linear;pointer-events:none}
+/* Instant feedback: every button/link presses the moment touched,
+   so nobody double-taps thinking nothing happened. */
+button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:not(:disabled):active{transform:scale(.96);filter:brightness(1.12)}
+button{transition:transform .12s ease,filter .12s ease,opacity .12s ease}
+button:disabled{cursor:not-allowed}
+.fx-tile:active{animation:fx-pop .45s both}
+.fx-nav-sell:active{animation:fx-pop .5s both}
+@media (prefers-reduced-motion: reduce){
+  .fx-card,.fx-shine,.fx-pop,.fx-float,.fx-bubble,.fx-page,.fx-skeleton{animation:none!important}
+  .fx-shine{display:none}
+}

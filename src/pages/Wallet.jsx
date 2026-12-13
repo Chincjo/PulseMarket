@@ -212,7 +212,7 @@ export default function Wallet() {
                   {cur}
                 </h2>
               )}
-              <div className="pt-2 text-center">
+              <div className="fx-float pt-2 text-center">
                 <p className="text-sm text-neutral-500">Available money</p>
                 <p className="mt-1 text-5xl font-extrabold tracking-tight">
                   {formatMoney(available, cur)}

@@ -762,7 +762,7 @@ function Shell() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 pb-36 pt-6 sm:pb-32">
+      <main key={location.pathname} className="fx-page mx-auto max-w-2xl px-4 pb-36 pt-6 sm:pb-32">
         <Routes key={user.id}>
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
@@ -858,7 +858,7 @@ function Shell() {
                 `flex min-h-16 flex-col items-center justify-center gap-1 py-2 text-[13px] font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
               }
             >
-              <span className={`flex items-center justify-center rounded-full leading-none ${t.label === "Sell" ? "-mt-6 h-12 w-12 bg-brown text-[22px] text-white shadow-[0_4px_14px_rgb(74_46_21/0.4)] ring-4 ring-white dark:ring-black" : "h-9 w-9 text-lg"}`}>
+              <span className={`flex items-center justify-center rounded-full leading-none ${t.label === "Sell" ? "fx-nav-sell -mt-6 h-12 w-12 bg-brown text-[22px] text-white shadow-[0_4px_14px_rgb(74_46_21/0.4)] ring-4 ring-white dark:ring-black" : "h-9 w-9 text-lg"}`}>
                 {t.icon}
               </span>
               {t.label}
