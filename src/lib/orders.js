@@ -28,6 +28,7 @@ import { supabase } from "./supabase";
 import { feeBreakdown, formatMoney } from "./fees";
 import { graceFeeWaived, refreshGraceCache } from "./grace";
 import { fetchListing, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, updateListing } from "./listings";
+import { isListingExpired } from "./plans";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
@@ -387,7 +388,7 @@ export async function createOrder({
   if (listing.seller_id === buyerId) {
     throw new Error("You cannot buy your own listing.");
   }
-  if (listing.status !== "active") {
+  if (listing.status !== "active" || isListingExpired(listing)) {
     throw new Error("This item is no longer available.");
   }
   if (!["cash", "held"].includes(paymentMethod)) {

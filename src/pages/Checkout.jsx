@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
 import { fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
+import { isListingExpired } from "../lib/plans";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
@@ -734,11 +735,11 @@ export default function Checkout() {
       />
     );
   }
-  if (listing.status !== "active") {
+  if (listing.status !== "active" || isListingExpired(listing)) {
     return (
       <EmptyState
         title="This item is no longer available"
-        body={`It is currently ${listing.status}.`}
+        body={isListingExpired(listing) ? "This listing has expired." : `It is currently ${listing.status}.`}
         action={
           <Link to="/search">
             <GhostButton>Back to search</GhostButton>

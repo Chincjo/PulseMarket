@@ -29,6 +29,10 @@ import SwapPanel from "../components/SwapPanel.jsx";
 import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
 import { useAuth } from "../lib/auth";
+import {
+  expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft,
+  planBoostsLeft, redeemPlanBoost, renewListing,
+} from "../lib/plans";
 
 export default function ListingDetail() {
   const { id } = useParams();
@@ -42,6 +46,8 @@ export default function ListingDetail() {
   const [editing, setEditing] = useState(false);
   const [showBoost, setShowBoost] = useState(false);
   const [boosting, setBoosting] = useState(false);
+  const [myPlan, setMyPlan] = useState(null);
+  const [lifeBusy, setLifeBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Night deep check 2026-12-07: the two-tap delete confirm used
   // to stay armed for ever — a stray first tap hours ago made the
@@ -313,6 +319,34 @@ export default function ListingDetail() {
     }
   }
 
+  useEffect(() => {
+    if (!user || !listing || listing.seller_id !== user.id) return;
+    fetchMyPlans(user.id).then(({ rows }) =>
+      setMyPlan((rows || []).find(
+        (pl) => pl.status === "active" && new Date(pl.expires_at) > new Date()) || null)
+    ).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, listing?.id]);
+
+  async function doLife(kind) {
+    if (lifeBusy) return;
+    setLifeBusy(true); setError("");
+    try {
+      if (kind === "renew") {
+        const until = await renewListing(id);
+        setListing((prev) => (prev ? { ...prev, expires_at: until } : prev));
+        setNotice("Renewed — this listing is live for 30 more days.");
+      } else {
+        await redeemPlanBoost(id);
+        const fresh = await fetchListingChecked(id);
+        if (fresh.row) setListing(fresh.row);
+        setNotice("Plan boost live — this listing shows first for 7 days.");
+      }
+    } catch (err) {
+      setError(err?.message || "Could not do that. Try again.");
+    } finally { setLifeBusy(false); }
+  }
+
   async function doBoost(amount) {
     // No busy guard before: two fast taps called boostListing twice
     // (two purchase_boost RPC calls / two pending rows). The button
@@ -576,9 +610,9 @@ export default function ListingDetail() {
         <p className="mt-1 text-sm text-neutral-500">
           {listing.condition} · {listing.category} · {listing.views || 0} views
         </p>
-        {listing.status !== "active" ? (
+        {listing.status !== "active" || isListingExpired(listing) ? (
           <p className="mt-2 inline-block rounded-full bg-neutral-100 px-3 py-1 text-xs font-bold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-            {listing.status === "sold" ? "Sold" : "Reserved"}
+            {isListingExpired(listing) ? "Expired" : listing.status === "sold" ? "Sold" : "Reserved"}
           </p>
         ) : null}
       </div>
@@ -650,7 +684,7 @@ export default function ListingDetail() {
           and reserved listings too, quoting a price for an item that
           can no longer be bought — the buyer actions below are already
           gated on active, so the fee box is too. */}
-      {listing.status === "active" ? (
+      {listing.status === "active" && !isListingExpired(listing) ? (
         <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
           <p className="font-bold">What the buyer pays</p>
         {meets ? (
@@ -690,8 +724,14 @@ export default function ListingDetail() {
         <SwapPanel listing={listing} user={user} isOwner={isOwner} />
       ) : null}
 
+      {!isOwner && isListingExpired(listing) ? (
+        <p className="rounded-xl bg-neutral-100 p-3 text-center text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+          This listing has expired and is no longer for sale.
+        </p>
+      ) : null}
+
       {/* Buyer actions */}
-      {!isOwner && listing.status === "active" ? (
+      {!isOwner && listing.status === "active" && !isListingExpired(listing) ? (
         <div className="space-y-2">
           {error ? (
             <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
@@ -823,9 +863,33 @@ export default function ListingDetail() {
               refuses any non-active listing server-side, so showing
               the section on a reserved/sold one only led to a
               failed tap. */}
-          {listing.status === "active" && (
+          {listing.status === "active" && listing.expires_at ? (
+          <div className="rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
+            <p className="font-bold">
+              {isListingExpired(listing)
+                ? "This listing has expired"
+                : `Listing timer: ${expiryCountdown(listing)}`}
+            </p>
+            <p className="mt-1">
+              Expires {new Date(listing.expires_at).toLocaleString("en-NG", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}.
+              {isListingExpired(listing)
+                ? " Renew free to show it again, or get a plan to keep it live longer."
+                : " Renew free in the last 7 days, or get a plan to keep it live longer with boosts included."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {(isListingExpired(listing) || (listingDaysLeft(listing) !== null && listingDaysLeft(listing) <= 7)) ? (
+                <PrimaryButton onClick={() => doLife("renew")} disabled={lifeBusy}>
+                  {lifeBusy ? "Renewing…" : "Renew free · 30 days"}
+                </PrimaryButton>
+              ) : null}
+              <Link to="/plans"><GhostButton>Plans &amp; Boost</GhostButton></Link>
+            </div>
+          </div>
+          ) : null}
+
+          {listing.status === "active" && !isListingExpired(listing) && (
           <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
-            <p className="font-bold">Boost this listing</p>
+            <p className="font-bold">Boost this listing — ₦500 · 7 days</p>
             {boosted ? (
               <p className="mt-1 text-neutral-500">
                 Boosted until{" "}
@@ -856,8 +920,8 @@ export default function ListingDetail() {
                   </button>
                 ))}
                 <p className="text-xs text-neutral-500">
-                  Pay the boost fee by hand — the PulseMarket team confirms
-                  it arrived, then your boost applies.
+                  Pay ₦500 into the PulseMarket account — the team confirms
+                  it arrived, then your 7-day boost starts.
                 </p>
                 <button onClick={() => setShowBoost(false)} className="text-sm text-neutral-500 underline">
                   Cancel
@@ -874,9 +938,14 @@ export default function ListingDetail() {
                 Your boost is live — buy a new boost once it ends.
               </p>
             ) : (
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap gap-2">
+                {planBoostsLeft(myPlan) > 0 ? (
+                  <PrimaryButton onClick={() => doLife("plan-boost")} disabled={lifeBusy}>
+                    Use plan boost · {planBoostsLeft(myPlan)} left
+                  </PrimaryButton>
+                ) : null}
                 <PrimaryButton onClick={() => setShowBoost(true)}>
-                  Boost this listing
+                  Boost ₦500 · 7 days
                 </PrimaryButton>
               </div>
             )}

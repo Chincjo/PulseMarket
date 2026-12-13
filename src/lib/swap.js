@@ -11,6 +11,7 @@ import { supabase } from "./supabase";
 import { ngnRateFor } from "./data";
 import { SUGGEST_PRICE } from "./fees";
 import { LISTING_PHOTOS_BUCKET } from "./listings";
+import { isListingExpired } from "./plans";
 
 // Damage scale Richard asked for: value drops with dents and
 // scratches. The seller picks the honest level; photos + video
@@ -98,7 +99,8 @@ export async function fetchSwapListingsChecked(limit = 100) {
     .order("created_at", { ascending: false })
     .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
   if (error) return { rows: [], failed: true, notOn: notOn(error) };
-  return { rows: data || [], failed: false };
+  // Expired swap items leave the browse list too (30-day life).
+  return { rows: (data || []).filter((l) => !isListingExpired(l)), failed: false };
 }
 
 // Fairness meter (Richard, 2026-12-13): compare the listed

@@ -8,6 +8,7 @@ import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
 import { fetchMyOrdersChecked } from "../lib/orders";
 import {
+  boostListing,
   deleteListing,
   duplicateListing,
   fetchMyListingsChecked,
@@ -17,6 +18,10 @@ import {
   updateListing,
 } from "../lib/listings";
 import { useAuth } from "../lib/auth";
+import {
+  expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
+  redeemPlanBoost, renewListing,
+} from "../lib/plans";
 
 // (M56) L3: the actions below used to await with no ceiling — a
 // hung connection left the button on its busy label for ever (same
@@ -65,6 +70,10 @@ export default function Dashboard() {
   // (M56) L4: whether the ORDERS list failed to load — the empty
   // state below must not say "No orders yet" when the read failed.
   const [ordersFailed, setOrdersFailed] = useState(false);
+  // Plans & boost (Richard, 2026-12-13): active plan + included
+  // boosts left, for the per-item Renew / Boost buttons.
+  const [myPlan, setMyPlan] = useState(null);
+  const [planNotice, setPlanNotice] = useState("");
   // busyId is per-render state: two fast taps on different listings
   // both read the old null and both proceed, and the first action's
   // finally clears the second one's busy state. The ref below is
@@ -99,10 +108,15 @@ export default function Dashboard() {
       // to their empty states and the catch below never fired. Each
       // list settles on its own: a failed list keeps what was already
       // on screen, and the loadError banner says so.
-      const [listingsRes, ordersRes] = await Promise.all([
+      const [listingsRes, ordersRes, plansRes] = await Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
+        fetchMyPlans(user.id).catch(() => ({ rows: [] })),
       ]);
+      if (mounted.current) {
+        setMyPlan((plansRes.rows || []).find(
+          (pl) => pl.status === "active" && new Date(pl.expires_at) > new Date()) || null);
+      }
       if (mounted.current) {
         if (listingsRes.failed || ordersRes.failed) {
           setLoadError("Could not load your listings and orders. Check your connection and try again.");
@@ -315,9 +329,49 @@ export default function Dashboard() {
     }
   }
 
+  // Renew free (+30 days), boost ₦500 (team confirms payment),
+  // or spend an included plan boost. Same busy guard as above.
+  async function lifeAction(listing, kind) {
+    if (busyRef.current) return;
+    busyRef.current = listing.id;
+    setBusyId(listing.id);
+    setError(""); setPlanNotice("");
+    try {
+      if (kind === "renew") {
+        await withTimeout(renewListing(listing.id));
+        setPlanNotice(`"${listing.title}" renewed — live for 30 more days.`);
+      } else if (kind === "plan-boost") {
+        await withTimeout(redeemPlanBoost(listing.id));
+        setPlanNotice(`Plan boost live on "${listing.title}" for 7 days.`);
+      } else {
+        const res = await withTimeout(boostListing(listing.id, 500));
+        setPlanNotice(res.boostMessage || "Boost requested.");
+      }
+      await reload();
+    } catch (err) {
+      setError(err?.message || "Could not do that. Try again.");
+    } finally {
+      busyRef.current = null;
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
-      <h1 className="text-2xl font-bold">Dashboard</h1>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="flex-1 text-2xl font-bold">Dashboard</h1>
+        <Link to="/plans"><PrimaryButton>Plans &amp; Boost</PrimaryButton></Link>
+      </div>
+      {myPlan ? (
+        <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
+          Your {myPlan.plan_months === 12 ? "1 year" : `${myPlan.plan_months} months`} plan is active
+          until {new Date(myPlan.expires_at).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}
+          {" "}· {planBoostsLeft(myPlan)} included boost{planBoostsLeft(myPlan) === 1 ? "" : "s"} left.
+        </p>
+      ) : null}
+      {planNotice ? (
+        <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">{planNotice}</p>
+      ) : null}
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
           <p className="text-xl font-bold">{listings.length}</p>
@@ -427,7 +481,13 @@ export default function Dashboard() {
                   <p className="text-sm text-neutral-500">{formatMoney(d.price, d.currency)} · {d.condition} · {d.state}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-neutral-500">
-                      {d.status === "active" ? "Live" : d.status === "reserved" ? "Reserved" : "Sold"}
+                      {d.status === "active"
+                        ? isListingExpired(d)
+                          ? "Expired — renew to show it again"
+                          : expiryCountdown(d)
+                            ? `Live · ${expiryCountdown(d)} · expires ${new Date(d.expires_at).toLocaleDateString("en-NG", { day: "numeric", month: "short" })}`
+                            : "Live"
+                        : d.status === "reserved" ? "Reserved" : "Sold"}
                     </span>
                     {isBoosted(d) ? <BoostedBadge /> : null}
                   </div>
@@ -464,6 +524,22 @@ export default function Dashboard() {
                         Dashboard was missed) and the tap could only
                         fail with plain words. */
                 null}
+                {d.status === "active" && (isListingExpired(d) || (listingDaysLeft(d) !== null && listingDaysLeft(d) <= 7)) ? (
+                  <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "renew")}>
+                    {busyId === d.id ? "Renewing…" : "Renew free · 30 days"}
+                  </GhostButton>
+                ) : null}
+                {d.status === "active" && !isListingExpired(d) && !isBoosted(d) ? (
+                  planBoostsLeft(myPlan) > 0 ? (
+                    <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "plan-boost")}>
+                      Use plan boost · 7 days
+                    </GhostButton>
+                  ) : (
+                    <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "boost")}>
+                      Boost ₦500 · 7 days
+                    </GhostButton>
+                  )
+                ) : null}
                 <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>
               </div>
               {editingId === d.id ? (

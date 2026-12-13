@@ -67,6 +67,9 @@ export default function Profile({ user, verification }) {
         <Link to="/notifications" className="flex-1">
           <GhostButton className="w-full">Notifications</GhostButton>
         </Link>
+        <Link to="/plans" className="flex-1">
+          <GhostButton className="w-full">Plans &amp; Boost</GhostButton>
+        </Link>
       </div>
 
       {!user ? (

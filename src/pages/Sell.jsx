@@ -15,7 +15,7 @@
 // database CHECK constraints, so a listing cannot be slipped in by
 // bypassing this form.
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
 import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, uploadListingPhotos } from "../lib/listings";
@@ -407,6 +407,11 @@ export default function Sell({ verification }) {
   return (
     <div className="space-y-5 pb-24">
       <SellSwapTabs active="sell" />
+      <Link to="/plans" className="block rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
+        <span className="font-bold">Plans &amp; Boost →</span>{" "}
+        Free listings live 30 days. Boost an item for ₦500 (7 days), or get a
+        plan from ₦1,500 with boosts included.
+      </Link>
       <h1 className="text-2xl font-bold">Sell an item</h1>
       <div className="flex flex-wrap gap-1.5">
         {STEPS.map((s, i) => {

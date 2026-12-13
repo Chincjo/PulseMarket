@@ -18,6 +18,7 @@ import {
 } from "./data";
 import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
+import { isListingExpired } from "./plans";
 
 export const LISTING_PHOTOS_BUCKET = "listing-photos";
 
@@ -256,11 +257,15 @@ function validateListingKeys(patch, allowed) {
   }
 }
 
-// Boost tiers: ₦500 for 24 hours, ₦1,000 for 3 days (72 hours).
-// Boost payment is DEMO until real payments go live (Milestone 6).
+// Boost (Richard, 2026-12-13): one flat price — ₦500 for 7 days,
+// top of the feed with a Boosted badge. Paid by hand into the
+// PulseMarket account; the team confirms in /admin and only then
+// does the boost apply (purchase_boost queue, milestone-60 sets
+// the 7-day window server-side). The old ₦1,000/3-day tier is no
+// longer sold; confirmBoostPurchase still honours a legacy
+// pending ₦1,000 request at its old 72 hours.
 export const BOOST_TIERS = [
-  { amount: 500, hours: 24, label: "₦500 · 24 hours" },
-  { amount: 1000, hours: 72, label: "₦1,000 · 3 days" },
+  { amount: 500, hours: 168, label: "₦500 · 7 days" },
 ];
 
 export function isBoosted(listing) {
@@ -1174,7 +1179,7 @@ export async function fetchActiveListings(limit = 200) {
     dbError(error, "fetch listings");
     return [];
   }
-  return (data || []).filter((l) => l.listing_type !== "swap");
+  return (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l));
 }
 
 // Morning deep check 2026-12-01: checked version of
@@ -1193,7 +1198,7 @@ export async function fetchActiveListingsChecked(limit = 200) {
     dbError(error, "fetch listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter((l) => l.listing_type !== "swap"), failed: false };
+  return { rows: (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l)), failed: false };
 }
 
 // Night deep check 2026-12-02: boosted listings older than the
@@ -1215,7 +1220,7 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     dbError(error, "fetch boosted listings");
     return { rows: [], failed: true };
   }
-  return { rows: (data || []).filter((l) => l.listing_type !== "swap"), failed: false };
+  return { rows: (data || []).filter((l) => l.listing_type !== "swap" && !isListingExpired(l)), failed: false };
 }
 
 // One query for many listings (e.g. Evidence Locker titles) —
@@ -1613,21 +1618,18 @@ export async function updateListing(id, patch, opts = {}) {
   }
   if (clean.boosted_until !== undefined) {
     const until = new Date(clean.boosted_until).getTime();
-    // (M56) L21: the cap is 73h, not 72h — confirmBoostPurchase
-    // stamps the expiry from SERVER time (pm_server_now), and a
-    // team device clock running slow must not refuse a legit 72h
-    // boost. The extra hour only absorbs clock skew; a boost over
-    // 73h is still refused.
-    // (2026-12-12 morning check) Compare against the caller's
-    // server-time base when given: a team device clock far off
-    // refused a legit boost AFTER the purchase was marked paid.
+    // Cap = the paid window + 1h clock-skew room (M56 L21):
+    // ₦500 buys 7 days (168h, Richard 2026-12-13); a legacy
+    // ₦1,000 request still gets its old 72 hours. Compare against
+    // the caller's server-time base when given.
     const baseMs = opts.serverNowMs || Date.now();
+    const capHours = clean.boost_tier === 1000 ? 73 : 169;
     if (
       Number.isNaN(until) ||
       until <= baseMs ||
-      until > baseMs + 73 * 60 * 60 * 1000
+      until > baseMs + capHours * 60 * 60 * 1000
     ) {
-      throw new Error("A boost can last at most 72 hours from now.");
+      throw new Error("A boost can last at most 7 days from now.");
     }
   }
   // A status-only patch is a system transition (an order was placed,
@@ -1894,7 +1896,7 @@ export async function boostListing(id, tierAmount) {
       ...(listing || { id }),
       boostRequested: true,
       boostMessage:
-        "Boost requested — the team will confirm once payment is received.",
+        "Boost requested — pay ₦500 into the PulseMarket account (ask support for the account details if you do not have them). The team confirms payment, then your 7-day boost starts.",
     };
   } catch (err) {
     const code = String(err?.code || "");
@@ -1957,7 +1959,9 @@ export async function confirmBoostPurchase(row) {
   await requireOwner();
   const tierAmount =
     row.boost_tier ?? row.tier ?? row.amount ?? row.tier_amount ?? null;
-  const tier = BOOST_TIERS.find((t) => t.amount === Number(tierAmount));
+  const tier =
+    BOOST_TIERS.find((t) => t.amount === Number(tierAmount)) ||
+    (Number(tierAmount) === 1000 ? { amount: 1000, hours: 72 } : null);
   if (!tier || !row.listing_id) {
     throw new Error(
       "Boost request is missing its tier or listing — apply the boost by hand."
@@ -2004,7 +2008,7 @@ export async function confirmBoostPurchase(row) {
     notifyUser(listing.seller_id, {
       kind: "boost",
       title: "Your boost is live",
-      body: `Your ${tier.hours}-hour boost is now live on "${listing.title || "your listing"}" — it stays boosted until it ends.`,
+      body: `Your ${tier.hours >= 168 ? "7-day" : `${tier.hours}-hour`} boost is now live on "${listing.title || "your listing"}" — it shows first until it ends.`,
       link: `/listing/${row.listing_id}`,
     });
   };

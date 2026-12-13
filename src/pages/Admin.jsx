@@ -69,6 +69,10 @@ import {
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
 import { fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
+import {
+  activatePlan, cancelPlanRequest, fetchExpiryEmailQueue,
+  fetchPlanRequests, markExpiryEmailSent,
+} from "../lib/plans";
 import { isKnownCurrency } from "../lib/data";
 import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
@@ -279,6 +283,10 @@ export default function Admin() {
   const [swapEstimateError, setSwapEstimateError] = useState("");
   const [swapEstimateInputs, setSwapEstimateInputs] = useState({});
   const [boostError, setBoostError] = useState("");
+  const [planRequests, setPlanRequests] = useState([]);
+  const [planError, setPlanError] = useState("");
+  const [expiryEmails, setExpiryEmails] = useState([]);
+  const [expiryEmailError, setExpiryEmailError] = useState("");
   // Milestone 20 (M-6): dispute evidence links open through
   // short-lived signed URLs (the evidence-media bucket goes
   // private) — stored URLs are the fallback until then.
@@ -417,6 +425,14 @@ export default function Admin() {
     } catch (err) {
       setSwapEstimateError(err?.message || "Could not load swap estimates.");
     }
+    try {
+      const plans = await withTimeout(fetchPlanRequests());
+      setPlanRequests(plans || []); setPlanError("");
+    } catch (err) { setPlanError(err?.message || "Could not load plan requests."); }
+    try {
+      const emails = await withTimeout(fetchExpiryEmailQueue());
+      setExpiryEmails(emails || []); setExpiryEmailError("");
+    } catch (err) { setExpiryEmailError(err?.message || "Could not load expiry emails."); }
     setSecondaryLoading(false);
   }, [isOwner, user]);
 
@@ -966,6 +982,48 @@ export default function Admin() {
       actionRef.current = "";
       setBusyAction("");
     }
+  }
+
+  async function handlePlan(row, action) {
+    if (actionRef.current) {
+      setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    const label = row.plan_months === 12 ? "1 year" : `${row.plan_months} months`;
+    if (!window.confirm(action === "activate"
+      ? `Activate the ${label} plan (${formatMoney(row.amount, "NGN")})? Confirm only after the payment has arrived by hand.`
+      : `Cancel this ${label} plan request?`)) return;
+    setError(""); setNotice("");
+    actionRef.current = `plan-${row.id}`; setBusyAction(`plan-${row.id}`);
+    try {
+      if (action === "activate") {
+        await withTimeout(activatePlan(row.id));
+        setNotice(`Plan activated (${label}) — listings extended, boosts included.`);
+        notifyUser(row.user_id, {
+          kind: "system", title: "Your PulseMarket plan is active",
+          body: `Your ${label} plan is on: listings stay live for the whole plan and included boosts are ready in My listings.`,
+          link: "/wallet",
+        });
+      } else {
+        await withTimeout(cancelPlanRequest(row.id));
+        setNotice("Plan request cancelled.");
+      }
+      await load(true);
+    } catch (err) {
+      if (!(await timedOut(err))) setError(err?.message || "Could not update that plan.");
+    } finally { actionRef.current = ""; setBusyAction(""); }
+  }
+
+  async function handleExpiryEmailSent(row) {
+    if (actionRef.current) return;
+    actionRef.current = `expiry-email-${row.id}`; setBusyAction(`expiry-email-${row.id}`);
+    try {
+      await withTimeout(markExpiryEmailSent(row.id));
+      setNotice("Expiry email marked sent.");
+      await load(true);
+    } catch (err) {
+      setExpiryEmailError(err?.message || "Could not mark that email sent.");
+    } finally { actionRef.current = ""; setBusyAction(""); }
   }
 
   // Held order whose seller never ships (or shipped order whose
@@ -2436,6 +2494,70 @@ export default function Admin() {
                         onClick={() => handleConfirmBoost(r)}
                       >
                         {busyAction === `boost-${r.id}` ? "Confirming…" : "Confirm — payment received"}
+                      </GhostButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+
+          <section className="mt-8">
+            <h2 className="font-semibold">Plan requests ({planRequests.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              2mo ₦1,500 · 4mo ₦2,500 · 6mo ₦3,500 · 8mo ₦4,500 · 1yr ₦6,000.
+              Confirm only after the payment has arrived by hand.
+            </p>
+            {planError ? <p className="mt-2 text-sm text-red-600">{planError}</p> : null}
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading plan requests…</p>
+            ) : planRequests.length === 0 && !planError ? (
+              <p className="mt-2 text-sm text-neutral-500">No plan requests waiting.</p>
+            ) : null}
+            {planRequests.length > 0 ? (
+              <ul className="mt-2 space-y-2">
+                {planRequests.map((r) => (
+                  <li key={r.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
+                    <span className="font-bold">
+                      {r.plan_months === 12 ? "1 year" : `${r.plan_months} months`} · {formatMoney(r.amount, "NGN")}
+                    </span>
+                    {" · seller "}{r.user_id}{" · "}{timeAgo(r.created_at)}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <GhostButton disabled={busyAction !== ""} onClick={() => handlePlan(r, "activate")}>
+                        {busyAction === `plan-${r.id}` ? "Activating…" : "Confirm — payment received"}
+                      </GhostButton>
+                      <GhostButton disabled={busyAction !== ""} onClick={() => handlePlan(r, "cancel")}>
+                        Cancel request
+                      </GhostButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+
+          <section className="mt-8">
+            <h2 className="font-semibold">Expiry emails to send ({expiryEmails.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Listing expiry warnings (7/3/1 days). The in-app notification
+              already went to the owner; send this email by hand, then mark it sent.
+            </p>
+            {expiryEmailError ? <p className="mt-2 text-sm text-red-600">{expiryEmailError}</p> : null}
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading expiry emails…</p>
+            ) : expiryEmails.length === 0 && !expiryEmailError ? (
+              <p className="mt-2 text-sm text-neutral-500">No expiry emails waiting.</p>
+            ) : null}
+            {expiryEmails.length > 0 ? (
+              <ul className="mt-2 space-y-2">
+                {expiryEmails.map((r) => (
+                  <li key={r.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="font-bold">{r.email_subject}</p>
+                    <p className="text-neutral-500">To: {r.email_to} · {timeAgo(r.created_at)}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-neutral-500">{r.email_body}</p>
+                    <div className="mt-2">
+                      <GhostButton disabled={busyAction !== ""} onClick={() => handleExpiryEmailSent(r)}>
+                        {busyAction === `expiry-email-${r.id}` ? "Marking…" : "Mark email sent"}
                       </GhostButton>
                     </div>
                   </li>

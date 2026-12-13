@@ -42,6 +42,7 @@ import { notifyUser } from "./notifications";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, ngnRateFor } from "./data";
 import { formatMoney } from "./fees";
 import { agreedPriceLive } from "./listings";
+import { isListingExpired } from "./plans";
 
 // Longest message the app will send. Longer text is refused, never cut.
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -403,7 +404,7 @@ export async function startConversation(listing) {
   // live order was refused even though the chat exists and the deal
   // is live. A new chat is refused; reopening the existing one is
   // not.
-  if (freshListing.status && freshListing.status !== "active") {
+  if ((freshListing.status && freshListing.status !== "active") || isListingExpired(freshListing)) {
     return { conversation: null, error: "That listing is no longer available." };
   }
 

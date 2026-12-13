@@ -193,6 +193,10 @@ export default function Swap({ verification }) {
   return (
     <div className="space-y-5 pb-24">
       <SellSwapTabs active="swap" />
+      <Link to="/plans" className="block rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
+        <span className="font-bold">Plans &amp; Boost →</span>{" "}
+        Swap items live 30 days free. Boost for ₦500 (7 days), or get a plan from ₦1,500.
+      </Link>
       <div>
         <h1 className="text-2xl font-bold">Swap an item</h1>
         <p className="mt-1 text-sm text-neutral-500">

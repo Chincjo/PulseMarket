@@ -19,6 +19,7 @@ import Admin from "./pages/Admin.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Wallet from "./pages/Wallet.jsx";
 import Profile from "./pages/Profile.jsx";
+import Plans from "./pages/Plans.jsx";
 import Settings from "./pages/Settings.jsx";
 import Verify from "./pages/Verify.jsx";
 import Welcome from "./pages/Welcome.jsx";
@@ -30,6 +31,7 @@ import { getSettings, getVerification, saveVerification } from "./lib/store";
 import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
 import { fetchUnreadCount } from "./lib/notifications";
 import { runAutoReleaseCheck, runReservationExpirySweep } from "./lib/autoRelease";
+import { sweepExpiryWarnings } from "./lib/plans";
 import {
   clearGraceCache,
   clearGraceOfferCache,
@@ -528,6 +530,9 @@ function Shell() {
             autoReleaseRunning.current = false;
           });
       }
+      // Listing expiry warnings (7/3/1 days): once per threshold
+      // in the DB, so hourly calls cannot spam owners.
+      sweepExpiryWarnings().catch(() => {});
       if (!reservationSweepRunning.current) {
         reservationSweepRunning.current = true;
         runReservationExpirySweep(user)
@@ -780,6 +785,7 @@ function Shell() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/wallet" element={<Wallet />} />
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
+          <Route path="/plans" element={<Plans />} />
           <Route path="/settings" element={<Settings applyAppearance={applyAppearance} />} />
           <Route path="/verify" element={<Verify onVerified={setVerification} />} />
           {/* (2026-12-12 morning check) A password-reset link
