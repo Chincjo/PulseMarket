@@ -57,17 +57,17 @@ export default function Profile({ user, verification }) {
         ) : null}
       </div>
 
-      <div className="flex gap-2">
-        <Link to="/settings" className="flex-1">
+      <div className="grid grid-cols-2 gap-2">
+        <Link to="/settings">
           <GhostButton className="w-full">Settings</GhostButton>
         </Link>
-        <Link to="/dashboard" className="flex-1">
+        <Link to="/dashboard">
           <GhostButton className="w-full">My listings</GhostButton>
         </Link>
-        <Link to="/notifications" className="flex-1">
+        <Link to="/notifications">
           <GhostButton className="w-full">Notifications</GhostButton>
         </Link>
-        <Link to="/plans" className="flex-1">
+        <Link to="/plans">
           <GhostButton className="w-full">Plans &amp; Boost</GhostButton>
         </Link>
       </div>

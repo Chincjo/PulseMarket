@@ -6,6 +6,7 @@
   --color-brown: #7d5027;
   --color-brown-dark: #4a2e15;
   --color-brown-soft: #f5ebe0;
+  --color-brown-mid: #a06a35;
   --color-ink: #111111;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;
@@ -16,6 +17,7 @@ html {
 }
 
 body {
+  overflow-x: clip;
   font-family: var(--font-sans);
   background: #ffffff;
   color: #111111;
@@ -76,7 +78,7 @@ html {
   background: rgb(255 255 255 / 0.82);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  box-shadow: 0 1px 12px rgb(0 0 0 / 0.06);
+  box-shadow: 0 1px 12px rgb(74 46 21 / 0.10);
 }
 .dark .app-header.scrolled {
   background: rgb(0 0 0 / 0.82);
@@ -89,7 +91,7 @@ html {
 }
 .pressable:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.1);
+  box-shadow: 0 4px 14px rgb(74 46 21 / 0.18);
 }
 .pressable:active {
   transform: scale(0.97);
@@ -112,7 +114,7 @@ html {
   color: #fff;
   font-size: 1.25rem;
   line-height: 1;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.2);
+  box-shadow: 0 4px 14px rgb(74 46 21 / 0.35);
   opacity: 0;
   transform: translateY(8px);
   pointer-events: none;
@@ -133,6 +135,24 @@ select {
 }
 select:focus {
   box-shadow: 0 0 0 3px rgb(125 80 39 / 0.15);
+}
+
+/* Design polish (Richard, 2026-12-13): visible brown focus ring
+   everywhere (never remove it), eased brown gradient for the one
+   highlighted card, brown-tinted selection. */
+:focus-visible {
+  outline: 3px solid rgb(125 80 39 / 0.55);
+  outline-offset: 2px;
+}
+.brown-fade {
+  background: linear-gradient(160deg, #f5ebe0 0%, #eeddc8 45%, #e3c9a8 100%);
+}
+.dark .brown-fade {
+  background: linear-gradient(160deg, #2a1c0e 0%, #3a2812 55%, #4a2e15 100%);
+}
+::selection {
+  background: #e3c9a8;
+  color: #4a2e15;
 }
 
 /* Reduced motion: everything instant, nothing stays hidden. */

@@ -242,7 +242,7 @@ export default function Home({ user, verification }) {
             name="q"
             maxLength={200}
             placeholder="Search items, e.g. calculator"
-            className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black"
+            className="min-h-11 w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
           />
           <button className="pressable rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white">
             Search

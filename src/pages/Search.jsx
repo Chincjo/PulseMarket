@@ -171,7 +171,7 @@ export default function Search({ verification }) {
         onChange={(e) => setQ(e.target.value.slice(0, 200))}
         placeholder="Search items"
         maxLength={200}
-        className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black"
+        className="min-h-11 w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
       />
       <div className="flex flex-wrap gap-2">
         <button

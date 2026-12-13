@@ -16,7 +16,7 @@ const SAFETY = [
 export default function Welcome() {
   const { configured } = useAuth();
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center px-6 py-10 text-center">
+    <div className="flex min-h-svh flex-col items-center justify-center px-6 py-10 text-center">
       <Logo size={72} />
       <h1 className="mt-6 text-3xl font-bold">PulseMarket</h1>
       <p className="mt-2 max-w-sm text-neutral-500">

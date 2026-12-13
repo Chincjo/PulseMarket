@@ -104,9 +104,12 @@ export default function Plans() {
       <div className="space-y-3">
         {PLANS.map((plan) => (
           <div key={plan.months}
-            className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+            className={`flex items-center gap-3 rounded-2xl border p-4 ${plan.months === 6 ? "brown-fade border-brown shadow-[0_6px_20px_rgb(74_46_21/0.22)] dark:text-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
             <div className="flex-1">
-              <p className="font-bold">{plan.label} — {formatMoney(plan.amount, "NGN")}</p>
+              <p className="font-bold">
+                {plan.label} — {formatMoney(plan.amount, "NGN")}
+                {plan.months === 6 ? <span className="ml-2 rounded-full bg-brown px-2 py-0.5 text-xs font-bold text-white">Most popular</span> : null}
+              </p>
               <p className="text-sm text-neutral-500">
                 Listings live the whole {plan.label} · {plan.months} included boosts
                 (1/month, ₦500 value each) · team posting help
@@ -124,7 +127,8 @@ export default function Plans() {
         <p className="mt-1 text-neutral-500">
           No plan needed. Open My listings and tap “Boost ₦500” on the item,
           pay into the PulseMarket account, and the team starts your boost
-          once payment is confirmed. Boosted items show first with a Boosted label.
+          once payment is confirmed. Boosted items show first for 7 full days
+          with a Boosted label — buyers see yours before everyone else's.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Link to="/dashboard"><PrimaryButton>My listings</PrimaryButton></Link>

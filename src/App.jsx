@@ -575,7 +575,7 @@ function Shell() {
   // of approval (see the verifying note above).
   if (loading || (user && verifying)) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <Logo size={56} />
         <p className="text-sm text-neutral-500">Loading PulseMarket…</p>
       </div>
@@ -593,7 +593,7 @@ function Shell() {
     // it if the server disagrees.
     const deviceCopy = getVerification();
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
         <Logo size={56} />
         <p className="text-sm font-semibold">Could not check your verification</p>
         <p className="max-w-sm text-sm text-neutral-500">
@@ -641,7 +641,7 @@ function Shell() {
   // sign-in pages, still with no bottom nav.
   if (!user) {
     return (
-      <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Routes>
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
@@ -676,7 +676,7 @@ function Shell() {
   const isOwner = isOwnerEmail(user?.email);
   if (!isOwner && (!verification || verification.status === "rejected")) {
     return (
-      <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Routes>
             <Route path="/signin" element={<SignIn />} />
@@ -703,7 +703,7 @@ function Shell() {
   if (!isOwner && verification.status !== "approved") {
     if (verification.status !== "pending review") {
       return (
-        <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+        <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
           <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
             <h1 className="text-xl font-bold">Your account is suspended</h1>
             <p className="mt-2 text-sm text-neutral-500">
@@ -717,7 +717,7 @@ function Shell() {
       );
     }
     return (
-      <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           {location.pathname === "/signin" ? (
             <SignIn />
@@ -731,7 +731,7 @@ function Shell() {
 
   // 3) Verified student: the full app.
   return (
-    <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+    <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
       <header className={`app-header sticky top-0 z-20 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95${scrolled ? " scrolled" : ""}`}>
         <div className="header-inner mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
           <Link to="/" className="flex items-center gap-2">
@@ -739,21 +739,21 @@ function Shell() {
             <span className="text-lg font-bold">PulseMarket</span>
           </Link>
           <div className="flex-1" />
-          <Link to="/notifications" aria-label="Notifications" className="relative rounded-full p-2 text-lg leading-none">
+          <Link to="/notifications" aria-label="Notifications" className="relative flex h-11 w-11 items-center justify-center rounded-full text-lg leading-none">
             🔔
             {unreadCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brown px-1 text-[10px] font-bold text-white">
+              <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brown px-1 text-[11px] font-bold text-white">
                 {unreadCount > 9 ? "9+" : unreadCount}
               </span>
             )}
           </Link>
           <button
             onClick={() => navigate("/profile")}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-brown text-sm font-bold text-white"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-brown text-sm font-bold text-white"
           >
             {(user.email?.[0] || "P").toUpperCase()}
           </button>
-          <Link to="/settings" aria-label="Settings" className="rounded-full p-2 text-lg leading-none">
+          <Link to="/settings" aria-label="Settings" className="flex h-11 w-11 items-center justify-center rounded-full text-lg leading-none">
             ⚙
           </Link>
         </div>
@@ -807,9 +807,7 @@ function Shell() {
           </p>
           <p className="mt-2 flex flex-wrap gap-3">
             <Link to="/invite" className="underline">Invite friends</Link>
-            <Link to="/settings" className="underline">About</Link>
-            <Link to="/settings" className="underline">Terms</Link>
-            <Link to="/settings" className="underline">Privacy</Link>
+            <Link to="/settings" className="underline">About, Terms &amp; Privacy</Link>
           </p>
           <p className="mt-3 text-xs text-neutral-400">
             Cash face-to-face deals have no fees. Held payments release only after the buyer confirms.
@@ -870,10 +868,10 @@ function Shell() {
               to={t.to}
               end={t.to === "/"}
               className={({ isActive }) =>
-                `flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
+                `flex min-h-14 flex-col items-center justify-center gap-0.5 py-2 text-xs font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
               }
             >
-              <span className={`flex h-7 w-7 items-center justify-center rounded-full text-base leading-none ${t.label === "Sell" ? "bg-brown text-lg text-white" : ""}`}>
+              <span className={`flex h-8 w-8 items-center justify-center rounded-full text-base leading-none ${t.label === "Sell" ? "bg-brown text-lg text-white shadow-[0_2px_10px_rgb(74_46_21/0.35)]" : ""}`}>
                 {t.icon}
               </span>
               {t.label}
@@ -916,7 +914,7 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
+        <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
           <Logo size={56} />
           <p className="text-sm font-semibold">Something went wrong</p>
           <p className="max-w-sm text-sm text-neutral-500">

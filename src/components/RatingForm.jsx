@@ -163,7 +163,7 @@ export default function RatingForm({ order, onSubmitted }) {
         maxLength={280}
         disabled={busy}
         placeholder="Short comment (optional) — e.g. item as described, met on time"
-        className="mt-3 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black"
+        className="mt-3 min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
       />
       <p className="mt-1 text-right text-xs text-neutral-400">
         {comment.length}/280

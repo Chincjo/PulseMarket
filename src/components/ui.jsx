@@ -85,7 +85,7 @@ export function PrimaryButton({ children, className = "", ...props }) {
   return (
     <button
       type="button"
-      className={`pressable inline-flex items-center justify-center rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`pressable inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     >
       {children}
@@ -97,7 +97,7 @@ export function GhostButton({ children, className = "", ...props }) {
   return (
     <button
       type="button"
-      className={`pressable inline-flex items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
+      className={`pressable inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 ${className}`}
       {...props}
     >
       {children}
@@ -106,12 +106,12 @@ export function GhostButton({ children, className = "", ...props }) {
 }
 
 export const inputCls =
-  "w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-brown dark:border-neutral-700 dark:bg-black";
+  "w-full min-h-11 rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm";
 
 // Sell | Swap tabs at the top of both pages (Richard, 2026-12-13).
 export function SellSwapTabs({ active }) {
   const cls = (on) =>
-    `flex-1 rounded-full px-4 py-2 text-center text-sm font-bold ${on ? "bg-brown text-white" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"}`;
+    `flex min-h-11 flex-1 items-center justify-center rounded-full px-4 py-2 text-center text-sm font-bold ${on ? "bg-brown text-white shadow-[0_2px_10px_rgb(74_46_21/0.3)]" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"}`;
   return (
     <div className="flex gap-2">
       <Link to="/sell" className={cls(active === "sell")}>Sell</Link>

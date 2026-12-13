@@ -748,13 +748,6 @@ export default function ListingDetail() {
               </Link>
             </p>
           ) : null}
-          <button
-            onClick={toggleWatch}
-            disabled={savingWatch}
-            className="w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-semibold dark:border-neutral-700"
-          >
-            {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
-          </button>
           <PrimaryButton
             onClick={buyItem}
             disabled={hiddenByState}
@@ -762,12 +755,21 @@ export default function ListingDetail() {
           >
             Buy — Reserve this item
           </PrimaryButton>
-          <GhostButton onClick={chatSeller} disabled={chatting || hiddenByState} className="w-full py-2.5">
-            {chatting ? "Opening chat…" : "Chat Seller"}
-          </GhostButton>
-          <GhostButton onClick={bargainSeller} disabled={chatting || hiddenByState} className="w-full py-2.5">
-            {chatting ? "Opening chat…" : "Bargain price"}
-          </GhostButton>
+          <div className="flex gap-2">
+            <GhostButton onClick={chatSeller} disabled={chatting || hiddenByState} className="flex-1 py-2.5">
+              {chatting ? "Opening chat…" : "Chat Seller"}
+            </GhostButton>
+            <GhostButton onClick={bargainSeller} disabled={chatting || hiddenByState} className="flex-1 py-2.5">
+              {chatting ? "Opening chat…" : "Bargain price"}
+            </GhostButton>
+          </div>
+          <button
+            onClick={toggleWatch}
+            disabled={savingWatch}
+            className="min-h-11 w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-semibold dark:border-neutral-700"
+          >
+            {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
+          </button>
           {hiddenByState ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-center text-sm text-neutral-600 dark:bg-neutral-900">
               This item is only for buyers in {listing.state}.
@@ -873,8 +875,8 @@ export default function ListingDetail() {
             <p className="mt-1">
               Expires {new Date(listing.expires_at).toLocaleString("en-NG", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}.
               {isListingExpired(listing)
-                ? " Renew free to show it again, or get a plan to keep it live longer."
-                : " Renew free in the last 7 days, or get a plan to keep it live longer with boosts included."}
+                ? " Renew free now to show it again before buyers miss it, or get a plan to keep it live longer."
+                : " Renew free in the last 7 days so it never disappears, or get a plan to keep it live longer with boosts included."}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {(isListingExpired(listing) || (listingDaysLeft(listing) !== null && listingDaysLeft(listing) <= 7)) ? (
