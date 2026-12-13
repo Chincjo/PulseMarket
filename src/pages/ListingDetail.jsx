@@ -28,6 +28,7 @@ import ListingEditForm from "../components/ListingEditForm";
 import SwapPanel from "../components/SwapPanel.jsx";
 import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
+import { fetchSaveCount, fetchSellerSales, notifyPriceDrop, shareStatusCard, trustTier, whatsappShareUrl } from "../lib/ideas";
 import { useAuth } from "../lib/auth";
 import {
   expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft,
@@ -96,6 +97,24 @@ export default function ListingDetail() {
   // kept the badge on live listings. Check the seller's CURRENT
   // verification (null = still checking, so no badge either way).
   const [sellerVerified, setSellerVerified] = useState(null);
+  const [sellerSales, setSellerSales] = useState(null);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardNote, setCardNote] = useState("");
+  const cardRef = useRef(false);
+  // WhatsApp Status ad card with the real listing photo.
+  async function makeStatusAd() {
+    if (cardRef.current || !listing) return;
+    cardRef.current = true; setCardBusy(true); setCardNote("");
+    try {
+      const mode = await shareStatusCard(listing, trustTier(sellerSales || 0));
+      setCardNote(mode === "shared"
+        ? "Status card ready — post it on your WhatsApp Status."
+        : "Status card downloaded + link copied. Post the image on Status, paste the link.");
+    } catch {
+      setCardNote("Could not make the Status card. Try Share on WhatsApp instead.");
+    } finally { cardRef.current = false; setCardBusy(false); }
+  }
+  const [saveCount, setSaveCount] = useState(null);
   useEffect(() => {
     if (!listing?.seller_id) return;
     let cancelled = false;
@@ -121,6 +140,8 @@ export default function ListingDetail() {
       cancelled = true;
     };
   }, [listing?.seller_id]);
+  useEffect(() => { if (listing?.seller_id) fetchSellerSales(listing.seller_id).then(setSellerSales); }, [listing?.seller_id]);
+  useEffect(() => { if (listing?.id && user && listing.seller_id === user.id) fetchSaveCount(listing.id).then(setSaveCount); }, [listing?.id, listing?.seller_id, user]);
   // bumpViews used to fire once per effect run — the effect re-runs
   // when the user object settles, so one visit counted two views, and
   // the read-modify-write can lose a view when two people open the
@@ -645,6 +666,11 @@ export default function ListingDetail() {
             <p className="text-sm text-neutral-400">No ratings yet</p>
           )}
         </div>
+        {trustTier(sellerSales || 0) ? (
+          <span className="ml-2 inline-block rounded-full bg-brown-soft px-2.5 py-1 text-xs font-bold text-brown-dark">
+            {trustTier(sellerSales).icon} {trustTier(sellerSales).label} · {sellerSales} sales
+          </span>
+        ) : null}
         {sellerVerified === true ? (
           <span className="rounded-full bg-brown-soft px-2.5 py-1 text-xs font-bold text-brown-dark">
             Verified seller
@@ -770,6 +796,15 @@ export default function ListingDetail() {
           >
             {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
           </button>
+          <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer"
+            className="pressable flex min-h-11 w-full items-center justify-center rounded-full bg-[#128c4a] px-4 py-2.5 text-sm font-bold text-white">
+            Share on WhatsApp
+          </a>
+          <button onClick={makeStatusAd} disabled={cardBusy}
+            className="pressable flex min-h-11 w-full items-center justify-center rounded-full border border-[#128c4a] px-4 py-2.5 text-sm font-bold text-[#128c4a] disabled:opacity-60">
+            {cardBusy ? "Please wait — making card…" : "📸 WhatsApp Status ad card"}
+          </button>
+          {cardNote ? <p className="text-center text-xs text-neutral-500">{cardNote}</p> : null}
           {hiddenByState ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-center text-sm text-neutral-600 dark:bg-neutral-900">
               This item is only for buyers in {listing.state}.
@@ -791,6 +826,21 @@ export default function ListingDetail() {
       {/* Owner actions */}
       {isOwner ? (
         <div className="space-y-3">
+          <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer"
+            className="pressable flex min-h-11 w-full items-center justify-center rounded-full bg-[#128c4a] px-4 py-2.5 text-sm font-bold text-white">
+            Share on WhatsApp — photo, price, verified, money held
+          </a>
+          <button onClick={makeStatusAd} disabled={cardBusy}
+            className="pressable flex min-h-11 w-full items-center justify-center rounded-full border border-[#128c4a] px-4 py-2.5 text-sm font-bold text-[#128c4a] disabled:opacity-60">
+            {cardBusy ? "Please wait — making card…" : "📸 WhatsApp Status ad card — your photo on it"}
+          </button>
+          {cardNote ? <p className="text-center text-xs text-neutral-500">{cardNote}</p> : null}
+          {saveCount != null ? (
+            <p className="rounded-xl bg-neutral-100 p-3 text-sm dark:bg-neutral-900">
+              🔖 {saveCount} {saveCount === 1 ? "person" : "people"} saved this item.
+              {saveCount >= 8 && saveCount <= 15 ? " Hint: reduce price a bit (5–10%) — savers get a price-drop alert." : ""}
+            </p>
+          ) : null}
           {notice ? (
             <p className="rounded-xl bg-brown-soft px-3 py-2 text-sm text-brown-dark">{notice}</p>
           ) : null}
@@ -802,8 +852,10 @@ export default function ListingDetail() {
               listing={listing}
               onCancel={() => setEditing(false)}
               onSave={async (patch) => {
+                const oldPrice = listing.price;
                 const updated = await updateListing(id, patch);
                 setListing(updated);
+                if (updated && updated.price < oldPrice) notifyPriceDrop(updated, oldPrice);
                 // Morning deep check 2026-12-03: an edit that
                 // shrinks the photo list left the old photo index
                 // standing, so the main image read

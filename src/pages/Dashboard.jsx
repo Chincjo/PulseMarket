@@ -18,6 +18,7 @@ import {
   updateListing,
 } from "../lib/listings";
 import { useAuth } from "../lib/auth";
+import { fetchSaveCounts, notifyPriceDrop } from "../lib/ideas";
 import {
   expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
   redeemPlanBoost, renewListing,
@@ -48,6 +49,7 @@ function withTimeout(promise, ms = 15000) {
 export default function Dashboard() {
   const { user } = useAuth();
   const [listings, setListings] = useState([]);
+  const [saveCounts, setSaveCounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [hasMoreListings, setHasMoreListings] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -129,6 +131,7 @@ export default function Dashboard() {
         }
         if (!listingsRes.failed) {
           setListings(listingsRes.rows);
+          fetchSaveCounts(listingsRes.rows.map((l) => l.id)).then(setSaveCounts);
           setHasMoreListings(listingsRes.rows.hasMore === true);
         }
         if (!ordersRes.failed) {
@@ -535,6 +538,12 @@ export default function Dashboard() {
                         : d.status === "reserved" ? "Reserved" : "Sold"}
                     </span>
                     {isBoosted(d) ? <BoostedBadge /> : null}
+                    {saveCounts[d.id] != null ? <span className="text-xs font-semibold text-neutral-500">🔖 {saveCounts[d.id]} saved</span> : null}
+                    {saveCounts[d.id] >= 8 && saveCounts[d.id] <= 15 ? (
+                      <button type="button" onClick={() => setEditingId(d.id)} className="text-xs font-bold text-brown-dark underline dark:text-brown-soft">
+                        Hint: {saveCounts[d.id]} people saved this — reduce price 5–10% to sell faster
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -547,6 +556,11 @@ export default function Dashboard() {
                 <GhostButton onClick={() => setEditingId(editingId === d.id ? null : d.id)} disabled={busyId !== null}>
                   {editingId === d.id ? "Close edit" : "Edit"}
                 </GhostButton>
+                {(saveCounts[d.id] || 0) > 0 ? (
+                  <GhostButton onClick={() => setEditingId(d.id)} disabled={busyId !== null}>
+                    Offer watchers — drop price
+                  </GhostButton>
+                ) : null}
                 <GhostButton onClick={() => duplicate(d)} disabled={busyId !== null}>
                   {busyId === d.id ? "Duplicating…" : "Duplicate"}
                 </GhostButton>
@@ -593,7 +607,8 @@ export default function Dashboard() {
                     listing={d}
                     onCancel={() => setEditingId(null)}
                     onSave={async (patch) => {
-                      await withTimeout(updateListing(d.id, patch));
+                      const updated = await withTimeout(updateListing(d.id, patch));
+                      if (updated && updated.price < d.price) notifyPriceDrop(updated, d.price);
                       setEditingId(null);
                       reload();
                     }}

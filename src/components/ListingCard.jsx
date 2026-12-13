@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { isBoosted } from "../lib/listings";
+import { trustTier, whatsappShareUrl } from "../lib/ideas";
 
 export function BoostedBadge() {
   return (
@@ -63,6 +64,11 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <p key={pop} className={`mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft ${pop ? "fx-pop" : ""}`}>
             {formatMoney(listing.price, currency)}
           </p>
+          {trustTier(listing.seller_sales || 0) ? (
+            <span className="mt-1.5 mr-1.5 inline-block rounded-full bg-brown-soft px-2 py-0.5 text-xs font-bold text-brown-dark">
+              {trustTier(listing.seller_sales).icon} {trustTier(listing.seller_sales).label}
+            </span>
+          ) : null}
           <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
             {listing.ships_to === "nationwide"
               ? country !== "Nigeria"
@@ -79,6 +85,10 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <BoostedBadge />
         </span>
       ) : null}
+      <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer" aria-label="Share on WhatsApp"
+        className="pressable absolute top-[56px] right-2.5 z-[2] flex h-[38px] w-[38px] items-center justify-center rounded-full bg-black/55 text-white">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6"/></svg>
+      </a>
       {onToggleSave ? (
         <button key={pop}
           type="button"

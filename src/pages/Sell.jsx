@@ -23,6 +23,7 @@ import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
+import { smartFill } from "../lib/ideas";
 
 const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "Meet-up & safety"];
 
@@ -114,6 +115,7 @@ export default function Sell({ verification }) {
   // publishingRef above.
   const photosBusyRef = useRef(false);
   const [error, setError] = useState("");
+  const [smartNote, setSmartNote] = useState("");
 
   // Milestone 25: the listing belongs to the seller's verified
   // identity — a student's university (locked) or an ordinary
@@ -260,6 +262,11 @@ export default function Sell({ verification }) {
         return;
       }
       const files = [...e.target.files].slice(0, 4 - photos.length);
+      if (files[0]) { const f = smartFill(files[0].name, currency);
+        if (!name) setName(f.title); if (!category) setCategory(f.category);
+        if (!condition) setCondition(f.condition); if (!price && f.price) setPrice(String(f.price));
+        if (!description) setDescription(f.description);
+        setSmartNote(`Smart fill suggestion: ${f.title} · ${f.category} · ${formatMoney(f.price, currency)} — check and edit anything.`); }
       const urls = [];
       for (const f of files) {
         // Milestone 20 (APP-16): reject an oversized photo BEFORE
@@ -432,6 +439,16 @@ export default function Sell({ verification }) {
 
       {step === 0 && (
         <div className="space-y-3">
+          <div className="rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
+            <p className="font-bold">📸 Snap-to-list — Smart fill</p>
+            <p className="mt-1">Add a photo first and we suggest title, category, description and price. You edit everything — it is a suggestion, not AI.</p>
+            <label className="pressable mt-3 inline-block cursor-pointer rounded-full bg-brown px-4 py-2 font-bold text-white">
+              Add photo
+              <input type="file" accept="image/*" className="hidden" onChange={onPhotos} />
+            </label>
+            {photos[0] ? <img src={photos[0]} alt="" className="mt-3 h-28 w-full rounded-xl object-cover" /> : null}
+            {smartNote ? <p className="mt-2 font-semibold">{smartNote}</p> : null}
+          </div>
           <label className="block text-sm font-semibold">Item name
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="e.g. Scientific calculator" className={`${inputCls} mt-1`} />
           </label>
