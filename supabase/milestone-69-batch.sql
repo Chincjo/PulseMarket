@@ -532,7 +532,7 @@ begin
        select 1 from public.orders o
        where o.id = NEW.order_id
          and o.shipping_proof_approved_at is not null) then
-    raise exception 'The PulseMarket team must check the shipping proof before the 50% advance is released.';
+    raise exception 'The PulseMarket team must check the shipping proof before the 50%% advance is released.';
   end if;
   return NEW;
 end $$;
