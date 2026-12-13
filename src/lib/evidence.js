@@ -513,7 +513,27 @@ async function measureVideoDuration(blob) {
 // A video's duration is measured from the file itself, never taken
 // from the caller — a clip that cannot be measured is refused, not
 // stored with a claimed length.
-export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
+// (M67) Ask the server to stamp a recording session when recording
+// starts. The verified tick now needs real server time covering the
+// claimed duration, a file uploaded after the session started, and a
+// one-time session — a direct API caller can no longer claim 20s for
+// a 1s clip instantly. Returns null when the RPC is not live yet
+// (SQL 67 not run) so recording still works in that window; after
+// SQL 67 a missing session simply earns no tick.
+export async function startEvidenceSession(orderId, kind) {
+  if (!supabase || !orderId) return null;
+  try {
+    const { data, error } = await supabase.rpc("start_evidence_recording", {
+      p_order_id: orderId,
+      p_kind: kind,
+    });
+    return error ? null : data || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, sessionId }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!orderId) throw new Error("Missing order.");
   const rule = EVIDENCE_RULES[kind];
@@ -662,7 +682,8 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob }) {
   // path, and the second failed with upsert: false ("already
   // exists"). Date.now() stays for sortability; the random tail
   // makes the path unique.
-  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const sessionTag = sessionId ? `-s${sessionId}` : "";
+  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${sessionTag}.${ext}`;
   const { error: uploadError } = await supabase.storage
     .from(EVIDENCE_BUCKET)
     .upload(path, blob, { contentType: contentTypeFor(ext, mediaType), upsert: false });

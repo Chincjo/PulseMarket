@@ -22,6 +22,7 @@ import {
   deleteEvidence,
   fetchMyEvidenceChecked,
   recordVideo,
+  startEvidenceSession,
   uploadEvidence,
   useSignedEvidenceUrls,
 } from "../lib/evidence";
@@ -261,6 +262,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     resetClip();
     setSeconds(0);
     setRecording(true);
+    const sessionId = await startEvidenceSession(order.id, kind);
     const rec = recordVideo({
       maxSeconds: rule.maxSeconds,
       onData: (stream) => {
@@ -271,6 +273,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     recorderRef.current = rec;
     try {
       const result = await rec;
+      result.sessionId = sessionId;
       setRecording(false);
       setClip(result);
       setClipUrl(URL.createObjectURL(result.blob));
@@ -312,6 +315,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
           mediaType: "video",
           fileOrBlob: clip.blob,
           durationSeconds: clip.durationSeconds,
+          sessionId: clip.sessionId,
         })
       );
       resetClip();

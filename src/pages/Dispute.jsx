@@ -20,6 +20,7 @@ import {
   EVIDENCE_RULES,
   fetchEvidenceForOrderChecked,
   recordVideo,
+  startEvidenceSession,
   uploadEvidence,
   useSignedEvidenceUrls,
 } from "../lib/evidence";
@@ -229,6 +230,7 @@ export default function Dispute() {
     resetClip();
     setSeconds(0);
     setRecording(true);
+    const sessionId = await startEvidenceSession(orderId, "dispute");
     const rec = recordVideo({
       maxSeconds: DISPUTE_RULE.maxSeconds,
       onData: (stream) => {
@@ -239,6 +241,7 @@ export default function Dispute() {
     recorderRef.current = rec;
     try {
       const result = await rec;
+      result.sessionId = sessionId;
       setRecording(false);
       setClip(result);
       setClipUrl(URL.createObjectURL(result.blob));
@@ -281,6 +284,7 @@ export default function Dispute() {
           mediaType: "video",
           fileOrBlob: clip.blob,
           durationSeconds: clip.durationSeconds,
+          sessionId: clip.sessionId,
         }),
         60000
       );
