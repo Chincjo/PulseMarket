@@ -297,7 +297,8 @@ export default function SwapPanel({ listing, user, isOwner }) {
                       topUp={o.top_up_amount || 0} currency={currency} offerLabel="Offered item" />
                   </div>
                 ) : null}
-                {isOwner && o.status === "pending" && !expired && (
+                {isOwner && o.status === "pending" && !expired
+                  && !offers.some((x) => x.status === "accepted") && (
                   <div className="mt-2 flex gap-2">
                     <PrimaryButton onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
                     <GhostButton onClick={() => act(o, "declined")}>Decline</GhostButton>
