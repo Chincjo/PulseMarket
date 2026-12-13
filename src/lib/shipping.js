@@ -640,7 +640,11 @@ export async function submitShippingProof(
   let advanceReleased = false;
   let advancePending = false;
   let reason;
-  if (proofComplete && advanceAmount > 0) {
+  if (proofComplete && advanceAmount > 0 && !shipped.shipping_proof_approved_at) {
+    advancePending = true;
+    reason =
+      "Proof recorded and the order is now shipped — the PulseMarket team will check your waybill and receipt, then your 50% shipping advance releases. Tap “Retry shipping advance” after they approve it.";
+  } else if (proofComplete && advanceAmount > 0) {
     // Night deep check 2026-12-01: the advance read can now throw
     // (it fails closed instead of returning 0). The order is
     // already shipped here, so a failed read must NOT throw the
@@ -793,6 +797,11 @@ export async function retryShippingAdvance(orderId) {
   }
   if (!order.waybill_number || !order.receipt_photo) {
     throw new Error("No shipping advance is due for this proof — it needs a waybill number and a receipt photo.");
+  }
+  // Audit run-2 (M69): proof alone pays nothing — the team checks
+  // the waybill/receipt first, so an invented waybill earns no advance.
+  if (!order.shipping_proof_approved_at) {
+    throw new Error("Your proof is waiting for the PulseMarket team to check it — the 50% advance releases after they approve it.");
   }
   const advanceAmount = Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2);
   if (advanceAmount <= 0) {
@@ -2000,5 +2009,31 @@ export async function assertSellerClearOfDebt(sellerId) {
       `You owe ${formatDebtByCurrency(byCurrency)} back to PulseMarket from an earlier order — settle it with the PulseMarket team first, then list again.`
     );
   }
+  return true;
+}
+
+// Audit run-2 (M69) — team shipping-proof queue: shipped orders with
+// complete proof, no approval yet, advance not released.
+export async function fetchShippingProofQueue() {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const user = await currentUser();
+  if (!user || !isOwnerEmail(user.email)) throw new Error("This page is not available.");
+  const { data, error } = await supabase
+    .from("orders").select("*")
+    .in("status", ["shipped", "delivered"])
+    .not("waybill_number", "is", null)
+    .not("receipt_photo", "is", null)
+    .is("shipping_proof_approved_at", null)
+    .eq("shipping_advance_released", false)
+    .order("shipping_proof_at", { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function approveShippingProof(orderId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("approve_shipping_proof", { p_order_id: orderId });
+  if (error) throw error;
   return true;
 }

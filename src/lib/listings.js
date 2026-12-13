@@ -1047,7 +1047,7 @@ export async function fetchPendingVerifications() {
 // here only so an approval call stays a two-argument call; a
 // reject without a reason is refused — by this helper and by the
 // RPC — with a plain error.
-export async function reviewVerification(userId, status, reason = null, note = null) {
+export async function reviewVerification(userId, status, reason = null, note = null, snapshot = null) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!userId) throw new Error("Missing student.");
   if (status !== "approved" && status !== "rejected") {
@@ -1064,13 +1064,29 @@ export async function reviewVerification(userId, status, reason = null, note = n
     }
   }
   await requireOwner();
-  const { error } = await supabase.rpc("review_verification", {
+  // Audit run-2 (M69): the decision binds to the exact row the team
+  // reviewed. If the submission changed since it was opened, the
+  // server refuses and the team reloads — no approving a swapped
+  // photo/identity sight unseen.
+  if (!snapshot?.updated_at) {
+    throw new Error("Reload the team panel and review this verification again.");
+  }
+  const pick = (k) => snapshot[k] ?? null;
+  const { error } = await supabase.rpc("review_verification_snapshot", {
     p_user_id: userId,
     p_status: status,
-    // An approval never carries a reason or a note — the RPC clears
-    // any earlier ones, so send null either way.
     p_reason: status === "rejected" ? cleanReason : null,
     p_note: status === "rejected" ? cleanNote || null : null,
+    p_expected_updated_at: snapshot.updated_at,
+    p_snapshot: {
+      account_type: pick("account_type"), university: pick("university"),
+      student_id: pick("student_id"), student_email: pick("student_email"),
+      country: pick("country"), currency: pick("currency"),
+      full_name: pick("full_name"), face_photo_url: pick("face_photo_url"),
+      gov_id_front_url: pick("gov_id_front_url"),
+      id_front_url: pick("id_front_url"), id_back_url: pick("id_back_url"),
+      status: pick("status"),
+    },
   });
   if (error) throw error;
   // Night deep check 2026-12-06: the student was never told their
@@ -1820,6 +1836,18 @@ export async function deleteListing(id) {
     throw new Error(
       "This listing has orders on it — mark it sold instead of deleting it, so the order history stays."
     );
+  }
+  // Audit run-2 (M69): chats and swap offers cascade too — deleting
+  // erased that evidence. The server refuses as well.
+  for (const table of ["conversations", "swap_offers"]) {
+    const { count: n, error: e } = await supabase
+      .from(table).select("id", { count: "exact", head: true })
+      .eq("listing_id", id);
+    if (!e && (n || 0) > 0) {
+      throw new Error(
+        "This listing has chats or swap offers on it — mark it sold instead of deleting it, so the history stays."
+      );
+    }
   }
   const { error } = await supabase.from("listings").delete().eq("id", id);
   if (error) throw error;

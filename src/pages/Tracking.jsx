@@ -933,10 +933,10 @@ export default function Tracking() {
               <div className="rounded-xl border border-brown/40 bg-brown-soft p-3 text-sm">
                 <p className="font-bold">The 50% shipping advance is proof-based</p>
                 <p className="mt-1">
-                  A complete proof — a waybill number and a receipt photo — releases 50%
-                  of the shipping fee to your available balance, whatever the transport
-                  is called. A proof with only a driver phone and no receipt still ships
-                  the order but earns no advance.
+                  A complete proof — a waybill number and a receipt photo — earns 50%
+                  of the shipping fee after the PulseMarket team checks it, whatever the
+                  transport is called. A proof with only a driver phone and no receipt
+                  still ships the order but earns no advance.
                 </p>
               </div>
 
@@ -1074,7 +1074,9 @@ export default function Tracking() {
               <p className="mt-1 text-neutral-500">
                 {order.shipping_advance_released
                   ? "The 50% shipping advance was released to your available balance."
-                  : "No shipping advance was released for this proof — the full shipping fee is released when the buyer confirms delivery."}
+                  : order.waybill_number && order.receipt_photo && !order.shipping_proof_approved_at
+                    ? "Your proof is waiting for the PulseMarket team to check it — the 50% advance releases after they approve it."
+                    : "No shipping advance was released for this proof — the full shipping fee is released when the buyer confirms delivery."}
               </p>
               {["shipped", "delivered"].includes(order.status) &&
                 !order.shipping_advance_released &&

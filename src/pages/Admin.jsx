@@ -35,7 +35,7 @@ import {
   refundHeldOrder,
   setConfirmedShippingFee,
 } from "../lib/orders";
-import { checkSellerDebtForPayout, formatDebtByCurrency } from "../lib/shipping";
+import { approveShippingProof, checkSellerDebtForPayout, fetchShippingProofQueue, formatDebtByCurrency } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
 import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, fetchLockedPins, unlockDeliveryPin, unlockHandoff } from "../lib/handoff";
@@ -287,6 +287,8 @@ export default function Admin() {
   const [planRequests, setPlanRequests] = useState([]);
   const [planError, setPlanError] = useState("");
   const [expiryEmails, setExpiryEmails] = useState([]);
+  const [proofQueue, setProofQueue] = useState([]);
+  const [proofError, setProofError] = useState("");
   const [expiryEmailError, setExpiryEmailError] = useState("");
   // Milestone 20 (M-6): dispute evidence links open through
   // short-lived signed URLs (the evidence-media bucket goes
@@ -431,6 +433,10 @@ export default function Admin() {
       setPlanRequests(plans || []); setPlanError("");
     } catch (err) { setPlanError(err?.message || "Could not load plan requests."); }
     try {
+      const proofs = await withTimeout(fetchShippingProofQueue());
+      setProofQueue(proofs || []); setProofError("");
+    } catch (err) { setProofError(err?.message || "Could not load shipping proofs."); }
+    try {
       const emails = await withTimeout(fetchExpiryEmailQueue());
       setExpiryEmails(emails || []); setExpiryEmailError("");
     } catch (err) { setExpiryEmailError(err?.message || "Could not load expiry emails."); }
@@ -446,6 +452,23 @@ export default function Admin() {
       }
     };
   }, [load]);
+
+  async function handleApproveProof(order) {
+    if (actionRef.current) return;
+    actionRef.current = `proof-${order.id}`;
+    setBusyAction(actionRef.current);
+    try {
+      await withTimeout(approveShippingProof(order.id));
+      setNotice(`Shipping proof approved for ${order.code} — the seller can now release the 50% advance.`);
+      setProofError("");
+      load(true);
+    } catch (err) {
+      setProofError(err?.message || "Could not approve that shipping proof.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
 
   async function handleSetSwapEstimate(listing) {
     const input = swapEstimateInputs[listing.id] || {};
@@ -1371,7 +1394,7 @@ export default function Admin() {
       return;
     }
     try {
-      await withTimeout(reviewVerification(row.user_id, "approved"));
+      await withTimeout(reviewVerification(row.user_id, "approved", null, null, row));
       setNotice(`Verification approved for ${who}. They can now post and chat.`);
       setViewingPhotos(null);
       await load(true);
@@ -1413,7 +1436,8 @@ export default function Admin() {
           rejectFor.user_id,
           "rejected",
           rejectReason,
-          rejectNote.trim() ? rejectNote.trim() : null
+          rejectNote.trim() ? rejectNote.trim() : null,
+          rejectFor
         )
       );
       const reasonLabel =
@@ -2571,6 +2595,37 @@ export default function Admin() {
                 ))}
               </ul>
             ) : null}
+          </section>
+
+          {/* Audit run-2 (M69): shipping proof waiting for team check.
+              No approval, no 50% advance — an invented waybill earns nothing. */}
+          <section className="mt-8">
+            <h2 className="font-semibold">Shipping proof to check ({proofQueue.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Open the waybill and receipt photos. Approve only if they are real
+              and match the waybill number — then the seller releases the 50% advance.
+            </p>
+            {proofError ? <p className="mt-2 text-sm text-red-600">{proofError}</p> : null}
+            {secondaryLoading ? (
+              <p className="mt-2 text-sm text-neutral-500">Loading shipping proofs…</p>
+            ) : proofQueue.length === 0 ? (
+              <p className="mt-2 text-sm text-neutral-500">No shipping proof waiting.</p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {proofQueue.map((o) => (
+                  <li key={o.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
+                    <span className="font-bold">{o.code}</span> · Waybill {o.waybill_number} · {o.courier || "transport"} · shipped {timeAgo(o.shipping_proof_at || o.updated_at)}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {o.waybill_photo ? <a href={o.waybill_photo} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Waybill photo</a> : null}
+                      {o.receipt_photo ? <a href={o.receipt_photo} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Receipt photo</a> : null}
+                      <GhostButton disabled={busyAction !== ""} onClick={() => handleApproveProof(o)}>
+                        {busyAction === `proof-${o.id}` ? "Approving…" : "Approve proof"}
+                      </GhostButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           {/* Milestone 19, Decision 5 — shipped orders stuck with no

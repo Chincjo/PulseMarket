@@ -13,5 +13,15 @@ export function isSupabaseConfigured() {
 }
 
 export const supabase = isSupabaseConfigured()
-  ? createClient(url, anonKey)
+  ? createClient(url, anonKey, {
+      auth: {
+        // Audit run-2: PKCE, not implicit flow — a crafted link
+        // carrying someone else's tokens in the URL hash must never
+        // sign the visitor in as that person (session fixation).
+        // Only a one-time ?code= this browser started can complete.
+        flowType: "pkce",
+        detectSessionInUrl: true,
+        persistSession: true,
+      },
+    })
   : null;
