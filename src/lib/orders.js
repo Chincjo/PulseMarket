@@ -1045,7 +1045,7 @@ export async function confirmReceipt(orderId, user, opts = {}) {
     throw new Error(`This order is ${order.status} — there is no transfer to confirm.`);
   }
   const receivedAmount = Math.floor(Number(opts?.receivedAmount) || 0);
-  const transferRef = String(opts?.transferRef || "").trim().slice(0, 120);
+  const transferRef = String(opts?.transferRef || "").trim().slice(0, 120).replace(/[^A-Za-z0-9]/g, "").toUpperCase(); // 2026-12-13: ABC-123 = abc123
   if (receivedAmount <= 0) {
     throw new Error("Enter the amount that actually arrived in the bank transfer before confirming.");
   }
@@ -1806,7 +1806,7 @@ async function legacyReleaseOrder(order, user) {
     if (serverNowMs === null) {
       throw new Error("Auto-release needs the server clock — try again when you are back online.");
     }
-    const deliveredAt = order.delivered_at ? new Date(order.delivered_at).getTime() : NaN;
+    const deliveredAt = Math.max(order.delivered_at?new Date(order.delivered_at).getTime()||0:0, order.return_rejected_at?new Date(order.return_rejected_at).getTime()||0:0) || NaN; // 2026-12-13 M57 restart
     if (Number.isNaN(deliveredAt) || serverNowMs - deliveredAt < 48 * 60 * 60 * 1000) {
       throw new Error("The 48 hours after delivery are not up yet — the money releases automatically once they are.");
     }

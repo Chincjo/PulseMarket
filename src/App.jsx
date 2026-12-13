@@ -99,6 +99,7 @@ function Shell() {
   // The loading screen holds until the first server check settles.
   const [verifying, setVerifying] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadForUser, setUnreadForUser] = useState(null);
   // Milestone 20 (APP-16): the verification gate must never hang
   // for ever on a slow or dead connection — after ~15s the loading
   // screen gives way to a retry screen (below) instead of a blank
@@ -467,6 +468,10 @@ function Shell() {
     setGraceUiUser(currentUserId);
     setGraceUi({ row: null, offer: null, loaded: false });
   }
+  if (currentUserId !== unreadForUser) { // 2026-12-13: no previous badge
+    setUnreadForUser(currentUserId);
+    setUnreadCount(0);
+  }
   const [graceClosedTick, setGraceClosedTick] = useState(0);
   const graceClosed = user ? isGracePickerClosed(user.id) : false;
   useEffect(() => {
@@ -643,7 +648,7 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Routes>
+          <Routes key={user.id}>
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="*" element={<Welcome />} />

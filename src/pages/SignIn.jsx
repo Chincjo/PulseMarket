@@ -53,7 +53,7 @@ function withTimeout(promise, ms = 15000) {
 }
 
 export default function SignIn() {
-  const { configured, signInEmail, signInGoogle } = useAuth();
+  const { configured, signInEmail, signInGoogle, user } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -258,7 +258,8 @@ export default function SignIn() {
         <h1 className="text-2xl font-bold">Set a new password</h1>
         <p className="text-neutral-500">
           You came from the password reset link. Choose a new password
-          for your PulseMarket account.
+          for {user?.email ? <strong>{user.email}</strong> : "your PulseMarket account"}.
+          If that is not your email, tap Back to sign in — do not save.
         </p>
 
         <form onSubmit={saveNewPassword} className="space-y-3">
@@ -324,7 +325,7 @@ export default function SignIn() {
           ) : null}
         </div>
 
-        <GhostButton className="w-full" onClick={() => setRecoveryMode(false)}>
+        <GhostButton className="w-full" onClick={() => { sessionStorage.removeItem("pm-recovery"); if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search); setRecoveryMode(false); }}>
           Back to sign in
         </GhostButton>
       </div>

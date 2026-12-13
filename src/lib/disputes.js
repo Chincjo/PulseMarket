@@ -64,7 +64,8 @@ export const DISPUTE_AGREEMENT = [
 export const DISPUTE_WINDOW_HOURS = 48;
 
 export function disputeWindowEndsAt(order) {
-  const at = order?.delivered_at ? new Date(order.delivered_at).getTime() : NaN;
+  // 2026-12-13: rejected return restarts window (M57)
+  const at = Math.max(order?.delivered_at ? new Date(order.delivered_at).getTime()||0:0, order?.return_rejected_at ? new Date(order.return_rejected_at).getTime()||0:0) || NaN;
   if (Number.isNaN(at)) return null;
   return new Date(at + DISPUTE_WINDOW_HOURS * 60 * 60 * 1000);
 }

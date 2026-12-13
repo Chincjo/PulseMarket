@@ -120,9 +120,11 @@ export function graceCurrencyFor(verification) {
 // total, so it reads this cache. App.jsx refreshes it on sign-in,
 // navigation and focus; the picker sets it when a box is picked.
 let cachedRow = null;
+let cachedForUserId = null; // 2026-12-13: cache belongs to one user only
 
-export function setGraceCache(row) {
+export function setGraceCache(row, userId) {
   cachedRow = row || null;
+  cachedForUserId = userId || row?.user_id || null;
 }
 
 export function getGraceCache() {
@@ -131,6 +133,7 @@ export function getGraceCache() {
 
 export function clearGraceCache() {
   cachedRow = null;
+  cachedForUserId = null;
 }
 
 // The two 24-hour clocks, in milliseconds. Both are 24 hours;
@@ -309,6 +312,7 @@ export function isGraceActive(row, nowMs = Date.now()) {
 // no window yet (week box before the qualifying order), or the
 // window has ended.
 export function graceFeeWaived() {
+  if (cachedRow && cachedForUserId && cachedRow.user_id !== cachedForUserId) return false;
   return isGraceActive(cachedRow);
 }
 
@@ -342,9 +346,10 @@ export async function fetchGraceRow(userId) {
 // window mid-session.
 export async function refreshGraceCache(userId) {
   if (!userId) return null;
+  if (cachedForUserId && cachedForUserId !== userId) clearGraceCache();
   const checked = await fetchGraceRowChecked(userId);
-  if (checked.failed) return cachedRow;
-  setGraceCache(checked.row);
+  if (checked.failed) return cachedForUserId === userId ? cachedRow : null;
+  setGraceCache(checked.row, userId);
   return checked.row;
 }
 

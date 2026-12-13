@@ -63,10 +63,11 @@ function hoursLabel(hours) {
 // already passed. The buyer can still confirm the release or open a
 // return before the deadline; the seller watches the money arrive.
 function releaseReminder(order, hoursLeft) {
-  if (!order.delivered_at) return "Delivery was confirmed — the 48-hour auto-release countdown starts from the delivery time.";
+  const baseAt = Math.max(order.delivered_at?new Date(order.delivered_at).getTime()||0:0, order.return_rejected_at?new Date(order.return_rejected_at).getTime()||0:0);
+  if (!baseAt) return "Delivery was confirmed — the 48-hour auto-release countdown starts from the delivery time.";
   const elapsedHours = Math.max(
     0,
-    Math.floor((Date.now() - new Date(order.delivered_at).getTime()) / (60 * 60 * 1000))
+    Math.floor((Date.now() - baseAt) / (60 * 60 * 1000))
   );
   if (elapsedHours >= 47) {
     return "Almost there — the money releases within the hour unless you confirm or open a return first.";

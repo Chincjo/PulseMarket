@@ -79,7 +79,7 @@ export default function RatingForm({ order, onSubmitted }) {
 
   const isBuyer = user && user.id === order.buyer_id;
 
-  if (existing) {
+  if (existing && isBuyer) {
     return (
       <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
         <p className="text-sm font-bold">You rated this order</p>

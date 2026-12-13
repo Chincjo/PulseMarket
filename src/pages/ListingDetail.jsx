@@ -798,7 +798,7 @@ export default function ListingDetail() {
             <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p>
           ) : null}
           {editing ? (
-            <ListingEditForm
+            <ListingEditForm key={listing.id}
               listing={listing}
               onCancel={() => setEditing(false)}
               onSave={async (patch) => {

@@ -76,6 +76,7 @@ import {
 import { isKnownCurrency } from "../lib/data";
 import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
+import UserReportExport from "../components/UserReportExport";
 
 // Night deep check 2026-12-06: the five secondary lists below had
 // no timeout — a hung read left the section on "No X waiting" for
@@ -583,6 +584,10 @@ export default function Admin() {
     // refund/cancel/boost handlers below.
     if (resolving || actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
+      return;
+    }
+    if (loadingDispute || !selectedOrder) { // 2026-12-13: no resolve before order loads
+      setError("Wait for the order to load first, then resolve.");
       return;
     }
     actionRef.current = `resolve-${selectedId}`;
@@ -1787,6 +1792,8 @@ export default function Admin() {
           {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
           {photoGuard ? <p className="mt-4 text-sm text-red-600">{photoGuard.message}</p> : null}
           {notice ? <p className="mt-4 text-sm font-semibold text-brown-dark">{notice}</p> : null}
+
+          <UserReportExport />
 
           {/* Milestone 17 — Pending verifications */}
           <section className="mt-6">

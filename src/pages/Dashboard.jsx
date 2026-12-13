@@ -544,7 +544,7 @@ export default function Dashboard() {
               </div>
               {editingId === d.id ? (
                 <div className="mt-2">
-                  <ListingEditForm
+                  <ListingEditForm key={d.id}
                     listing={d}
                     onCancel={() => setEditingId(null)}
                     onSave={async (patch) => {

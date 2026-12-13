@@ -776,16 +776,18 @@ async function insertMessage(conversationId, row) {
     console.error("[PulseMarket] send message: too fast — wait a moment before sending again.");
     return null;
   }
+  const prevSendAt = lastSendAt;
+  lastSendAt = Date.now(); // 2026-12-13: claim throttle before await, twin tap refused
   const { data, error } = await supabase
     .from("messages")
     .insert({ conversation_id: conversationId, sender_id: senderId, ...row })
     .select()
     .single();
   if (error) {
+    lastSendAt = prevSendAt;
     dbError(error, "send message");
     return null;
   }
-  lastSendAt = Date.now();
   lastGateError = "";
   // Keep the conversation list ordered by the latest message.
   // Morning deep check 2026-12-02: a failed update used to be

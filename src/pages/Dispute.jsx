@@ -181,7 +181,7 @@ export default function Dispute() {
       setEvidence(checked.rows || []);
       setEvidenceFailed(checked.failed || video?.failed === true);
       setVideoReady(video?.ready === true);
-      if (open) setExistingTicket(open.ticket_id);
+      setExistingTicket(open?.ticket_id ?? null); // 2026-12-13: resolved/other account clears
       // A late fetch heals the page: the timer may have set
       // loadFailed while these reads were still in flight.
       setLoadFailed(false);
