@@ -1,26 +1,53 @@
-// Milestone 6 — Wallet (rewrite). Balances come only from the ledger:
-// getBalancesChecked() sums wallet_ledger by bucket, so nothing here is a stored
-// or demo number. Withdrawals are paid manually by the PulseMarket team —
-// asking for one changes nothing in the ledger; money leaves only when
-// the team actually pays.
+// Wallet — bank-style design (Richard, 2026-12-13, design 2).
+// Balances come only from real money movements, per currency.
+// Withdrawals are paid manually by the PulseMarket team — asking
+// for one moves nothing; money leaves only when the team pays.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { fetchLedgerChecked, getBalancesChecked } from "../lib/wallet";
 import { OWNER_EMAIL } from "../lib/payments";
 import { useAuth } from "../lib/auth";
-import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
+import { GhostButton } from "../components/ui";
 
 const KIND_LABELS = {
-  hold: "Held",
-  release: "Released",
+  hold: "Payment on hold",
+  release: "Sale released",
   refund: "Refund",
-  shipping_advance: "Shipping advance",
-  partial_release: "Partial release",
+  shipping_advance: "Shipping money released",
+  partial_release: "Part released to you",
   withdrawal: "Withdrawal",
   debt: "Debt",
   repayment: "Repayment",
 };
+const ICONS = {
+  lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5zM12 15v2",
+  coming: "M4 20 20 4M9 4h11v11",
+  check: "M4 12.5 9.5 18 20 6.5",
+};
+function RowIcon({ d }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      className="shrink-0 text-brown">
+      <path d={d} />
+    </svg>
+  );
+}
+const cardCls =
+  "overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#161616]";
+function BalanceRow({ icon, label, sub, amount, last }) {
+  return (
+    <div className={`flex min-h-14 items-center gap-3 px-[18px] py-3 ${last ? "" : "border-b border-neutral-200 dark:border-neutral-800"}`}>
+      <RowIcon d={ICONS[icon]} />
+      <span className="flex-1">
+        <span className="block text-[15px] font-medium">{label}</span>
+        <span className="block text-xs text-neutral-500">{sub}</span>
+      </span>
+      <span className="text-[15px] font-bold">{amount}</span>
+    </div>
+  );
+}
 
 export default function Wallet() {
   const { user } = useAuth();
@@ -145,8 +172,11 @@ export default function Wallet() {
     }
   }
 
+  // No movements yet still shows the bank-style ₦0 screen.
+  const shownCurrencies = currencies.length ? currencies : ["NGN"];
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-8 pb-24">
       <h1 className="text-2xl font-bold">Wallet</h1>
 
       {loadFailed && (
@@ -167,67 +197,59 @@ export default function Wallet() {
         </div>
       )}
 
-      {/* Morning deep check 2026-11-30: while the wallet is still
-          loading, show a loading line — the old code flashed a big
-          ₦0 total first, which reads as "your money is gone". The
-          ₦0 empty state below only shows once the read has settled. */}
+      {/* While loading, never flash ₦0 — it reads as "money gone". */}
       {loading ? (
-        <p className="text-sm text-neutral-500">Loading wallet…</p>
-      ) : currencies.length === 0 ? (
-        <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
-          <p className="text-3xl font-bold">{formatMoney(0, "NGN")}</p>
-          <p className="text-xs text-neutral-500">Total balance</p>
-        </div>
+        <p className="py-10 text-center text-sm text-neutral-500">Loading wallet…</p>
       ) : (
-        currencies.map((cur) => {
+        shownCurrencies.map((cur) => {
           const b = byCurrency[cur] || { held: 0, available: 0 };
-          const total = (b.held || 0) + (b.available || 0);
+          const available = b.available || 0;
+          const held = b.held || 0;
           return (
-            <div key={cur} className="space-y-2">
-              <div className="rounded-2xl border border-neutral-200 p-4 text-center dark:border-neutral-800">
-                <p className="text-3xl font-bold">{formatMoney(total, cur)}</p>
-                <p className="text-xs text-neutral-500">
-                  Total balance{currencies.length > 1 ? ` (${cur})` : ""}
+            <section key={cur} className="space-y-6">
+              {currencies.length > 1 && (
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">
+                  {cur}
+                </h2>
+              )}
+              <div className="pt-2 text-center">
+                <p className="text-sm text-neutral-500">Available money</p>
+                <p className="mt-1 text-5xl font-extrabold tracking-tight">
+                  {formatMoney(available, cur)}
                 </p>
+                <button
+                  type="button"
+                  disabled={available <= 0}
+                  onClick={() => setShowWithdraw(true)}
+                  className="pressable mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-brown px-10 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none dark:disabled:bg-neutral-800"
+                >
+                  Withdraw
+                </button>
+                {available <= 0 && !balanceFailed && (
+                  <p className="mt-3 text-xs text-neutral-500">
+                    Withdraw opens once you have available money.
+                  </p>
+                )}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-center">
-                <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-                  <p className="text-xl font-bold">{formatMoney(b.available, cur)}</p>
-                  <p className="text-xs text-neutral-500">Available</p>
-                </div>
-                <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-                  <p className="text-xl font-bold">{formatMoney(b.held, cur)}</p>
-                  <p className="text-xs text-neutral-500">In hold</p>
-                </div>
+
+              <div className={cardCls}>
+                <BalanceRow icon="lock" label="On hold"
+                  sub="Waiting for the buyer to confirm"
+                  amount={formatMoney(held, cur)} />
+                <BalanceRow icon="coming" label="Coming"
+                  sub="Total in your wallet, on hold + released"
+                  amount={formatMoney(held + available, cur)} />
+                <BalanceRow icon="check" label="Released to you"
+                  sub="Ready to withdraw"
+                  amount={formatMoney(available, cur)} last />
               </div>
-            </div>
+            </section>
           );
         })
       )}
-      <p className="text-xs text-neutral-500">
-        “In hold” is money from orders waiting for the buyer to confirm delivery.
-        “Available” is money released to you. Balances are added up from the
-        ledger below — never stored — and each currency is kept separate.
-      </p>
 
-      <PrimaryButton
-        className="w-full py-3"
-        disabled={!hasAnyAvailable}
-        onClick={() => setShowWithdraw(true)}
-      >
-        Withdraw
-      </PrimaryButton>
-      {/* Night deep check 2026-12-03: when the wallet read itself
-          failed, the seller may well have available money — the
-          note claimed they had none. Hide it until the wallet loads. */}
-      {!hasAnyAvailable && !balanceFailed && (
-        <p className="text-center text-xs text-neutral-500">
-          Withdraw opens once you have available money.
-        </p>
-      )}
-
-      {showWithdraw && (
-        <div className="rounded-2xl border border-brown bg-brown-soft p-4">
+      {showWithdraw && hasAnyAvailable && (
+        <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#2a1c0e]">
           <h2 className="text-lg font-bold">Request a withdrawal</h2>
           {currencies
             .filter((c) => (byCurrency[c]?.available || 0) > 0)
@@ -236,14 +258,14 @@ export default function Wallet() {
                 Available in {cur}: <strong>{formatMoney(byCurrency[cur].available, cur)}</strong>
               </p>
             ))}
-          <p className="mt-1 text-sm">
+          <p className="mt-2 text-sm leading-relaxed">
             Withdrawals are paid manually by the PulseMarket team. Email{" "}
             <span className="font-semibold underline">{OWNER_EMAIL}</span> with the
-            amount(s) above and your bank details (bank,
-            account number, account name). Asking for a withdrawal does not move any
-            money — it only leaves your wallet when the team actually pays you.
+            amount(s) above and your bank details (bank, account number, account
+            name). Asking for a withdrawal does not move any money — it only
+            leaves your wallet when the team actually pays you.
           </p>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <GhostButton onClick={copyEmail}>Copy support email</GhostButton>
             <GhostButton onClick={() => setShowWithdraw(false)}>Close</GhostButton>
           </div>
@@ -251,60 +273,66 @@ export default function Wallet() {
         </div>
       )}
 
-      <h2 className="text-lg font-bold">Money in / out</h2>
-      {loading ? (
-        <p className="text-sm text-neutral-500">Loading wallet…</p>
-      ) : ledger.length === 0 ? (
-        <EmptyState
-          title="No money movement yet"
-          body="Held payments, releases and refunds will show here, computed from the ledger — never from a stored balance."
-        />
-      ) : (
-        <>
-          <p className="text-sm text-neutral-500">
-            Showing the first {ledger.length} {ledger.length === 1 ? "entry" : "entries"}
-            {ledgerHasMore ? " — older entries are below." : "."}
-          </p>
-          <ul className="space-y-2">
-            {ledger.map((entry) => (
-            <li
-              key={entry.id}
-              className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold">
-                  {KIND_LABELS[entry.kind] || entry.kind}
-                  <span className="ml-2 font-normal text-neutral-500">
-                    · {entry.bucket === "held" ? "In hold" : "Available"}
+      <section>
+        <h2 className="mb-3 text-lg font-bold">Money in / out</h2>
+        {loading ? (
+          <p className="text-sm text-neutral-500">Loading wallet…</p>
+        ) : ledger.length === 0 ? (
+          <div className={`${cardCls} px-5 py-8 text-center`}>
+            <p className="text-base font-semibold">No money movement yet</p>
+            <p className="mt-1 text-sm text-neutral-500">
+              When you buy or sell, every payment, release and refund will
+              show here.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className={cardCls}>
+              {ledger.map((entry, i) => (
+                <div
+                  key={entry.id}
+                  className={`flex min-h-14 items-center gap-3 px-[18px] py-3 ${i === ledger.length - 1 ? "" : "border-b border-neutral-200 dark:border-neutral-800"}`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-semibold">
+                      {KIND_LABELS[entry.kind] || entry.kind}
+                    </span>
+                    <span className="block text-xs text-neutral-500">
+                      {new Date(entry.createdAt).toLocaleDateString("en-NG", {
+                        day: "numeric", month: "short", year: "numeric",
+                      })}
+                      {entry.orderCode ? (
+                        <>
+                          {" · "}
+                          <Link to={`/order/${entry.orderId}`} className="font-semibold text-brown">
+                            {entry.orderCode}
+                          </Link>
+                        </>
+                      ) : null}
+                      {" · "}
+                      {entry.bucket === "held" ? "On hold" : "Available"}
+                      {entry.note ? ` · ${entry.note}` : ""}
+                    </span>
                   </span>
-                </p>
-                <p className={`text-sm font-bold ${entry.amount < 0 ? "text-neutral-500" : ""}`}>
-                  {entry.amount < 0 ? "−" : "+"}
-                  {formatMoney(Math.abs(entry.amount), entry.currency || "NGN")}
-                </p>
-              </div>
-              <p className="mt-1 text-xs text-neutral-500">
-                {entry.orderCode ? (
-                  <Link to={`/order/${entry.orderId}`} className="font-semibold text-brown">
-                    {entry.orderCode}
-                  </Link>
-                ) : (
-                  "No order"
-                )}
-                {" · "}
-                {new Date(entry.createdAt).toLocaleString("en-NG")}
-              </p>
-              {entry.note && <p className="mt-1 text-xs text-neutral-500">{entry.note}</p>}
-            </li>
-          ))}
-          </ul>
-          {ledgerHasMore && (
-            <GhostButton className="w-full py-3" disabled={loadingMore} onClick={loadMoreLedger}>
-              {loadingMore ? "Loading…" : "Load more"}
-            </GhostButton>
-          )}
-        </>
-      )}
+                  <span className={`shrink-0 text-[15px] font-bold ${entry.amount < 0 ? "text-neutral-500" : "text-brown-dark dark:text-[#e8b07d]"}`}>
+                    {entry.amount < 0 ? "−" : "+"}
+                    {formatMoney(Math.abs(entry.amount), entry.currency || "NGN")}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-center text-xs text-neutral-500">
+              Showing {ledger.length} {ledger.length === 1 ? "entry" : "entries"}
+              {ledgerHasMore ? " — older ones are below." : "."}
+            </p>
+            {ledgerHasMore && (
+              <GhostButton className="mt-3 w-full py-3" disabled={loadingMore} onClick={loadMoreLedger}>
+                {loadingMore ? "Loading…" : "Load more"}
+              </GhostButton>
+            )}
+          </>
+        )}
+      </section>
     </div>
   );
 }
