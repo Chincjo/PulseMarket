@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { isBoosted } from "../lib/listings";
-import { trustTier, whatsappShareUrl } from "../lib/ideas";
+import { trustTier } from "../lib/ideas";
+import ShareButton from "./ShareButton";
 
 export function BoostedBadge() {
   return (
@@ -85,10 +86,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <BoostedBadge />
         </span>
       ) : null}
-      <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer" aria-label="Share on WhatsApp"
-        className="pressable absolute top-[56px] right-2.5 z-[2] flex h-[38px] w-[38px] items-center justify-center rounded-full bg-black/55 text-white">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6"/></svg>
-      </a>
+      <ShareButton listing={listing} tier={trustTier(listing.seller_sales || 0)} variant="icon" />
       {onToggleSave ? (
         <button key={pop}
           type="button"

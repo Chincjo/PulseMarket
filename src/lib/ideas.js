@@ -24,16 +24,35 @@ export async function fetchSellerSales(sellerId) {
 
 export function shareText(listing) {
   const url = `${window.location.origin}/listing/${listing.id}`;
-  return [
-    `🛍 ${listing.title} — ${formatMoney(listing.price, listing.currency || "NGN")}`,
-    listing.seller_label ? `Seller: ${listing.seller_label} ✓ Verified` : "Verified seller ✓",
-    "🔒 Money held safe on PulseMarket until you confirm.",
-    listing.photos?.[0] || null,
-    url,
-  ].filter(Boolean).join("\n");
+  return `${listing.title} — ${formatMoney(listing.price, listing.currency || "NGN")}\n${url}`;
 }
 export const whatsappShareUrl = (listing) =>
   `https://wa.me/?text=${encodeURIComponent(shareText(listing))}`;
+export const listingUrl = (listing) => `${window.location.origin}/listing/${listing.id}`;
+
+// One Share button: native share sheet (list of apps), Status card
+// file included when the phone supports file sharing. Returns
+// "menu" when there is no native sheet — caller shows the small
+// fallback menu (WhatsApp / Status card / Copy link).
+export async function shareListing(listing, tier = null) {
+  if (!navigator.share) return "menu";
+  const url = listingUrl(listing);
+  const base = { title: listing.title, text: shareText(listing), url };
+  const probe = new File(["x"], "pulsemarket-status.png", { type: "image/png" });
+  if (navigator.canShare?.({ files: [probe] })) {
+    try {
+      const blob = await makeStatusCard(listing, tier);
+      const file = new File([blob], "pulsemarket-status.png", { type: "image/png" });
+      await navigator.share({ ...base, files: [file] });
+      return "shared";
+    } catch (e) {
+      if (e?.name === "AbortError") throw e; // user closed the sheet
+      // Card/share failed (e.g. tap activation expired): plain share.
+    }
+  }
+  await navigator.share(base);
+  return "shared";
+}
 
 // WhatsApp Status ad card (Richard, 2026-12-13): 1080x1920 image
 // with the REAL photo the seller snapped (photos[0]). Posted on

@@ -28,7 +28,8 @@ import ListingEditForm from "../components/ListingEditForm";
 import SwapPanel from "../components/SwapPanel.jsx";
 import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
-import { fetchSaveCount, fetchSellerSales, notifyPriceDrop, shareStatusCard, trustTier, whatsappShareUrl } from "../lib/ideas";
+import { fetchSaveCount, fetchSellerSales, notifyPriceDrop, trustTier } from "../lib/ideas";
+import ShareButton from "../components/ShareButton";
 import { useAuth } from "../lib/auth";
 import {
   expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft,
@@ -98,22 +99,6 @@ export default function ListingDetail() {
   // verification (null = still checking, so no badge either way).
   const [sellerVerified, setSellerVerified] = useState(null);
   const [sellerSales, setSellerSales] = useState(null);
-  const [cardBusy, setCardBusy] = useState(false);
-  const [cardNote, setCardNote] = useState("");
-  const cardRef = useRef(false);
-  // WhatsApp Status ad card with the real listing photo.
-  async function makeStatusAd() {
-    if (cardRef.current || !listing) return;
-    cardRef.current = true; setCardBusy(true); setCardNote("");
-    try {
-      const mode = await shareStatusCard(listing, trustTier(sellerSales || 0));
-      setCardNote(mode === "shared"
-        ? "Status card ready — post it on your WhatsApp Status."
-        : "Status card downloaded + link copied. Post the image on Status, paste the link.");
-    } catch {
-      setCardNote("Could not make the Status card. Try Share on WhatsApp instead.");
-    } finally { cardRef.current = false; setCardBusy(false); }
-  }
   const [saveCount, setSaveCount] = useState(null);
   useEffect(() => {
     if (!listing?.seller_id) return;
@@ -796,15 +781,7 @@ export default function ListingDetail() {
           >
             {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
           </button>
-          <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer"
-            className="pressable flex min-h-11 w-full items-center justify-center rounded-full bg-[#128c4a] px-4 py-2.5 text-sm font-bold text-white">
-            Share on WhatsApp
-          </a>
-          <button onClick={makeStatusAd} disabled={cardBusy}
-            className="pressable flex min-h-11 w-full items-center justify-center rounded-full border border-[#128c4a] px-4 py-2.5 text-sm font-bold text-[#128c4a] disabled:opacity-60">
-            {cardBusy ? "Please wait — making card…" : "📸 WhatsApp Status ad card"}
-          </button>
-          {cardNote ? <p className="text-center text-xs text-neutral-500">{cardNote}</p> : null}
+          <ShareButton listing={listing} tier={trustTier(sellerSales || 0)} />
           {hiddenByState ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-center text-sm text-neutral-600 dark:bg-neutral-900">
               This item is only for buyers in {listing.state}.
@@ -826,15 +803,7 @@ export default function ListingDetail() {
       {/* Owner actions */}
       {isOwner ? (
         <div className="space-y-3">
-          <a href={whatsappShareUrl(listing)} target="_blank" rel="noreferrer"
-            className="pressable flex min-h-11 w-full items-center justify-center rounded-full bg-[#128c4a] px-4 py-2.5 text-sm font-bold text-white">
-            Share on WhatsApp — photo, price, verified, money held
-          </a>
-          <button onClick={makeStatusAd} disabled={cardBusy}
-            className="pressable flex min-h-11 w-full items-center justify-center rounded-full border border-[#128c4a] px-4 py-2.5 text-sm font-bold text-[#128c4a] disabled:opacity-60">
-            {cardBusy ? "Please wait — making card…" : "📸 WhatsApp Status ad card — your photo on it"}
-          </button>
-          {cardNote ? <p className="text-center text-xs text-neutral-500">{cardNote}</p> : null}
+          <ShareButton listing={listing} tier={trustTier(sellerSales || 0)} />
           {saveCount != null ? (
             <p className="rounded-xl bg-neutral-100 p-3 text-sm dark:bg-neutral-900">
               🔖 {saveCount} {saveCount === 1 ? "person" : "people"} saved this item.

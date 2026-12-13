@@ -128,17 +128,15 @@ export default function Profile({ user, verification }) {
 
       <Group title="Account">
         <Row icon="bell" label="Notifications" to="/notifications" />
-        <Row icon="gear" label="Settings" to="/settings" />
-        <Row icon="gift" label="Invite friends" to="/invite" last />
+        <Row icon="gear" label="Settings" to="/settings" last />
       </Group>
 
-      <Group title="Grow">
-        <div className="space-y-2 px-[18px] py-4 text-sm text-neutral-600 dark:text-neutral-300">
-          <p><b className="text-neutral-900 dark:text-white">🎁 Referral boosts</b> — invite friends; boost credits land after their first sale, never cash. <Link to="/invite" className="font-bold text-brown-dark underline dark:text-brown-soft">Invite</Link></p>
-          <p><b className="text-neutral-900 dark:text-white">🎓 Campus ambassador</b> — bring sellers, earn boost credits after real sales. Coming soon.</p>
-          <p><b className="text-neutral-900 dark:text-white">📦 Bundle & save</b> — buy 2+ from one seller, one shipping. Coming soon.</p>
-          <p><b className="text-neutral-900 dark:text-white">🔴 Friday live drop</b> — live on TikTok/Instagram, buy through the app. Live auctions later.</p>
-          <p><b className="text-neutral-900 dark:text-white">🛡 Trust ladder</b> — Verified ✓ → Trusted (10 sales) → Top Seller (20 sales).</p>
+      <Group title="Share & earn">
+        <Row icon="gift" label="Invite friends" to="/invite" />
+        <div className="space-y-1.5 px-[18px] py-4 text-sm text-neutral-600 dark:text-neutral-300">
+          <p><b className="text-neutral-900 dark:text-white">Referral boosts</b> — after a friend's first sale.</p>
+          <p><b className="text-neutral-900 dark:text-white">Campus ambassador</b> — boost credits for real sales.</p>
+          <p className="pt-1 text-[13px] text-neutral-500">Verified ✓ → Trusted (10 sales) → Top Seller (20 sales)</p>
         </div>
       </Group>
 
