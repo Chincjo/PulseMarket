@@ -73,6 +73,10 @@ export default function Dashboard() {
   // Plans & boost (Richard, 2026-12-13): active plan + included
   // boosts left, for the per-item Renew / Boost buttons.
   const [myPlan, setMyPlan] = useState(null);
+  // Fix 7 (Richard design 2): Buying / Selling rows filter the
+  // orders list below and scroll to it. "all" = everything.
+  const [orderFilter, setOrderFilter] = useState("all");
+  const ordersRef = useRef(null);
   const [planNotice, setPlanNotice] = useState("");
   // busyId is per-render state: two fast taps on different listings
   // both read the old null and both proceed, and the first action's
@@ -357,11 +361,8 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="flex-1 text-2xl font-bold">Dashboard</h1>
-        <Link to="/plans"><PrimaryButton>Plans &amp; Boost</PrimaryButton></Link>
-      </div>
+    <div className="space-y-8 pb-24">
+      <h1 className="text-2xl font-bold">Dashboard</h1>
       {myPlan ? (
         <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
           Your {myPlan.plan_months === 12 ? "1 year" : `${myPlan.plan_months} months`} plan is active
@@ -372,20 +373,30 @@ export default function Dashboard() {
       {planNotice ? (
         <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">{planNotice}</p>
       ) : null}
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
-          <p className="text-xl font-bold">{listings.length}</p>
-          <p className="text-xs text-neutral-500">Listings</p>
+      <div className="grid grid-cols-3 gap-3 text-center">
+        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#161616]">
+          <p className="text-2xl font-extrabold">{listings.length}</p>
+          <p className="mt-1 text-xs text-neutral-500">Listings</p>
         </div>
-        <div className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
-          <p className="text-xl font-bold">{listings.filter((l) => l.status === "sold").length}</p>
-          <p className="text-xs text-neutral-500">Sold</p>
+        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#161616]">
+          <p className="text-2xl font-extrabold">{listings.filter((l) => l.status === "sold").length}</p>
+          <p className="mt-1 text-xs text-neutral-500">Sold</p>
         </div>
-        <div className="rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
-          <p className="text-xl font-bold">{totalValueText || formatMoney(0, "NGN")}</p>
-          <p className="text-xs text-neutral-500">Active value</p>
+        <div className="rounded-[18px] border border-brown bg-neutral-50 px-2 py-[18px] dark:bg-[#161616]">
+          <p className="break-words text-2xl font-extrabold text-brown dark:text-[#e8b07d]">{totalValueText || formatMoney(0, "NGN")}</p>
+          <p className="mt-1 text-xs text-neutral-500">Active value</p>
         </div>
       </div>
+      <Link
+        to="/plans"
+        className="flex min-h-14 items-center justify-between gap-3 rounded-[18px] border border-brown bg-brown-soft p-[18px] dark:bg-[#2a1c0e]"
+      >
+        <span>
+          <span className="block font-bold">Boost your items</span>
+          <span className="mt-0.5 block text-sm text-brown-dark dark:text-[#d8b48f]">From ₦500 · plans available</span>
+        </span>
+        <span aria-hidden="true" className="text-2xl text-brown dark:text-[#e8b07d]">›</span>
+      </Link>
       {/* Morning deep check 2026-12-01 (m37): the tiles above count
           only the loaded page, while the list below says "Showing
           the first N listings" — without this note the tiles read as
@@ -396,7 +407,37 @@ export default function Dashboard() {
         </p>
       )}
 
-      <h2 className="text-lg font-bold">My orders</h2>
+      <div>
+        <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">My orders</h2>
+        <div className="mt-2 overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#161616]">
+          {[
+            ["buying", "🧾 Buying", orders.filter((o) => o.buyer_id === user?.id).length],
+            ["selling", "📦 Selling", orders.filter((o) => o.buyer_id !== user?.id).length],
+          ].map(([key, label, count], i) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setOrderFilter(orderFilter === key ? "all" : key);
+                ordersRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className={`flex min-h-14 w-full items-center justify-between px-[18px] text-left text-[15px] ${i ? "border-t border-neutral-200 dark:border-neutral-800" : ""} ${orderFilter === key ? "font-bold text-brown dark:text-[#e8b07d]" : ""}`}
+            >
+              <span>{label}</span>
+              <span className="text-neutral-500">{count} ›</span>
+            </button>
+          ))}
+        </div>
+        {orderFilter !== "all" ? (
+          <p className="mt-2 px-1 text-xs text-neutral-500">
+            Showing {orderFilter} orders only.{" "}
+            <button type="button" className="font-semibold text-brown underline" onClick={() => setOrderFilter("all")}>
+              Show all
+            </button>
+          </p>
+        ) : null}
+      </div>
+      <div ref={ordersRef} className="scroll-mt-24">
       {loading ? (
         <p className="text-sm text-neutral-500">Loading your orders…</p>
       ) : orders.length === 0 ? (
@@ -406,12 +447,12 @@ export default function Dashboard() {
             : "No orders yet — items you buy or sell will show up here, so you can always find them again after checkout."}
         </p>
       ) : (
-        <div className="space-y-2">
-          {orders.map((o) => (
+        <div className="space-y-3">
+          {orders.filter((o) => orderFilter === "all" || (orderFilter === "buying") === (o.buyer_id === user?.id)).map((o) => (
             <Link
               key={o.id}
               to={`/order/${o.id}`}
-              className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800"
+              className="flex min-h-14 items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#161616]"
             >
               <div className="flex-1">
                 <p className="text-sm font-semibold">
@@ -425,6 +466,9 @@ export default function Dashboard() {
               <span className="text-sm font-semibold text-brown">Open →</span>
             </Link>
           ))}
+          {orders.filter((o) => orderFilter === "all" || (orderFilter === "buying") === (o.buyer_id === user?.id)).length === 0 ? (
+            <p className="text-sm text-neutral-500">No {orderFilter} orders yet.</p>
+          ) : null}
           {hasMoreOrders ? (
             <div className="pt-1 text-center">
               <p className="text-xs text-neutral-500">Showing the first {orders.length} orders.</p>
@@ -435,8 +479,9 @@ export default function Dashboard() {
           ) : null}
         </div>
       )}
+      </div>
 
-      <h2 className="text-lg font-bold">My listings</h2>
+      <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">My listings</h2>
       {error ? (
         <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
           {error}
@@ -466,7 +511,7 @@ export default function Dashboard() {
         <div className="space-y-3">
           {listings.map((d) => (
             <div key={d.id}>
-              <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
+              <div className="flex items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#161616]">
                 <Link to={`/listing/${d.id}`} className="shrink-0">
                   {d.photos?.[0] ? (
                     <img src={d.photos[0]} alt={d.title} className="h-14 w-14 rounded-xl object-cover" />
