@@ -6,6 +6,8 @@ import { Link, useLocation } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { EMAIL_RE, withTimeout } from "../lib/email";
 import { PrimaryButton, inputCls } from "../components/ui";
+import Turnstile from "../components/Turnstile";
+import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 
 export default function ForgotPassword() {
   const location = useLocation();
@@ -13,6 +15,8 @@ export default function ForgotPassword() {
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaReset, setCaptchaReset] = useState(0);
   const inFlightRef = useRef(false);
   const emailRef = useRef(null);
   // Browser autofill can fill the box without firing onChange, so
@@ -33,6 +37,10 @@ export default function ForgotPassword() {
       setError("Enter a valid email address.");
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError("Please confirm you are human first.");
+      return;
+    }
     if (!supabase) {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
@@ -43,6 +51,7 @@ export default function ForgotPassword() {
       const { error: resetError } = await withTimeout(
         supabase.auth.resetPasswordForEmail(addr, {
           redirectTo: `${window.location.origin}/signin`,
+          captchaToken: captchaToken || undefined,
         })
       );
       if (resetError) throw resetError;
@@ -57,6 +66,7 @@ export default function ForgotPassword() {
             : "Something went wrong. Please try again."
       );
     } finally {
+      setCaptchaToken(""); setCaptchaReset((n) => n + 1);
       inFlightRef.current = false;
       setBusy(false);
     }
@@ -87,6 +97,7 @@ export default function ForgotPassword() {
             className={`${inputCls} mt-1`}
           />
         </label>
+        <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
         {error ? (
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
             {error}
@@ -100,7 +111,7 @@ export default function ForgotPassword() {
             to resend.
           </p>
         ) : null}
-        <PrimaryButton type="submit" className="w-full" disabled={busy}>
+        <PrimaryButton type="submit" className="w-full" disabled={busy || (TURNSTILE_SITE_KEY && !captchaToken)}>
           {busy ? "Sending…" : sentTo ? "Send again" : "Continue"}
         </PrimaryButton>
       </form>

@@ -29,6 +29,8 @@ import {
 } from "../lib/listings";
 import { generateInviteCode } from "../lib/ratings";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
+import Turnstile from "../components/Turnstile";
+import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 import { useAuth } from "../lib/auth";
 
 function friendlyError(err) {
@@ -180,6 +182,8 @@ export default function Verify({ onVerified, initialVerification }) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaReset, setCaptchaReset] = useState(0);
   // Night deep check 2026-12-06: the four "Not …? Sign out" buttons
   // below used to fire signOut() and ignore the result — signOut()
   // throws on failure since the Dec 6 morning fix, so a failed
@@ -443,6 +447,10 @@ export default function Verify({ onVerified, initialVerification }) {
       setError("The two passwords do not match.");
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError("Please confirm you are human first.");
+      return;
+    }
     // Morning deep check 2026-12-02: the state flag above only
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
@@ -451,13 +459,14 @@ export default function Verify({ onVerified, initialVerification }) {
     inFlightRef.current = true;
     setBusy(true);
     try {
-      const data = await signUpEmail(email.trim(), password);
+      const data = await signUpEmail(email.trim(), password, captchaToken);
       if (!data?.session) setAwaitingConfirmation(true);
       // With a session (confirmation off), the auth listener signs the
       // student in and this page re-renders into step 2 automatically.
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      setCaptchaToken(""); setCaptchaReset((n) => n + 1);
       inFlightRef.current = false;
       setBusy(false);
     }
@@ -1876,6 +1885,7 @@ export default function Verify({ onVerified, initialVerification }) {
           Confirm password
           <input value={confirm} onChange={(e) => setConfirm(e.target.value)} type="password" placeholder="Repeat your password" className={`${inputCls} mt-1`} />
         </label>
+        <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
         {error ? (
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
             {error}
@@ -1884,7 +1894,7 @@ export default function Verify({ onVerified, initialVerification }) {
         <PrimaryButton
           type="submit"
           className="w-full"
-          disabled={busy || !email || !password || !confirm}
+          disabled={busy || !email || !password || !confirm || (TURNSTILE_SITE_KEY && !captchaToken)}
         >
           {busy ? "Creating account…" : "Create account"}
         </PrimaryButton>

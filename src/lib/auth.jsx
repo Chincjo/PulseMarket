@@ -120,17 +120,18 @@ export function AuthProvider({ children }) {
     return () => listener.subscription.unsubscribe();
   }, [configured]);
 
-  async function signUpEmail(email, password) {
-    const { data, error } = await withTimeout(supabase.auth.signUp({ email, password }));
+  async function signUpEmail(email, password, captchaToken) {
+    const { data, error } = await withTimeout(supabase.auth.signUp({ email, password, options: captchaToken ? { captchaToken } : undefined }));
     if (error) throw error;
     return data;
   }
 
-  async function signInEmail(email, password) {
+  async function signInEmail(email, password, captchaToken) {
     const { data, error } = await withTimeout(
       supabase.auth.signInWithPassword({
         email,
         password,
+        options: captchaToken ? { captchaToken } : undefined,
       })
     );
     if (error) throw error;

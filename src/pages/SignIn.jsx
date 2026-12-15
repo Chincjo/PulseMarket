@@ -6,6 +6,8 @@ import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { EMAIL_RE, withTimeout } from "../lib/email";
+import Turnstile from "../components/Turnstile";
+import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -40,6 +42,8 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaReset, setCaptchaReset] = useState(0);
   // Morning deep check 2026-12-02: synchronous in-flight guard for
   // the handlers below — the state flags only flip AFTER a re-render,
   // so a same-tick double-tap passed them twice. One ref covers all
@@ -156,6 +160,7 @@ export default function SignIn() {
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
     // codes). The synchronous ref flips in the same tick.
+    if (TURNSTILE_SITE_KEY && !captchaToken) { setError("Please confirm you are human first."); return; }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setResetBusy(true);
@@ -163,6 +168,7 @@ export default function SignIn() {
       const { error: resetError } = await withTimeout(
         supabase.auth.resetPasswordForEmail(addr, {
           redirectTo: `${window.location.origin}/signin`,
+          captchaToken: captchaToken || undefined,
         })
       );
       if (resetError) throw resetError;
@@ -170,6 +176,7 @@ export default function SignIn() {
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      setCaptchaToken(""); setCaptchaReset((n) => n + 1);
       inFlightRef.current = false;
       setResetBusy(false);
     }
@@ -196,6 +203,7 @@ export default function SignIn() {
       setError("Enter your password.");
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) { setError("Please confirm you are human first."); return; }
     // Morning deep check 2026-12-02: the state flag above only
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
@@ -204,11 +212,12 @@ export default function SignIn() {
     inFlightRef.current = true;
     setBusy(true);
     try {
-      await signInEmail(addr, password);
+      await signInEmail(addr, password, captchaToken);
       navigate("/");
     } catch (err) {
       setError(friendlyError(err));
     } finally {
+      setCaptchaToken(""); setCaptchaReset((n) => n + 1);
       inFlightRef.current = false;
       setBusy(false);
     }
@@ -308,7 +317,8 @@ export default function SignIn() {
               className={`${inputCls} mt-1`}
             />
           </label>
-          <GhostButton className="w-full" onClick={forgotPassword} disabled={resetBusy}>
+          <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
+          <GhostButton className="w-full" onClick={forgotPassword} disabled={resetBusy || (TURNSTILE_SITE_KEY && !captchaToken)}>
             {resetSent ? "Send again" : resetBusy ? "Sending…" : "Send a new reset link"}
           </GhostButton>
           {resetSent ? (
@@ -360,6 +370,7 @@ export default function SignIn() {
             className={`${inputCls} mt-1`}
           />
         </label>
+        <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
         {error ? (
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
             {error}
@@ -368,7 +379,7 @@ export default function SignIn() {
         <PrimaryButton
           type="submit"
           className="w-full"
-          disabled={busy || !email.trim() || !password}
+          disabled={busy || !email.trim() || !password || (TURNSTILE_SITE_KEY && !captchaToken)}
         >
           {busy ? "Signing in…" : "Sign in"}
         </PrimaryButton>
