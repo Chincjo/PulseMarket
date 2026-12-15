@@ -10,7 +10,6 @@ import {
   getNotificationPrefsChecked,
   setNotificationPrefs,
 } from "../lib/notifications";
-import { MfaSettings } from "../components/SecurityFinish";
 
 
 // Server pref kind -> device settings key, for the three kinds the
@@ -29,6 +28,7 @@ const DEVICE_PREF_KEYS = {
 const ICONS = {
   theme: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
   bell: "M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9ZM10 20a2.2 2.2 0 0 0 4 0",
+  signal: "M4 20v-6M9 20v-10M14 20V7M19 20V4",
   lock: "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5zM12 15v3",
   help: "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7.5h.01",
@@ -303,7 +303,7 @@ export default function Settings({ applyAppearance }) {
           <p className="text-sm text-neutral-500">Light is white, Dark is black, System follows your phone.</p>
         </Row>
 
-        <Row icon="theme" title="Low-Data Mode" desc="Weak network · photos on tap"
+        <Row icon="signal" title="Low-Data Mode" desc="Weak network · photos on tap"
           open={open === "lowdata"} onToggle={toggle("lowdata")}>
           <label className="flex items-center justify-between text-sm">
             <span>Save data: listing photos load only when tapped, heavy effects off.</span>
@@ -311,11 +311,6 @@ export default function Settings({ applyAppearance }) {
               onChange={() => update({ lowData: settings.lowData !== true })}
               className="h-5 w-5 accent-[#7d5027]" />
           </label>
-        </Row>
-
-        <Row icon="lock" title="Two-step login" desc="Authenticator app code"
-          open={open === "mfa"} onToggle={toggle("mfa")}>
-          <MfaSettings />
         </Row>
 
         <Row icon="bell" title="Notifications" desc="Messages · Orders · Offers"
