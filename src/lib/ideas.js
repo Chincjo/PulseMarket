@@ -108,7 +108,7 @@ export async function makeStatusCard(listing, tier = null) {
   const live = listing.status === "active" &&
     !(listing.expires_at && new Date(listing.expires_at).getTime() <= Date.now());
   const verified = live && trust?.verified === true;
-  if (!tier && trust) tier = trustTier(trust.sales || 0);
+  tier = trust ? trustTier(trust.sales || 0) : null; // caller tier never trusted (2026-12-15)
   if (!live) tier = null;
   const W = 1080, H = 1920;
   const canvas = document.createElement("canvas");

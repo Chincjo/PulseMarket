@@ -220,6 +220,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
   const [notice, setNotice] = useState("");
   const previewRef = useRef(null);
   const recorderRef = useRef(null);
+  const cancelRecRef = useRef(false); // 2026-12-15: Stop/leave during session wait
   const photoInputRef = useRef(null);
   // Night deep check 2026-12-01: synchronous in-flight guard for
   // uploadClip / uploadPhoto below — `busy` only disables the
@@ -233,6 +234,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
   // Stop any live camera stream if this box unmounts mid-recording.
   useEffect(() => {
     return () => {
+      cancelRecRef.current = true;
       recorderRef.current?.stop?.();
       if (clipUrl) URL.revokeObjectURL(clipUrl);
     };
@@ -261,8 +263,21 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     setNotice("");
     resetClip();
     setSeconds(0);
+    cancelRecRef.current = false;
     setRecording(true);
-    const sessionId = await startEvidenceSession(order.id, kind);
+    let sessionId = null;
+    try { sessionId = await startEvidenceSession(order.id, kind); }
+    catch { sessionId = null; }
+    // 2026-12-15: Stop or leaving during the session wait used to
+    // start the camera anyway (up to 60s, no UI). And a failed
+    // session silently stripped the verified tick after a full
+    // recording — refuse up front instead.
+    if (cancelRecRef.current) { setRecording(false); busyRef.current = false; return; }
+    if (!sessionId) {
+      setRecording(false); busyRef.current = false;
+      setError("Could not start a verified recording session — check your connection and tap Record again. (Recording without it would not get the verified tick.)");
+      return;
+    }
     const rec = recordVideo({
       maxSeconds: rule.maxSeconds,
       onData: (stream) => {
@@ -288,6 +303,7 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
   }
 
   function stopRecording() {
+    cancelRecRef.current = true;
     recorderRef.current?.stop?.();
   }
 

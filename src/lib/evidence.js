@@ -523,10 +523,12 @@ async function measureVideoDuration(blob) {
 export async function startEvidenceSession(orderId, kind) {
   if (!supabase || !orderId) return null;
   try {
-    const { data, error } = await supabase.rpc("start_evidence_recording", {
-      p_order_id: orderId,
-      p_kind: kind,
-    });
+    // Night check 2026-12-14: a hung RPC left the recording UI stuck
+    // forever (busy guard held, Stop dead). Cap it at 10s.
+    const { data, error } = await Promise.race([
+      supabase.rpc("start_evidence_recording", { p_order_id: orderId, p_kind: kind }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 10000)),
+    ]);
     return error ? null : data || null;
   } catch {
     return null;

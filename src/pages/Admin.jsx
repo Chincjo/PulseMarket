@@ -68,7 +68,7 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
-import { fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
+import { adminCancelSwap, fetchAcceptedSwaps, fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
 import {
   activatePlan, cancelPlanRequest, fetchExpiryEmailQueue,
   fetchPlanRequests, markExpiryEmailSent,
@@ -283,6 +283,8 @@ export default function Admin() {
   const [swapEstimates, setSwapEstimates] = useState([]);
   const [swapEstimateError, setSwapEstimateError] = useState("");
   const [swapEstimateInputs, setSwapEstimateInputs] = useState({});
+  const [acceptedSwaps, setAcceptedSwaps] = useState([]);
+  const [acceptedSwapError, setAcceptedSwapError] = useState("");
   const [boostError, setBoostError] = useState("");
   const [planRequests, setPlanRequests] = useState([]);
   const [planError, setPlanError] = useState("");
@@ -420,6 +422,9 @@ export default function Admin() {
     // settled now (or failed with its own note) — the sections may
     // show their real empty lines.
     try {
+      const acc = await withTimeout(fetchAcceptedSwaps()).catch(() => ({ rows: [], notOn: true }));
+      setAcceptedSwaps(acc.rows || []);
+      setAcceptedSwapError(acc.notOn ? "Accepted-swap cancel is not switched on yet — milestone-72 has not run." : acc.error || "");
       const swap = await withTimeout(fetchPendingSwapEstimates());
       setSwapEstimates(swap.rows || []);
       setSwapEstimateError(swap.notOn
@@ -455,13 +460,14 @@ export default function Admin() {
 
   async function handleApproveProof(order) {
     if (actionRef.current) return;
+    if (!window.confirm(`Approve the shipping proof for order ${order.code}? This unlocks the seller's 50% shipping advance and cannot be undone.`)) return;
     actionRef.current = `proof-${order.id}`;
     setBusyAction(actionRef.current);
     try {
       await withTimeout(approveShippingProof(order.id));
       setNotice(`Shipping proof approved for ${order.code} — the seller can now release the 50% advance.`);
       setProofError("");
-      load(true);
+      await load(true);
     } catch (err) {
       setProofError(err?.message || "Could not approve that shipping proof.");
     } finally {
@@ -473,20 +479,42 @@ export default function Admin() {
   async function handleSetSwapEstimate(listing) {
     const input = swapEstimateInputs[listing.id] || {};
     const amount = Number(input.amount);
-    if (!Number.isInteger(amount) || amount <= 0) {
-      setSwapEstimateError("Put the official estimate (whole numbers only).");
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 50000000) {
+      setSwapEstimateError("Put the official estimate (whole numbers, up to 50,000,000).");
       return;
     }
     if (actionRef.current) return;
+    if (!window.confirm(`Set the official estimate for "${listing.title}" to ${formatMoney(amount, listing.currency || "NGN")}${input.conditionChecked === true ? ' with the "Condition checked" badge' : ""}?`)) return;
     actionRef.current = `swap-estimate-${listing.id}`;
     setBusyAction(actionRef.current);
     try {
-      await setSwapEstimate(listing.id, amount, input.note || "", input.conditionChecked !== false);
+      await withTimeout(setSwapEstimate(listing.id, amount, input.note || "", input.conditionChecked === true));
       setNotice(`Team estimate set for "${listing.title}": ${formatMoney(amount, listing.currency || "NGN")}.`);
       setSwapEstimateError("");
-      load(true);
+      // 2026-12-15: clear the inputs so a second review never
+      // starts with the amount/note/condition tick pre-filled.
+      setSwapEstimateInputs((prev) => { const next = { ...prev }; delete next[listing.id]; return next; });
+      await load(true);
     } catch (err) {
       setSwapEstimateError(err?.message || "Could not set that estimate.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
+  async function handleCancelSwap(swap) {
+    if (actionRef.current) return;
+    if (!window.confirm(`Cancel the accepted swap for "${swap.listing_title}"? Both sides are notified${swap.top_up_status === "held" ? " and the held top-up must be returned by hand" : ""}.`)) return;
+    actionRef.current = `swap-cancel-${swap.offer_id}`;
+    setBusyAction(actionRef.current);
+    try {
+      await withTimeout(adminCancelSwap(swap.offer_id));
+      setNotice(`Accepted swap for "${swap.listing_title}" cancelled — both sides notified.`);
+      setAcceptedSwapError("");
+      await load(true);
+    } catch (err) {
+      setAcceptedSwapError(err?.message || "Could not cancel that swap.");
     } finally {
       actionRef.current = "";
       setBusyAction("");
@@ -686,6 +714,13 @@ export default function Admin() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
+    // 2026-12-15: validate before the RPC — empty box saved ₦0,
+    // negatives / discount over cost went straight through.
+    const cost = Number(returnCost); const discount = Number(returnDiscount) || 0;
+    if (!Number.isInteger(cost) || cost < 0 || !Number.isInteger(discount) || discount < 0 || discount > cost) {
+      setError("Return cost must be a whole number of 0 or more, and the discount cannot be more than the cost.");
+      return;
+    }
     setError("");
     setNotice("");
     actionRef.current = `return-split-${selectedOrder.id}`;
@@ -693,8 +728,8 @@ export default function Admin() {
     try {
       const row = await withTimeout(
         recordReturnShipping(selectedOrder.id, {
-          cost: Number(returnCost),
-          gigDiscount: Number(returnDiscount) || 0,
+          cost,
+          gigDiscount: discount,
           disputeId: selectedId,
         })
       );
@@ -712,6 +747,7 @@ export default function Admin() {
 
   async function handleMarkSharePaid(side) {
     if (!selectedOrder) return;
+    if (!window.confirm(`Mark the ${side}'s return-shipping share as paid for order ${selectedOrder.code}? Check the money really arrived first.`)) return;
     if (actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
@@ -737,6 +773,7 @@ export default function Admin() {
   async function handleBookReturn(e) {
     e.preventDefault();
     if (!selectedOrder) return;
+    if (!window.confirm(`Book the return for order ${selectedOrder.code}? The split locks after this.`)) return;
     if (actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
@@ -833,20 +870,25 @@ export default function Admin() {
       return;
     }
     const oldFee = selectedOrder.shipping_fee || 0;
-    if (fee === oldFee) {
+    const oldCarrier = oldFee - (selectedOrder.handling_fee || 0);
+    if (fee === oldCarrier) {
       setError("That is already the shipping fee on this order.");
       return;
     }
-    const newTotal = (selectedOrder.total || 0) - oldFee + fee;
+    // Entered fee is carrier-only; server adds 5% handling.
+    const newShipping = fee + Math.round(fee * 0.05);
+    const newTotal = (selectedOrder.total || 0) - oldFee + newShipping;
     // (M56) L1: a fee drop used to say the buyer "tops up -₦500",
     // and there was no sanity check at all — a stray zero could set
     // a ₦750,000 shipping fee. Over ₦100,000 is almost certainly a
     // typo (the dearest small-parcel GIG quote is a few thousand).
-    if (fee > 100000) {
+    // 2026-12-15: same cap as orders.js — flat 100,000 blocked
+    // legit NGN carrier quotes; the lib fix was dead via this UI.
+    if (fee > ((selectedOrder.currency || "NGN") === "NGN" ? 2000000 : 100000)) {
       setError("That shipping fee looks too high — check it and try again.");
       return;
     }
-    const diff = fee - oldFee;
+    const diff = newShipping - oldFee;
     const topupLine =
       diff > 0
         ? `the buyer tops up ${formatMoney(diff, selectedOrder.currency)} before the money is held`
@@ -855,7 +897,7 @@ export default function Admin() {
           : "the total stays the same";
     if (
       !window.confirm(
-        `Set the shipping fee for order ${selectedOrder.code} to ${formatMoney(fee, selectedOrder.currency)}? The total becomes ${formatMoney(newTotal, selectedOrder.currency)} — ${topupLine}. This cannot be undone.`
+        `Set shipping for order ${selectedOrder.code} to carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling ${formatMoney(Math.round(fee * 0.05), selectedOrder.currency)} = ${formatMoney(newShipping, selectedOrder.currency)}? The total becomes ${formatMoney(newTotal, selectedOrder.currency)} — ${topupLine}.`
       )
     ) {
       return;
@@ -876,7 +918,7 @@ export default function Admin() {
         notifyUser(selectedOrder.buyer_id, {
           kind: "order",
           title: "Shipping fee confirmed",
-          body: `The shipping fee for order ${selectedOrder.code} is ${formatMoney(fee, selectedOrder.currency)} — the new total is ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
+          body: `The shipping fee for order ${selectedOrder.code} is ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
           link: `/order/${selectedOrder.id}`,
           orderId: selectedOrder.id,
         })
@@ -891,8 +933,8 @@ export default function Admin() {
       // not land, so the team tells them by chat instead.
       setNotice(
         toldBuyer
-          ? `Shipping fee set to ${formatMoney(fee, selectedOrder.currency)} — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was told.${diff < 0 ? " Return the difference to the buyer." : ""}`
-          : `Shipping fee set to ${formatMoney(fee, selectedOrder.currency)} — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was NOT told — the notice could not be sent (they may have order notices off). Tell them by chat.${diff < 0 ? " Return the difference to the buyer." : ""}`
+          ? `Shipping fee set to ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was told.${diff < 0 ? " Return the difference to the buyer." : ""}`
+          : `Shipping fee set to ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was NOT told — the notice could not be sent (they may have order notices off). Tell them by chat.${diff < 0 ? " Return the difference to the buyer." : ""}`
       );
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not set the shipping fee.");
@@ -2481,7 +2523,7 @@ export default function Admin() {
                         className={inputCls} />
                       <label className="flex items-center gap-2 text-sm">
                         <input type="checkbox"
-                          checked={swapEstimateInputs[l.id]?.conditionChecked !== false}
+                          checked={swapEstimateInputs[l.id]?.conditionChecked === true}
                           onChange={(e) => setSwapEstimateInputs((prev) => ({ ...prev, [l.id]: { ...prev[l.id], conditionChecked: e.target.checked } }))} />
                         Condition checked — I verified the video/photos (shows the badge)
                       </label>
@@ -2489,6 +2531,30 @@ export default function Admin() {
                         {busyAction === `swap-estimate-${l.id}` ? "Setting…" : "Set team estimate"}
                       </PrimaryButton>
                     </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+
+          <section className="mt-8">
+            <h2 className="font-semibold">Accepted swaps ({acceptedSwaps.length})</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              Cancel a stuck accepted swap here — the listing goes back live,
+              both sides are notified, and a held top-up is marked for return by hand.
+            </p>
+            {acceptedSwapError ? <p className="mt-2 text-sm text-red-600">{acceptedSwapError}</p> : null}
+            {acceptedSwaps.length > 0 ? (
+              <ul className="mt-2 space-y-2">
+                {acceptedSwaps.map((s) => (
+                  <li key={s.offer_id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="font-bold">{s.listing_title}</p>
+                    <p className="text-neutral-500">
+                      Offer: {s.offer_title || "money"}{s.top_up_amount ? ` · top-up ${formatMoney(s.top_up_amount, "NGN")} (${s.top_up_status || "due"})` : ""} · {timeAgo(s.created_at)}
+                    </p>
+                    <GhostButton className="mt-2" disabled={busyAction !== ""} onClick={() => handleCancelSwap(s)}>
+                      {busyAction === `swap-cancel-${s.offer_id}` ? "Cancelling…" : "Cancel this swap"}
+                    </GhostButton>
                   </li>
                 ))}
               </ul>

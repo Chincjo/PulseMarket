@@ -46,12 +46,15 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
 
   async function pick(box) {
     if (savingRef.current || savingId || picked) return;
+    // 2026-12-15: one pick ever — an accidental tap was final.
+    if (!window.confirm(`Pick "${box.title}"? You get one pick only — this cannot be changed.`)) return;
     savingRef.current = true;
     setError("");
     setSavingId(box.id);
-    const saved = await saveGraceChoice(user?.id, box.id);
-    setSavingId(null);
-    savingRef.current = false;
+    let saved;
+    try { saved = await saveGraceChoice(user?.id, box.id); }
+    catch { saved = { error: "Could not save your pick — check your connection and try again." }; }
+    finally { setSavingId(null); savingRef.current = false; }
     if (saved.error || !saved.row) {
       setError(saved.error || "Could not save your pick — check your connection and try again.");
       return;
@@ -78,7 +81,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
             <p className="mt-2 text-sm text-neutral-500">
               {picked.id === "week"
                 ? `You have 24 hours to place and pay for an order over ${thresholdLabel} — your 7 free days start when that order is paid for. That order pays the normal fee.`
-                : `Your ${picked.days} free days start now — no service fee until they end. The small payment fee still applies.`}
+                : `Your ${picked.days} free days start now — no service fee until they end — held orders cost the item price plus shipping only.`}
             </p>
             <button
               onClick={onDone}
@@ -91,6 +94,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
           <>
             <button
               type="button"
+              disabled={savingId !== null}
               onClick={onClose}
               aria-label="Close — your offer keeps counting down"
               className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-lg leading-none text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
@@ -99,8 +103,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
             </button>
             <h2 className="text-lg font-bold">Pick your free days</h2>
             <p className="mt-2 text-sm text-neutral-500">
-              New here? Pick one box — no service fee while your free days last. The small
-              payment fee still applies.
+              New here? Pick one box — no service fee while your free days last.
             </p>
             <div className="mt-4 space-y-3">
               {GRACE_BOXES.map((box) => (

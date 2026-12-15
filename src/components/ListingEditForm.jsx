@@ -98,16 +98,16 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       <p className="font-bold">Edit listing</p>
       <label className="block text-sm font-semibold">
         Item name
-        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} className={`${inputCls} mt-1`} />
+        <input value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} maxLength={120} className={`${inputCls} mt-1`} />
       </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="block text-sm font-semibold">
           Price ({priceSymbol})
-          <input value={price} onChange={(e) => setPrice(e.target.value)} type="number" className={`${inputCls} mt-1`} />
+          <input value={price} disabled={busy} onChange={(e) => setPrice(e.target.value)} type="number" className={`${inputCls} mt-1`} />
         </label>
         <label className="block text-sm font-semibold">
           Condition
-          <select value={condition} onChange={(e) => setCondition(e.target.value)} className={`${inputCls} mt-1`}>
+          <select value={condition} disabled={busy} onChange={(e) => setCondition(e.target.value)} className={`${inputCls} mt-1`}>
             {CONDITIONS.map((c) => (
               <option key={c}>{c}</option>
             ))}
@@ -116,7 +116,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       </div>
       <label className="block text-sm font-semibold">
         Description
-        <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={2000} className={`${inputCls} mt-1`} />
+        <textarea value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={2000} className={`${inputCls} mt-1`} />
         <span className="mt-1 block text-right text-xs font-normal text-neutral-400">
           {description.trim().length} / 20 characters minimum
         </span>
@@ -130,7 +130,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
         <PrimaryButton onClick={save} disabled={busy}>
           {busy ? "Saving…" : "Save changes"}
         </PrimaryButton>
-        <GhostButton onClick={onCancel}>Cancel</GhostButton>
+        <GhostButton onClick={onCancel} disabled={busy}>Cancel</GhostButton>
       </div>
     </div>
   );

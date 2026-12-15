@@ -128,10 +128,16 @@ export function swapOfferExpired(offer, nowMs = Date.now()) {
 }
 export async function expireOverdueSwapOffers(offers) {
   const due = (offers || []).filter((o) => swapOfferExpired(o));
-  await Promise.all(due.map((o) =>
-    supabase.from("swap_offers").update({ status: "expired" }).eq("id", o.id)
-      .then(() => {}, () => {})));
-  return due.length;
+  // Morning deep check 2026-12-14: return only rows actually flipped.
+  // Returning due.length when every update failed (offline, RLS,
+  // phone clock ahead) made SwapPanel reload-and-retry forever.
+  // The status predicate also stops the sweep overwriting an offer
+  // accepted a moment earlier.
+  const results = await Promise.all(due.map((o) =>
+    supabase.from("swap_offers").update({ status: "expired" })
+      .eq("id", o.id).eq("status", "pending").select("id")
+      .then(({ data, error }) => (!error && data?.length ? 1 : 0), () => 0)));
+  return results.reduce((a, b) => a + b, 0);
 }
 
 // Offer your own item (with optional top-up money to balance
@@ -142,6 +148,8 @@ export async function expireOverdueSwapOffers(offers) {
 // when both sides confirm receipt — the team confirms first.
 export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount, topUpAmount, offerEstimate }) {
   if (!supabase) throw new Error("Supabase is not configured.");
+  // 2026-12-15: %-encoded paths bypass the media delete guard.
+  if ((photos || []).some((ph) => /[%\\]/.test(String(ph)))) throw new Error("That photo link is not allowed.");
   const { data, error } = await supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
     offer_title: title || null, offer_description: description || null,
@@ -196,11 +204,38 @@ export async function setSwapEstimate(listingId, estimate, note, conditionChecke
   return true;
 }
 
+// Team-only (M72 §F/§H): accepted swaps + cancel a stuck one.
+export async function fetchAcceptedSwaps() {
+  if (!supabase) return { rows: [], notOn: true };
+  const { data, error } = await supabase.rpc("admin_list_accepted_swaps");
+  if (error) return { rows: [], notOn: notOn(error), error: error.message };
+  return { rows: data || [], notOn: false };
+}
+export async function adminCancelSwap(offerId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("admin_cancel_swap", { p_offer_id: offerId });
+  if (error) throw new Error(notOn(error)
+    ? "Swap cancel is not switched on yet — milestone-72 has not run."
+    : error.message || "Could not cancel that swap.");
+  return true;
+}
+
 export async function setSwapOfferStatus(offerId, status) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase
-    .from("swap_offers").update({ status }).eq("id", offerId).select().single();
+  // Morning deep check 2026-12-14: only pending offers move, and
+  // only to a real end state — a double-tap / second tab used to
+  // last-writer-win (accepted -> declined, expired -> accepted).
+  if (!["accepted", "declined", "withdrawn"].includes(status)) {
+    throw new Error("That offer change is not allowed.");
+  }
+  let q = supabase.from("swap_offers").update({ status })
+    .eq("id", offerId).eq("status", "pending");
+  // Night check 2026-12-14: an expired offer must not be acceptable
+  // just because nobody loaded the panel to flip it to expired.
+  if (status === "accepted") q = q.gt("expires_at", new Date().toISOString());
+  const { data, error } = await q.select().maybeSingle();
   if (error) throw new Error(error.message || "Could not update that offer.");
+  if (!data) throw new Error("That offer already changed — refresh and check its state.");
   return data;
 }
 
@@ -215,8 +250,16 @@ export async function updateSwapExchange(offerId, patch) {
   const clean = Object.fromEntries(
     Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
   if (!Object.keys(clean).length) throw new Error("Nothing to update.");
-  const { data, error } = await supabase
-    .from("swap_offers").update(clean).eq("id", offerId).select().single();
+  // 2026-12-15: predicate on current state — a stale tab could
+  // confirm receipt after a dispute opened, or dispute after both
+  // confirmed. Only accepted, undisputed swaps move.
+  let q = supabase.from("swap_offers").update(clean)
+    .eq("id", offerId).eq("status", "accepted");
+  q = clean.exchange_status === "disputed"
+    ? q.or("exchange_status.is.null,exchange_status.neq.disputed")
+    : q.or("exchange_status.is.null,exchange_status.neq.disputed");
+  const { data, error } = await q.select().maybeSingle();
+  if (!error && !data) throw new Error("This swap has moved on — refresh to see its current state.");
   if (error) throw new Error(notOn(error)
     ? "Swap is not switched on yet — the owner is setting it up."
     : error.message || "Could not update the swap.");

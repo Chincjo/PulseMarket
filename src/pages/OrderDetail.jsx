@@ -7,7 +7,7 @@ import { Link, useParams } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { autoReleaseDue } from "../lib/autoRelease";
 import { handoffComplete } from "../lib/handoff";
-import { fetchListing } from "../lib/listings";
+import { displaySellerLabel, fetchListing } from "../lib/listings";
 import { fetchEvidenceForOrderChecked } from "../lib/evidence";
 import {
   cancelOrder,
@@ -27,6 +27,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import RatingForm from "../components/RatingForm";
+import DealRoom from "../components/DealRoom";
 
 const HELD_STEPS = ["reserved", "paid", "held", "shipped", "delivered", "released"];
 // Meet-in-person held orders never ship: their status goes held ->
@@ -387,7 +388,7 @@ export default function OrderDetail() {
         ← Back to dashboard
       </Link>
       <div>
-        <h1 className="text-2xl font-bold">Order</h1>
+        <h1 className="text-2xl font-bold">Deal Room</h1>
         <p className="mt-1 text-sm text-neutral-500">
           Use this code as your bank-transfer reference.
         </p>
@@ -396,10 +397,12 @@ export default function OrderDetail() {
         </p>
       </div>
 
+      <DealRoom order={order} listing={listing} isBuyer={isBuyer} isSeller={isSeller} />
+
       <div className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
         <p className="font-semibold">{listing?.title || "Item"}</p>
         <p className="text-sm text-neutral-500">
-          Seller: {listing?.seller_label || "Student"} · {listing?.state || ""}
+          Seller: {displaySellerLabel(listing?.seller_label)} · {listing?.state || ""}
         </p>
         <p className="text-sm text-neutral-500">
           {isBuyer ? "You are the buyer." : isSeller ? "You are the seller." : isOwner ? "You are the PulseMarket team." : ""}
@@ -437,10 +440,11 @@ export default function OrderDetail() {
                 <dt>Service fee</dt>
                 <dd className="font-semibold">{formatMoney(order.service_fee, order.currency)}</dd>
               </div>
+              {Number(order.secure_fee) > 0 ? (
               <div className="flex justify-between">
                 <dt>Secure payment fee</dt>
                 <dd className="font-semibold">{formatMoney(order.secure_fee, order.currency)}</dd>
-              </div>
+              </div>) : null}
             </>
           )}
           <div className="flex justify-between">

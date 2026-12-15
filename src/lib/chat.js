@@ -311,7 +311,7 @@ export async function startConversation(listing) {
   // pm_validate_conversation_insert.)
   const { data: freshListing, error: listingError } = await supabase
     .from("listings")
-    .select("id, seller_id, title, price, seller_label, status")
+    .select("id, seller_id, title, price, seller_label, status, expires_at")
     .eq("id", listing.id)
     .maybeSingle();
   if (listingError || !freshListing) {
@@ -896,11 +896,17 @@ export async function sendOffer(conversationId, amount, { bargain = false } = {}
   let listingCurrency = "NGN";
   let asking = null;
   if (convForPrice?.listing_id) {
-    const { data: listingRow } = await supabase
+    const { data: listingRow, error: listingErr } = await supabase
       .from("listings")
-      .select("price, currency, status")
+      .select("price, currency, status, expires_at")
       .eq("id", convForPrice.listing_id)
       .maybeSingle();
+    // 2026-12-15: fail closed — a failed read used to skip the
+    // expiry/status check and the DB has no expires_at backstop.
+    if (listingErr || !listingRow) {
+      lastGateError = "Could not check this item — check your connection and try again.";
+      return dbError(lastGateError, "send offer");
+    }
     if (listingRow) {
       listingCurrency = listingRow.currency || "NGN";
       asking = Number(listingRow.price);
@@ -910,7 +916,7 @@ export async function sendOffer(conversationId, amount, { bargain = false } = {}
       // item. Refuse it here, in the same words as respondOffer's
       // refusal. A failed listing read fails open (the database is
       // the backstop).
-      if (listingRow.status && listingRow.status !== "active") {
+      if ((listingRow.status && listingRow.status !== "active") || isListingExpired(listingRow)) {
         lastGateError = "This item is no longer available — you cannot make an offer on it.";
         return dbError(lastGateError, "send offer");
       }
@@ -1097,13 +1103,23 @@ export async function respondOffer(messageId, decision) {
   let offerCurrency = "NGN";
   const convForOffer = await fetchConversation(msg.conversation_id);
   if (convForOffer?.listing_id) {
-    const { data: listingRow } = await supabase
+    const { data: listingRow, error: listingErr } = await supabase
       .from("listings")
-      .select("price, currency, status")
+      .select("price, currency, status, expires_at")
       .eq("id", convForOffer.listing_id)
       .maybeSingle();
+    if (decision === "accepted" && (listingErr || !listingRow)) {
+      lastGateError = "Could not check this item — check your connection and try again.";
+      dbError(lastGateError, "respond to offer");
+      return false;
+    }
     if (listingRow) {
       offerCurrency = listingRow.currency || "NGN";
+      if (decision === "accepted" && isListingExpired(listingRow)) {
+        lastGateError = "This item has expired — the seller needs to renew it first.";
+        dbError(lastGateError, "respond to offer");
+        return false;
+      }
       if (decision === "accepted") {
         const asking = Number(listingRow.price);
         if (Number.isFinite(asking) && asking > 0 && Number(msg.offer_amount) > asking) {
@@ -1318,7 +1334,7 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
   if (conv.listing_id) {
     const { data: listingRow, error: listingError } = await supabase
       .from("listings")
-      .select("status")
+      .select("status, expires_at")
       .eq("id", conv.listing_id)
       .maybeSingle();
     // Night deep check 2026-12-03: a deleted listing and a failed
@@ -1330,6 +1346,10 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
     }
     if (!listingRow) {
       lastGateError = "This item is no longer available — you cannot plan a meetup for it.";
+      return dbError(lastGateError, "schedule pickup");
+    }
+    if (isListingExpired(listingRow)) {
+      lastGateError = "This item has expired — you cannot plan a meetup for it.";
       return dbError(lastGateError, "schedule pickup");
     }
     if (listingRow.status && listingRow.status !== "active") {

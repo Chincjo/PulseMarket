@@ -58,7 +58,7 @@ export function reportToText(r) {
     `${d.ticket_id} · ${d.category} · ${d.status} · ${d.explanation} · ${when(d.created_at)}`);
   section("CONVERSATIONS", r.conversations, (c) =>
     `${c.listing_title} · buyer ${c.buyer_id} seller ${c.seller_id} · ${when(c.created_at)} · ${c.id}`);
-  section("MESSAGES (latest 500)", r.messages, (m) =>
+  section("MESSAGES (first 500 — report is capped, not complete)", r.messages, (m) =>
     `[${when(m.created_at)}] ${m.sender_id}: ${m.body || m.kind}`);
   out.push(line("Notifications count", r.notifications_count), "");
   section("BOOST PURCHASES", r.boost_purchases, (b) =>

@@ -93,10 +93,28 @@ export async function markExpiryEmailSent(id) {
   return true;
 }
 
+// 2026-12-15: newest-first find(active) picked a stacked FUTURE
+// plan and hid the current plan's boosts. Current = started,
+// unexpired, earliest expiry (same pick as the M72 RPC).
+export function currentPlan(rows) {
+  const now = Date.now();
+  return (rows || []).filter((p) => p.status === "active"
+    && (!p.starts_at || new Date(p.starts_at).getTime() <= now)
+    && (!p.expires_at || new Date(p.expires_at).getTime() > now))
+    .sort((a, b) => new Date(a.expires_at || 0) - new Date(b.expires_at || 0))[0] || null;
+}
+
 export function planBoostsLeft(plan) {
   if (!plan || plan.status !== "active") return 0;
-  if (plan.expires_at && new Date(plan.expires_at).getTime() <= Date.now()) return 0;
-  return Math.max(0, (plan.boosts_total || 0) - (plan.boosts_used || 0));
+  const now = Date.now();
+  const starts = plan.starts_at ? new Date(plan.starts_at).getTime() : 0;
+  if (starts > now) return 0; // stacked plan not started yet (M72)
+  if (plan.expires_at && new Date(plan.expires_at).getTime() <= now) return 0;
+  // M72: 1 included boost per month, not a lump pool — mirror the RPC
+  // so the UI never promises a boost the server will refuse.
+  const unlocked = Math.min(plan.boosts_total || 0,
+    Math.floor((now - starts) / (30.44 * 86400000)) + 1);
+  return Math.max(0, unlocked - (plan.boosts_used || 0));
 }
 
 async function requireOwner() {
@@ -171,5 +189,14 @@ export async function cancelPlanRequest(requestId) {
   await requireOwner();
   const { error } = await supabase.rpc("cancel_seller_plan", { p_request_id: requestId });
   if (error) throw new Error(error.message || "Could not cancel that plan request.");
+  return true;
+}
+
+// Cancel my own pending plan request (M72) — before this a
+// mistaken request blocked new ones until the team cancelled it.
+export async function cancelOwnPlanRequest() {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("cancel_own_plan_request");
+  if (error) throw new Error(notOn(error) ? "Cancelling a plan request is not switched on yet — message PulseMarket support and the team will cancel it for you." : error.message || "Could not cancel that plan request.");
   return true;
 }

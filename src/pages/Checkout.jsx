@@ -5,8 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
-import { feeBreakdown, feeLabels, formatMoney } from "../lib/fees";
-import { fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
+import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
+import { displaySellerLabel, fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
 import { isListingExpired } from "../lib/plans";
 import { fetchConversationForListingOrThrow } from "../lib/chat";
 import { universityState } from "../lib/data";
@@ -768,12 +768,15 @@ export default function Checkout() {
     );
   }
 
+  const normPlace = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
   const shipLabel =
-    buyerCountry && listingCountry && buyerCountry !== listingCountry
+    buyerCountry && listingCountry && normPlace(buyerCountry) !== normPlace(listingCountry)
       ? "Shipping outside your country"
-      : shipToState.trim() && listing.state && shipToState.trim().toLowerCase() === String(listing.state).trim().toLowerCase()
-        ? "Shipping within your state"
-        : "Shipping outside your state";
+      : !shipToState.trim()
+        ? "Shipping"
+        : listing.state && normPlace(shipToState) === normPlace(listing.state)
+          ? "Shipping within your state"
+          : "Shipping outside your state";
   const totalLabel =
     deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency);
   const optionCls = (on) =>
@@ -795,7 +798,7 @@ export default function Checkout() {
     <dl className="space-y-1 text-sm">
       <div className="flex justify-between"><dt>Item</dt><dd className="font-semibold">{formatMoney(fees.price, listingCurrency)}</dd></div>
       <div className="flex justify-between">
-        <dt>Service fee {paymentMethod === "cash" ? labels.cashNoFee : "(6%)"}</dt>
+        <dt>Service fee {paymentMethod === "cash" ? labels.cashNoFee : serviceFeeLabel(fees.price, listingCurrency)}</dt>
         <dd className="font-semibold">{formatMoney(fees.serviceFee, listingCurrency)}</dd>
       </div>
       {deliveryMethod === "shipping" ? (
@@ -843,7 +846,7 @@ export default function Checkout() {
             <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-3xl bg-neutral-200 text-5xl dark:bg-neutral-800">🛍</div>
           )}
           <p className="mt-4 text-lg font-bold">{listing.title}</p>
-          <p className="text-sm text-neutral-500">{listing.seller_label} ✓ · {listing.state} · {listing.condition}</p>
+          <p className="text-sm text-neutral-500">{displaySellerLabel(listing.seller_label)} ✓ · {listing.state} · {listing.condition}</p>
           {effectivePrice !== null && effectivePrice < listing.price ? (
             <p className="mt-1 text-sm text-neutral-500">Agreed price — listed at {formatMoney(listing.price, listingCurrency)}.</p>
           ) : null}
@@ -858,7 +861,7 @@ export default function Checkout() {
           <p className="mt-3 text-xs text-neutral-500">
             {paymentMethod === "cash"
               ? "Cash face-to-face deals have no fees — you pay the seller the item price when you meet."
-              : "The seller keeps the full item price. The 6% service fee is yours as the buyer."}
+              : fees.serviceFee === 0 ? "The seller keeps the full item price. Your free days waive the service fee on this order." : "The seller keeps the full item price. The 6% service fee is yours as the buyer."}
             {" "}Delivery and payment choice on the next step can change the total.
           </p>
         </section>
@@ -901,12 +904,9 @@ export default function Checkout() {
           <span className="float-right font-bold">{zone && !zone.teamConfirmed ? formatMoney(shippingFee, listingCurrency) : ""}</span>
           <span className="block text-xs font-normal text-neutral-500">Sent with {listingTransport || "transport to be agreed"}. Money held until you confirm.</span>
         </button>
-        {buyerCountry === listingCountry ? (
-          <button type="button" disabled className={optionCls(false)}>
-            🌍 Shipping outside your country
-            <span className="float-right font-bold">Soon</span>
-          </button>
-        ) : null}
+        {/* Morning deep check 2026-12-14: no dead "outside your
+            country — Soon" tile; buyer sees only the option that
+            fits their distance (Richard's rule). */}
         {paymentMethod === "cash" && !canMeet && (
           <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
             Cash is paid face to face, but this seller only ships — choose shipping above to buy this item.

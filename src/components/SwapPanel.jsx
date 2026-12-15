@@ -51,9 +51,15 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
     ? { shipped: offer.owner_shipped_at, received: offer.offerer_received_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.owner_received_at }
     : { shipped: offer.offerer_shipped_at, received: offer.owner_received_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.offerer_received_at };
   const bothReceived = offer.owner_received_at && offer.offerer_received_at;
-  async function step(patch, msg) {
+  const stepRef = useRef(false);
+  const [stepBusy, setStepBusy] = useState(false);
+  async function step(patch, msg, confirmMsg) {
+    if (stepRef.current) return;
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    stepRef.current = true; setStepBusy(true);
     try { await updateSwapExchange(offer.id, patch); onChange(msg); }
     catch (err) { onError(err?.message || "Could not update the swap."); }
+    finally { stepRef.current = false; setStepBusy(false); }
   }
   const mark = (done) => done ? "✓ " : "• ";
   return (
@@ -78,16 +84,16 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
       ) : (
         <div className="flex flex-wrap gap-2">
           {!mine.shipped && (
-            <PrimaryButton onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.")}>
+            <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.")}>
               I have shipped my item
             </PrimaryButton>
           )}
           {mine.shipped && !mine.otherReceived && (
-            <PrimaryButton onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.")}>
+            <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the other item and checked it? When both sides confirm, any held top-up is released. This cannot be undone.")}>
               I received the other item
             </PrimaryButton>
           )}
-          <GhostButton onClick={() => step({ exchange_status: "disputed" }, "Dispute opened. The team will step in.")}>
+          <GhostButton disabled={stepBusy} onClick={() => step({ exchange_status: "disputed" }, "Dispute opened. The team will step in.", "Open a dispute on this swap? The team will step in and any held top-up stays held until it is resolved.")}>
             Something is wrong
           </GhostButton>
         </div>
@@ -116,10 +122,14 @@ export default function SwapPanel({ listing, user, isOwner }) {
   const busyRef = useRef(false);
 
   const myEstimate = estimateSwapValue({ newPrice, condition, category, damage, currency });
-  const load = () => fetchSwapOffers(listing.id).then(async (rows) => {
-    if (await expireOverdueSwapOffers(rows)) return load();
-    setOffers(rows);
-  }).catch(() => {});
+  const load = async (retried = false) => {
+    try {
+      const rows = await fetchSwapOffers(listing.id);
+      // One reload after a real expiry flip, never a loop.
+      if (!retried && await expireOverdueSwapOffers(rows)) return load(true);
+      setOffers(rows);
+    } catch { /* keep last good list */ }
+  };
   useEffect(() => { if (user) load(); }, [listing.id, user?.id]); // eslint-disable-line
 
   async function send() {
@@ -128,7 +138,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
     if (type === "money" && (!/^\d+$/.test(money.trim()) || Number(money) <= 0)) {
       setError("Put the money you are offering (whole numbers only)."); return;
     }
-    if (topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) {
+    if (type === "item" && myEstimate > 0 && topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) { // hidden top-up must not block Send
       setError("Top-up must be whole numbers, or leave it empty."); return;
     }
     busyRef.current = true; setBusy(true); setError("");
@@ -146,7 +156,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
         title: type === "item" ? title.trim() : null,
         description: desc.trim() || null, photos,
         moneyAmount: type === "money" ? Number(money) : null,
-        topUpAmount: type === "item" ? Number(topUp) || 0 : 0,
+        topUpAmount: type === "item" && myEstimate > 0 ? Number(topUp) || 0 : 0,
         offerEstimate: type === "item" ? myEstimate : 0,
       });
       setDone("Your offer was sent — the owner has been notified. It expires in 48 hours if they do not respond.");
@@ -158,6 +168,10 @@ export default function SwapPanel({ listing, user, isOwner }) {
   }
 
   async function act(offer, status) {
+    if (busyRef.current) return;
+    if (status === "accepted" && !window.confirm(
+      `Accept this swap offer${offer.top_up_amount ? ` with ${formatMoney(offer.top_up_amount, currency)} top-up held by PulseMarket` : ""}? Your item is reserved for this swap.`)) return;
+    busyRef.current = true; setBusy(true); setError("");
     try {
       await setSwapOfferStatus(offer.id, status);
       setDone(status === "accepted"
@@ -165,6 +179,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
         : "Offer updated.");
       load();
     } catch (err) { setError(err?.message || "Could not update that offer."); }
+    finally { busyRef.current = false; setBusy(false); }
   }
 
   const selectCls = inputCls;
@@ -300,12 +315,12 @@ export default function SwapPanel({ listing, user, isOwner }) {
                 {isOwner && o.status === "pending" && !expired
                   && !offers.some((x) => x.status === "accepted") && (
                   <div className="mt-2 flex gap-2">
-                    <PrimaryButton onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
-                    <GhostButton onClick={() => act(o, "declined")}>Decline</GhostButton>
+                    <PrimaryButton disabled={busy} onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
+                    <GhostButton disabled={busy} onClick={() => act(o, "declined")}>Decline</GhostButton>
                   </div>
                 )}
                 {!isOwner && o.offerer_id === user?.id && o.status === "pending" && !expired && (
-                  <div className="mt-2"><GhostButton onClick={() => act(o, "withdrawn")}>Withdraw offer</GhostButton></div>
+                  <div className="mt-2"><GhostButton disabled={busy} onClick={() => act(o, "withdrawn")}>Withdraw offer</GhostButton></div>
                 )}
                 {o.status === "accepted" && (
                   <ExchangeSteps offer={o} isOwner={isOwner} currency={currency}

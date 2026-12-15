@@ -204,9 +204,6 @@ export async function setConfirmedShippingFee(orderId, fee, user) {
   if (!/^\d+$/.test(rawFee)) throw new Error("Enter a whole shipping fee over 0.");
   const n = Number(rawFee);
   if (n <= 0) throw new Error("Enter a shipping fee over 0.");
-  if (n > 100000) {
-    throw new Error("That shipping fee looks too high — check the amount and try again.");
-  }
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
@@ -216,13 +213,20 @@ export async function setConfirmedShippingFee(orderId, fee, user) {
   if (order.payment_method === "cash") {
     throw new Error("Cash orders are settled face to face — there is no shipping fee to confirm.");
   }
+  // Night check 2026-12-14: cap in the order's currency — a flat
+  // 100,000 blocked legit NGN carrier quotes over ₦100k forever.
+  const feeCap = (order.currency || "NGN") === "NGN" ? 2000000 : 100000;
+  if (n > feeCap) {
+    throw new Error("That shipping fee looks too high — check the amount and try again.");
+  }
   if (!["reserved", "paid"].includes(order.status)) {
     throw new Error("The shipping fee can only be set before the money is held — this order is already past that.");
   }
   if (order.frozen) {
     throw new Error("This order is frozen — a dispute is open. Resolve it first.");
   }
-  if (n === (order.shipping_fee || 0)) {
+  // n is the CARRIER fee; stored shipping_fee includes 5% handling.
+  if (n === (order.shipping_fee || 0) - (order.handling_fee || 0)) {
     throw new Error("That is already the shipping fee on this order.");
   }
   const { data, error } = await supabase.rpc("set_confirmed_shipping_fee", {
@@ -591,11 +595,10 @@ export async function createOrder({
         ? Math.min(serverAgreed, listing.price)
         : listing.price;
   } else if (agreedPrice !== null && agreedPrice !== undefined) {
-    const agreed = Number(agreedPrice);
-    if (!Number.isFinite(agreed) || agreed <= 0 || agreed > listing.price) {
-      throw new Error("The agreed price could not be checked — try again.");
-    }
-    price = agreed;
+    // Morning deep check 2026-12-14: a caller-supplied agreed
+    // price with no conversation behind it is not a bargain —
+    // refuse it (the DB guard M66 does too; fail plainly here).
+    throw new Error("The agreed price could not be checked — open the chat deal and try again.");
   } else {
     price = listing.price;
   }

@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
-import { isBoosted } from "../lib/listings";
+import { displaySellerLabel, isBoosted } from "../lib/listings";
 import { trustTier } from "../lib/ideas";
 import ShareButton from "./ShareButton";
+import { getSettings } from "../lib/store";
 
 export function BoostedBadge() {
   return (
@@ -22,11 +23,13 @@ export function BoostedBadge() {
 export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
   const ref = useRef(null);
   const [pop, setPop] = useState(0);
+  const lowData = getSettings().lowData === true;
+  const [showPhoto, setShowPhoto] = useState(!lowData);
   // 3D tilt follows finger/mouse (Richard, 2026-12-13). Device
   // orientation skipped: iOS needs a permission prompt for it.
   const tilt = (e) => {
     const el = ref.current; if (!el) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (lowData || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const r = el.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
     el.style.transform = `perspective(650px) rotateY(${x * 16}deg) rotateX(${-y * 16}deg) scale(1.03)`;
@@ -35,7 +38,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
   const country = listing.country || "Nigeria";
   const currency = listing.currency || "NGN";
   const desc = [
-    listing.seller_label ? `${listing.seller_label} ✓` : null,
+    listing.seller_label ? `${displaySellerLabel(listing.seller_label)} ✓` : null,
     listing.state || country,
     listing.condition,
   ]
@@ -47,13 +50,19 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
       className="fx-card relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white shadow-[0_10px_28px_rgb(0_0_0/0.10)] dark:border-neutral-800 dark:bg-neutral-950">
       <span className="fx-shine" aria-hidden="true" />
       <Link to={`/listing/${listing.id}`} className="pressable block">
-        {listing.photos?.[0] ? (
+        {listing.photos?.[0] && showPhoto ? (
           <img
             src={listing.photos[0]}
             alt={listing.title}
             className="fx-photo h-32 w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
+        ) : listing.photos?.[0] ? (
+          <button type="button" onClick={(e) => { e.preventDefault(); setShowPhoto(true); }}
+            className="flex h-32 w-full items-center justify-center bg-neutral-100 text-sm font-semibold text-brown dark:bg-neutral-900">
+            Low-Data: tap to load photo
+          </button>
         ) : (
           <div className="flex h-32 items-center justify-center bg-neutral-100 text-sm text-neutral-400 dark:bg-neutral-900">
             No photo yet

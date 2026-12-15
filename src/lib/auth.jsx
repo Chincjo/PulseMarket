@@ -97,7 +97,7 @@ export function AuthProvider({ children }) {
         // page mounts, and the link hash may already be cleaned.
         if (event === "PASSWORD_RECOVERY") {
           try {
-            sessionStorage.setItem("pm-recovery", String(Date.now()));
+            sessionStorage.setItem("pm-recovery", JSON.stringify({ at: Date.now(), uid: session?.user?.id || null }));
           } catch {
             // Storage unavailable — the hash check still applies.
           }
@@ -158,20 +158,26 @@ export function AuthProvider({ children }) {
   // clear local state when the sign-out actually succeeded; on
   // error throw so the caller shows it and the student stays
   // signed in (Profile's catch already renders the message).
-  async function signOut() {
+  async function signOut(scope) {
+    try {
     if (supabase) {
       // Night deep check 2026-12-09: sign-out had no timeout while
       // sign-in/sign-up do — a hung connection left the button
       // unsettled and the student signed in with no error or retry.
-      const { error } = await withTimeout(supabase.auth.signOut());
+      const { error } = await withTimeout(supabase.auth.signOut(scope ? { scope } : undefined));
       if (error) throw error;
     }
     // Milestone 22: the device verification copy must not survive
     // sign-out — on a shared phone the next signer would otherwise
     // inherit the previous student's record (see App.jsx).
-    saveVerification(null);
-    try { sessionStorage.removeItem("pm-recovery"); } catch { /* ignore */ }
     setUser(null);
+    } finally {
+      // Night check 2026-12-14: cleanup runs even if sign-out times
+      // out (the background sign-out may still land) — the device
+      // copy must not survive for the next signer on a shared phone.
+      saveVerification(null);
+      try { sessionStorage.removeItem("pm-recovery"); } catch { /* ignore */ }
+    }
   }
 
   return (

@@ -17,13 +17,14 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
-import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
+import { feeBreakdown, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
 import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, uploadListingPhotos } from "../lib/listings";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { smartFill } from "../lib/ideas";
+import { ListingCoach } from "../components/RioUpgrades";
 
 const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "Meet-up & safety"];
 
@@ -143,7 +144,6 @@ export default function Sell({ verification }) {
   // free days would otherwise see "$0 service fee" for a listing
   // whose buyer pays the standard fee). Pass false explicitly.
   const fees = feeBreakdown(price, "held", currency, { serviceFeeWaived: false });
-  const labels = feeLabels(currency);
 
   // -------------------------------------------------------------------------
   // Compulsory-field rules. missingFor(step) names exactly what is still
@@ -341,10 +341,13 @@ export default function Sell({ verification }) {
       photoUrls = photos.length
         ? await withTimeout(uploadListingPhotos(user.id, photos), 60000)
         : [];
-      const sellerLabel = (user.email || "Student").split("@")[0];
+      // Night check 2026-12-14: seller_label is public on every card —
+      // never derive it from the email (publishes the address prefix /
+      // phone-number emails). Verified first name, else neutral.
+      const sellerLabel = (verification?.fullName || "").trim().split(/\s+/)[0] || "Verified seller";
       const row = await createListingRow({
         seller_id: user.id,
-        seller_label: sellerLabel.charAt(0).toUpperCase() + sellerLabel.slice(1),
+        seller_label: sellerLabel,
         title: name.trim(),
         description: description.trim(),
         price: Math.max(0, Math.round(Number(price) || 0)),
@@ -420,6 +423,7 @@ export default function Sell({ verification }) {
         plan from ₦1,500 with boosts included.
       </Link>
       <h1 className="text-2xl font-bold">Sell an item</h1>
+      <ListingCoach name={name} category={category} condition={condition} price={price} newPrice={newPrice} photos={photos} description={description} delivery={delivery} />
       <div className="flex flex-wrap gap-1.5">
         {STEPS.map((s, i) => {
           // Milestone 25: step 3 is "Location", not "Campus", for
@@ -494,7 +498,6 @@ export default function Sell({ verification }) {
               <p className="font-bold">What the buyer pays</p>
               <p className="mt-1 flex justify-between"><span>Item price</span><span>{formatMoney(fees.price, currency)}</span></p>
               <p className="flex justify-between text-neutral-500"><span>Service fee {serviceFeeLabel(fees.price, currency, { serviceFeeWaived: false })}</span><span>{formatMoney(fees.serviceFee, currency)}</span></p>
-              <p className="flex justify-between text-neutral-500"><span>Secure payment fee {labels.secure}</span><span>{formatMoney(fees.secureFee, currency)}</span></p>
               <p className="mt-1 flex justify-between font-bold"><span>Buyer pays (held)</span><span>{formatMoney(fees.total, currency)}</span></p>
               <p className="mt-1 text-neutral-500">Shipping is charged on top at checkout when shipping is chosen — it is not part of this total.</p>
               <p className="mt-1 text-neutral-500">Cash face-to-face: no fees — buyer pays {formatMoney(fees.price, currency)}. You keep the full price either way.</p>
@@ -550,7 +553,7 @@ export default function Sell({ verification }) {
             {delivery === "meetup"
               ? "Face-to-face: the buyer scans your seller code at handoff before any money moves."
               : delivery === "shipping"
-                ? "Shipping: you send it with the transport you named above — a courier, a bus company or an airline. You get 50% of the shipping fee after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery."
+                ? "Shipping: you send it with the transport you named above — a courier, a bus company or an airline. You get 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery."
                 : "Choose one to continue."}
           </p>
         </div>
@@ -645,7 +648,7 @@ export default function Sell({ verification }) {
           ) : (
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">Shipping chosen</p>
-              <p className="mt-1 text-neutral-500">Shipping is added on top at checkout — the buyer pays it through the app, not to the transport. You get 50% of the shipping fee after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery.</p>
+              <p className="mt-1 text-neutral-500">Shipping is added on top at checkout — the buyer pays it through the app, not to the transport. You get 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery.</p>
             </div>
           )}
           {missingAll().length > 0 && (

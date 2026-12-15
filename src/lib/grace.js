@@ -134,6 +134,7 @@ export function getGraceCache() {
 export function clearGraceCache() {
   cachedRow = null;
   cachedForUserId = null;
+  refreshGen++; // 2026-12-15: a slow refresh must not reinstall after sign-out
 }
 
 // The two 24-hour clocks, in milliseconds. Both are 24 hours;
@@ -146,17 +147,25 @@ export const GRACE_WEEK_USE_MS = 24 * 60 * 60 * 1000;
 // to know whether the offer is still live. Same fail-soft rule
 // as the grace cache: a failed refresh leaves the last good copy.
 let cachedOfferRow = null;
+let offerGen = 0;
+let cachedOfferForUserId = null;
 
-export function setGraceOfferCache(row) {
+export function setGraceOfferCache(row, userId) {
   cachedOfferRow = row || null;
+  cachedOfferForUserId = userId || row?.user_id || null;
 }
 
-export function getGraceOfferCache() {
+export function getGraceOfferCache(userId) {
+  // Morning deep check 2026-12-14: never hand one signer's offer
+  // clock to the next signer on a shared phone.
+  if (userId && cachedOfferForUserId && userId !== cachedOfferForUserId) return null;
   return cachedOfferRow;
 }
 
 export function clearGraceOfferCache() {
   cachedOfferRow = null;
+  cachedOfferForUserId = null;
+  offerGen++; // 2026-12-15: same guard for the offer cache
 }
 
 // The offer clock: 24h from first appearance (offered_at, server
@@ -226,9 +235,12 @@ export async function fetchGraceOfferRow(userId) {
 
 export async function refreshGraceOfferCache(userId) {
   if (!userId) return null;
+  if (cachedOfferForUserId && cachedOfferForUserId !== userId) clearGraceOfferCache();
+  const gen = ++offerGen;
   const checked = await fetchGraceOfferRowChecked(userId);
-  if (checked.failed) return cachedOfferRow;
-  setGraceOfferCache(checked.row);
+  if (gen !== offerGen) return getGraceOfferCache(userId);
+  if (checked.failed) return getGraceOfferCache(userId);
+  setGraceOfferCache(checked.row, userId);
   return checked.row;
 }
 
@@ -312,7 +324,7 @@ export function isGraceActive(row, nowMs = Date.now()) {
 // no window yet (week box before the qualifying order), or the
 // window has ended.
 export function graceFeeWaived() {
-  if (cachedRow && cachedForUserId && cachedRow.user_id !== cachedForUserId) return false;
+  if (!cachedForUserId || (cachedRow && cachedRow.user_id !== cachedForUserId)) return false; // null owner = fail closed
   return isGraceActive(cachedRow);
 }
 
@@ -344,10 +356,15 @@ export async function fetchGraceRow(userId) {
 // (or null). Never throws; a failed refresh leaves the cache as
 // it was, so a network blip cannot invent or erase a grace
 // window mid-session.
+let refreshGen = 0;
 export async function refreshGraceCache(userId) {
   if (!userId) return null;
   if (cachedForUserId && cachedForUserId !== userId) clearGraceCache();
+  const gen = ++refreshGen;
   const checked = await fetchGraceRowChecked(userId);
+  // Night check 2026-12-14: a slow refresh for the previous signer
+  // must not reinstall their row after a newer refresh ran.
+  if (gen !== refreshGen) return cachedForUserId === userId ? cachedRow : null;
   if (checked.failed) return cachedForUserId === userId ? cachedRow : null;
   setGraceCache(checked.row, userId);
   return checked.row;

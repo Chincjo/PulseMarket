@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
-import { PLANS, fetchMyPlans, planBoostsLeft, requestPlan } from "../lib/plans";
+import { PLANS, cancelOwnPlanRequest, currentPlan, fetchMyPlans, planBoostsLeft, requestPlan } from "../lib/plans";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 
@@ -22,22 +22,34 @@ export default function Plans() {
   const [notOn, setNotOn] = useState(false);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const busyRef = useRef(false);
 
   async function reload() {
-    if (!user) return;
-    const res = await fetchMyPlans(user.id);
-    setPlans(res.rows);
-    setNotOn(res.notOn);
-    setLoading(false);
+    if (!user) { setLoading(false); return; }
+    try {
+      const res = await fetchMyPlans(user.id);
+      setPlans(res.rows);
+      setNotOn(res.notOn);
+      // 2026-12-15: a failed load must keep Choose disabled (a
+      // pending/active plan may exist server-side), and a good
+      // reload clears the old error.
+      if (res.error && !res.notOn) { setLoadFailed(true); setError("Could not load your plan — check your connection and refresh before choosing again."); }
+      else { setLoadFailed(false); setError(""); }
+    } catch {
+      setLoadFailed(true);
+      setError("Could not load your plan — check your connection and refresh before choosing again.");
+    } finally { setLoading(false); }
   }
   useEffect(() => { reload(); /* eslint-disable-next-line */ }, [user]);
 
-  const active = plans.find((p) => p.status === "active" && new Date(p.expires_at) > new Date());
+  const active = currentPlan(plans);
   const pending = plans.find((p) => p.status === "pending_payment");
 
   async function choose(plan) {
+    if (!user) { setError("Sign in first — plans belong to your seller account."); return; }
+    if (active && !window.confirm("You already have an active plan. This new plan starts after it ends — it does not replace it. Continue?")) return;
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(plan.months);
@@ -90,7 +102,8 @@ export default function Plans() {
           </p>
           <p className="mt-1">Use a boost from My listings — tap “Use plan boost” on any live item.</p>
         </div>
-      ) : pending ? (
+      ) : null}
+      {!loading && pending ? (
         <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
           <p className="font-bold">Plan waiting for payment confirmation</p>
           <p className="mt-1 text-neutral-500">
@@ -98,6 +111,13 @@ export default function Plans() {
             {formatMoney(pending.amount, "NGN")}. Pay into the PulseMarket account;
             the team switches it on once the payment arrives.
           </p>
+          <GhostButton className="mt-2" disabled={busy !== null} onClick={async () => {
+            if (busyRef.current || !window.confirm("Cancel this plan request?")) return;
+            busyRef.current = true; setBusy("cancel");
+            try { await cancelOwnPlanRequest(); setNotice("Plan request cancelled."); await reload(); }
+            catch (err) { setError(err?.message || "Could not cancel that plan request."); }
+            finally { busyRef.current = false; setBusy(null); }
+          }}>Cancel request</GhostButton>
         </div>
       ) : null}
 
@@ -115,7 +135,7 @@ export default function Plans() {
                 (1/month, ₦500 value each) · team posting help
               </p>
             </div>
-            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={busy !== null || !!pending}>
+            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={!user || busy !== null || !!pending || loadFailed || (loading && !!user)}>
               Choose
             </PrimaryButton>
           </div>

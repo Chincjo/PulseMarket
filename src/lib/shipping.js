@@ -327,6 +327,11 @@ async function serverPinLive(orderId) {
   const { error } = await supabase.rpc("get_delivery_pin", {
     p_order_id: orderId,
   });
+  // 2026-12-15: a network error is NOT proof the server PIN is
+  // live — shipping proof on that guess stored the sentinel.
+  if (error && !isMissingRpc(error) && !/buyer|only|refused|permission/i.test(error.message || "")) {
+    throw new Error("Could not check the delivery PIN — check your connection and try again.");
+  }
   return !isMissingRpc(error);
 }
 
@@ -379,9 +384,12 @@ export async function assertRealPhoto(blob, label) {
     head[9] === 0x45 &&
     head[10] === 0x42 &&
     head[11] === 0x50;
-  // HEIC / HEIF (iPhone photos): bytes 4-7 are the "ftyp" box marker.
+  // HEIC / HEIF (iPhone photos): ftyp marker + HEIC brand (bytes
+  // 8-11). Marker alone accepted MP4 video as a "photo".
+  const brand = String.fromCharCode(head[8] || 0, head[9] || 0, head[10] || 0, head[11] || 0);
   const isHeic =
-    head[4] === 0x66 && head[5] === 0x74 && head[6] === 0x79 && head[7] === 0x70;
+    head[4] === 0x66 && head[5] === 0x74 && head[6] === 0x79 && head[7] === 0x70
+    && ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "mif2", "msf1"].includes(brand);
   if (!isJpeg && !isPng && !isGif && !isWebp && !isHeic) {
     throw new Error(
       `That ${label} file does not look like a photo — take it again with the camera instead of uploading another kind of file.`
@@ -682,7 +690,7 @@ export async function submitShippingProof(
           },
         ]);
         advanceReleased = true;
-        reason = `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+        reason = `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
       } catch (err) {
         if (err?.code === "23505") {
           // Another device paid the advance a moment ago — but a
@@ -704,7 +712,7 @@ export async function submitShippingProof(
           }
           if (!advancePending && rechecked) {
             advanceReleased = true;
-            reason = `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+            reason = `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
           } else if (!advancePending) {
             advancePending = true;
             reason =
@@ -853,7 +861,7 @@ export async function retryShippingAdvance(orderId) {
   return {
     order: withoutDeliveryPin((await readOrder(orderId)) || order),
     advanceReleased: true,
-    reason: `Proof complete — 50% of the shipping fee (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
+    reason: `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
   };
 }
 

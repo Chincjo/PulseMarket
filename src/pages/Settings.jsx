@@ -249,9 +249,10 @@ export default function Settings({ applyAppearance }) {
   }
 
   const toggle = (id) => () => setOpen(open === id ? "" : id);
-  const verification = getVerification();
+  const stored = getVerification();
+  const verification = stored && user && stored.userId === user.id ? stored : null;
   const approved = verification?.status === "approved";
-  const name = verification?.fullName || user?.email?.split("@")[0] || "Guest";
+  const name = user?.email?.split("@")[0] || "Guest";
   const place =
     (verification?.university && universityState(verification.university)) ||
     verification?.country ||
@@ -299,6 +300,16 @@ export default function Settings({ applyAppearance }) {
             ))}
           </div>
           <p className="text-sm text-neutral-500">Light is white, Dark is black, System follows your phone.</p>
+        </Row>
+
+        <Row icon="theme" title="Low-Data Mode" desc="Weak network · photos on tap"
+          open={open === "lowdata"} onToggle={toggle("lowdata")}>
+          <label className="flex items-center justify-between text-sm">
+            <span>Save data: listing photos load only when tapped, heavy effects off.</span>
+            <input type="checkbox" checked={settings.lowData === true}
+              onChange={() => update({ lowData: settings.lowData !== true })}
+              className="h-5 w-5 accent-[#7d5027]" />
+          </label>
         </Row>
 
         <Row icon="bell" title="Notifications" desc="Messages · Orders · Offers"

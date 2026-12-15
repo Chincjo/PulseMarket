@@ -5,13 +5,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { SHIPPING_ZONES, ngnRateFor, universityState } from "../lib/data";
-import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
+import { feeBreakdown, formatMoney, serviceFeeLabel } from "../lib/fees";
 import {
   BOOST_TIERS,
   boostListing,
   bumpViews,
   deleteListing,
   duplicateListing,
+  displaySellerLabel,
   fetchListingChecked,
   fetchOpenOrderCount,
   fetchVerificationRowChecked,
@@ -30,10 +31,12 @@ import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
 import { fetchSaveCount, fetchSellerSales, notifyPriceDrop, trustTier } from "../lib/ideas";
 import ShareButton from "../components/ShareButton";
+import ListingComments from "../components/ListingComments";
+import { PriceTruthMeter, ShopPoster } from "../components/RioUpgrades";
 import { useAuth } from "../lib/auth";
 import {
   expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft,
-  planBoostsLeft, redeemPlanBoost, renewListing,
+  currentPlan, planBoostsLeft, redeemPlanBoost, renewListing,
 } from "../lib/plans";
 
 export default function ListingDetail() {
@@ -328,14 +331,16 @@ export default function ListingDetail() {
   useEffect(() => {
     if (!user || !listing || listing.seller_id !== user.id) return;
     fetchMyPlans(user.id).then(({ rows }) =>
-      setMyPlan((rows || []).find(
-        (pl) => pl.status === "active" && new Date(pl.expires_at) > new Date()) || null)
+      setMyPlan(currentPlan(rows))
     ).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, listing?.id]);
 
+  const lifeRef = useRef(false);
   async function doLife(kind) {
-    if (lifeBusy) return;
+    if (lifeBusy || lifeRef.current) return;
+    if (kind === "plan-boost" && !window.confirm("Use one included plan boost on this listing for 7 days?")) return;
+    lifeRef.current = true;
     setLifeBusy(true); setError("");
     try {
       if (kind === "renew") {
@@ -350,7 +355,7 @@ export default function ListingDetail() {
       }
     } catch (err) {
       setError(err?.message || "Could not do that. Try again.");
-    } finally { setLifeBusy(false); }
+    } finally { setLifeBusy(false); lifeRef.current = false; }
   }
 
   async function doBoost(amount) {
@@ -547,8 +552,10 @@ export default function ListingDetail() {
   // static rate the fee breakdown uses); the "Far state" range
   // converts both ends.
   const shippingEstimate = SHIPPING_ZONES.map((z) => {
+    // Morning deep check 2026-12-14: include the 5% handling
+    // checkout charges, so the estimate never understates it.
     const fmt = (n) =>
-      formatMoney(Math.max(1, Math.round(n / ngnRateFor(listingCurrency))), listingCurrency);
+      formatMoney(Math.max(1, Math.round((n + Math.round(n * 0.05)) / ngnRateFor(listingCurrency))), listingCurrency);
     if (typeof z.fee === "number") return `${z.label} ${fmt(z.fee)}`;
     const [lo, hi] = String(z.fee)
       .split("–")
@@ -559,7 +566,6 @@ export default function ListingDetail() {
     return `${z.label} ${z.fee}`;
   }).join(" · ");
   const listingCountry = listing.country || "Nigeria";
-  const labels = feeLabels(listingCurrency);
   const cash = feeBreakdown(listing.price, "cash", listingCurrency);
   // (M56) pages L2: the held box used to read the VIEWER's grace —
   // a seller viewing their own listing (or any viewer with free
@@ -635,10 +641,10 @@ export default function ListingDetail() {
       {/* Seller card */}
       <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
         <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brown text-base font-bold text-white">
-          {(listing.seller_label || "S")[0].toUpperCase()}
+          {displaySellerLabel(listing.seller_label)[0].toUpperCase()}
         </div>
         <div className="flex-1">
-          <p className="font-bold">{listing.seller_label}</p>
+          <p className="font-bold">{displaySellerLabel(listing.seller_label)}</p>
           <p className="text-sm text-neutral-500">
             {listing.university ? `${listing.university} · ` : ""}
             {listing.state} · {listingCountry}
@@ -679,15 +685,17 @@ export default function ListingDetail() {
           <p className="mt-1">
             Ships with {listing.courier || "transport"} —{" "}
             {listing.ships_to === "nationwide"
-              ? "anywhere in the world"
+              ? (listing.country && listing.country !== "Nigeria" ? "anywhere in the world" : "anywhere in Nigeria")
               : `within ${listing.state} only`}
           </p>
         ) : null}
-        <p className="mt-2 text-neutral-500">
-          Rough shipping estimate: {shippingEstimate}. The real price
-          depends on weight and distance — the team confirms the exact
-          shipping before you pay.
-        </p>
+        {ships ? (
+          <p className="mt-2 text-neutral-500">
+            Rough shipping estimate (including 5% handling): {shippingEstimate}. The real price
+            depends on weight and distance — the team confirms the exact
+            shipping before you pay.
+          </p>
+        ) : null}
       </div>
 
       {/* What the buyer pays — calculated automatically from the price.
@@ -714,10 +722,6 @@ export default function ListingDetail() {
             {serviceFeeLabel(listing.price, listingCurrency, { serviceFeeWaived: false })}
           </span>
           <span>{formatMoney(held.serviceFee, listingCurrency)}</span>
-        </p>
-        <p className="flex justify-between text-neutral-500">
-          <span>Secure payment fee {labels.secure}</span>
-          <span>{formatMoney(held.secureFee, listingCurrency)}</span>
         </p>
         <p className="mt-1 flex justify-between font-bold">
           <span>Pay through the app {ships ? "(held, before shipping)" : "(held)"}</span>
@@ -976,6 +980,10 @@ export default function ListingDetail() {
           )}
         </div>
       ) : null}
+
+      <PriceTruthMeter listing={listing} />
+      {isOwner ? <ShopPoster listing={listing} /> : null}
+      <ListingComments listing={listing} user={user} />
     </div>
   );
 }

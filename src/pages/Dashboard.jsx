@@ -19,8 +19,9 @@ import {
 } from "../lib/listings";
 import { useAuth } from "../lib/auth";
 import { fetchSaveCounts, notifyPriceDrop } from "../lib/ideas";
+import { SellerRadar } from "../components/RioUpgrades";
 import {
-  expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
+  currentPlan, expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
   redeemPlanBoost, renewListing,
 } from "../lib/plans";
 
@@ -120,8 +121,7 @@ export default function Dashboard() {
         fetchMyPlans(user.id).catch(() => ({ rows: [] })),
       ]);
       if (mounted.current) {
-        setMyPlan((plansRes.rows || []).find(
-          (pl) => pl.status === "active" && new Date(pl.expires_at) > new Date()) || null);
+        setMyPlan(currentPlan(plansRes.rows));
       }
       if (mounted.current) {
         if (listingsRes.failed || ordersRes.failed) {
@@ -340,6 +340,10 @@ export default function Dashboard() {
   // or spend an included plan boost. Same busy guard as above.
   async function lifeAction(listing, kind) {
     if (busyRef.current) return;
+    // Morning deep check 2026-12-14: spending money/credit needs
+    // a confirm — one accidental tap used to do it.
+    if (kind === "plan-boost" && !window.confirm(`Use one included plan boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
+    if (kind === "boost" && !window.confirm(`Boost "${listing.title}" for ₦500 (7 days)? You pay into the PulseMarket account and the team starts it after confirming payment.`)) return;
     busyRef.current = listing.id;
     setBusyId(listing.id);
     setError(""); setPlanNotice("");
@@ -356,7 +360,12 @@ export default function Dashboard() {
       }
       await reload();
     } catch (err) {
-      setError(err?.message || "Could not do that. Try again.");
+      // 2026-12-15: a timeout may still have landed server-side —
+      // reload before the button can spend again, and say so.
+      if (/timed out|timeout/i.test(err?.message || "")) {
+        setError("Network timed out — it may have gone through. Check the listing below before tapping again.");
+        await reload().catch(() => {});
+      } else setError(err?.message || "Could not do that. Try again.");
     } finally {
       busyRef.current = null;
       setBusyId(null);
@@ -390,6 +399,7 @@ export default function Dashboard() {
           <p className="mt-1 text-xs text-neutral-500">Active value</p>
         </div>
       </div>
+      <SellerRadar listings={listings} orders={orders} saveCounts={saveCounts} userId={user?.id} />
       <Link
         to="/plans"
         className="flex min-h-14 items-center justify-between gap-3 rounded-[18px] border border-brown bg-brown-soft p-[18px] dark:bg-[#2a1c0e]"

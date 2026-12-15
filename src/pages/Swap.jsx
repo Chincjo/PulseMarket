@@ -132,10 +132,10 @@ export default function Swap({ verification }) {
       await assertSellerClearOfDebt(user.id);
       const photoUrls = await uploadListingPhotos(user.id, photos);
       const videoUrl = video ? await uploadSwapVideo(user.id, video) : null;
-      const label = (user.email || "Student").split("@")[0];
+      const label = (verification?.fullName || "").trim().split(/\s+/)[0] || "Verified seller";
       const row = await createListingRow({
         seller_id: user.id,
-        seller_label: label.charAt(0).toUpperCase() + label.slice(1),
+        seller_label: label,
         title: name.trim(),
         description: description.trim(),
         price: Math.round(Number(price)),
@@ -177,7 +177,7 @@ export default function Swap({ verification }) {
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <PrimaryButton onClick={() => navigate(`/listing/${published.id}`)}>View your swap item</PrimaryButton>
-          <GhostButton onClick={() => setPublished(null)}>Post another</GhostButton>
+          <GhostButton onClick={() => { setPublished(null); setName(""); setCondition(""); setCategory(""); setDamage(""); setNewPrice(""); setWants(""); setDescription(""); setPhotos([]); setVideo(null); setDelivery(""); setCourier(""); setShipsTo(""); setSpot(""); setPrice(""); setError(""); }}>Post another</GhostButton>
         </div>
       </div>
     );

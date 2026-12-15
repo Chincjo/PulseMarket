@@ -173,8 +173,12 @@ export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", 
       teamConfirmed: true,
     };
   }
-  const buyerC = buyerCountry || "Nigeria";
-  const sellerC = sellerCountry || "Nigeria";
+  // Morning deep check 2026-12-14: normalise like the server
+  // (M71) — "nigeria" vs "Nigeria" priced international ₦0 in the
+  // app while the server derived the domestic fee and refused.
+  const normCountry = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const buyerC = normCountry(buyerCountry) || "nigeria";
+  const sellerC = normCountry(sellerCountry) || "nigeria";
   if (buyerC !== sellerC) {
     return {
       key: "international",

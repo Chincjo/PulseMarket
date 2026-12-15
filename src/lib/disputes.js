@@ -343,6 +343,19 @@ export async function fileDispute(orderId, { category, explanation, email, agree
     throw existingError;
   }
   if (existing && existing.length > 0) {
+    // Morning deep check 2026-12-14: if the first filing's freeze
+    // failed, a retry must re-attempt it, not just refuse.
+    if (!order.frozen) {
+      const { data: frozenRow } = await supabase.from("orders")
+        .update({ frozen: true, updated_at: new Date().toISOString() })
+        .eq("id", orderId).select("id, frozen").maybeSingle()
+        .then((r) => r, () => ({ data: null }));
+      if (!frozenRow?.frozen) {
+        throw new Error(
+          `This order already has a report under review — ${existing[0].ticket_id} — but the money could not be frozen just now. Tell the PulseMarket team urgently with that ticket number.`
+        );
+      }
+    }
     throw new Error(
       `This order already has a report under review — ${existing[0].ticket_id}.`
     );

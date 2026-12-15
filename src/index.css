@@ -214,3 +214,7 @@ button:disabled{cursor:not-allowed}
   .fx-card,.fx-shine,.fx-pop,.fx-float,.fx-bubble,.fx-page,.fx-skeleton{animation:none!important}
   .fx-shine{display:none}
 }
+
+/* Low-Data Mode: no heavy motion/shine; listing photos load on tap. */
+.low-data .fx-card,.low-data .fx-page,.low-data .fx-bubble{animation:none!important}
+.low-data .fx-shine{display:none}

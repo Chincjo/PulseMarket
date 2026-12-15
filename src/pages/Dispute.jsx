@@ -119,6 +119,7 @@ export default function Dispute() {
   const [clipNotice, setClipNotice] = useState("");
   const previewRef = useRef(null);
   const recorderRef = useRef(null);
+  const cancelRecRef = useRef(false); // 2026-12-15
   // Night deep check 2026-12-01: synchronous in-flight guard for
   // startRecording / uploadClip / handleSubmit below — the `recording`,
   // `clipBusy` and `submitting` states only disable the buttons
@@ -128,6 +129,7 @@ export default function Dispute() {
 
   useEffect(() => {
     return () => {
+      cancelRecRef.current = true;
       recorderRef.current?.stop?.();
       if (clipUrl) URL.revokeObjectURL(clipUrl);
     };
@@ -229,8 +231,17 @@ export default function Dispute() {
     setClipNotice("");
     resetClip();
     setSeconds(0);
+    cancelRecRef.current = false;
     setRecording(true);
-    const sessionId = await startEvidenceSession(orderId, "dispute");
+    let sessionId = null;
+    try { sessionId = await startEvidenceSession(orderId, "dispute"); }
+    catch { sessionId = null; }
+    if (cancelRecRef.current) { setRecording(false); busyRef.current = ""; return; }
+    if (!sessionId) {
+      setRecording(false); busyRef.current = "";
+      setClipError("Could not start a verified recording session — check your connection and tap Record again. (Recording without it would not get the verified tick.)");
+      return;
+    }
     const rec = recordVideo({
       maxSeconds: DISPUTE_RULE.maxSeconds,
       onData: (stream) => {
@@ -741,7 +752,7 @@ export default function Dispute() {
                   Recording stops automatically at {DISPUTE_RULE.maxSeconds}s. Show the problem clearly.
                 </p>
                 <div className="mt-2 text-center">
-                  <GhostButton type="button" onClick={() => recorderRef.current?.stop?.()}>
+                  <GhostButton type="button" onClick={() => { cancelRecRef.current = true; recorderRef.current?.stop?.(); }}>
                     Stop recording
                   </GhostButton>
                 </div>

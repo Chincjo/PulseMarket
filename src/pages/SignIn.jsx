@@ -36,7 +36,7 @@ function friendlyError(err) {
 }
 
 export default function SignIn() {
-  const { configured, signInEmail, signInGoogle, user } = useAuth();
+  const { configured, signInEmail, signInGoogle, signOut, user } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -88,14 +88,20 @@ export default function SignIn() {
     // sign-in form. Recovery is detected by the PASSWORD_RECOVERY
     // event above (fired once the client exchanges the code) or by
     // an explicit type=recovery on the link itself.
-    const recoveryAt = Number(sessionStorage.getItem("pm-recovery") || 0);
-    if (recoveryAt && Date.now() - recoveryAt < 15 * 60 * 1000) {
-      setRecoveryMode(true);
-    }
+    // Morning deep check 2026-12-14: the flag is bound to the
+    // recovery user — a bare timestamp let a different signed-in
+    // user on this phone open the set-new-password form.
+    try {
+      const rec = JSON.parse(sessionStorage.getItem("pm-recovery") || "null");
+      if (rec?.at && rec.at <= Date.now() && Date.now() - rec.at < 15 * 60 * 1000
+          && rec.uid && user?.id === rec.uid) {
+        setRecoveryMode(true);
+      }
+    } catch { /* malformed flag: no recovery mode */ }
     return () => {
       subscription?.unsubscribe();
     };
-  }, []);
+  }, [user?.id]); // eslint-disable-line
 
   async function saveNewPassword(e) {
     e.preventDefault();
@@ -156,11 +162,10 @@ export default function SignIn() {
       setError("Student accounts are being switched on — please check back shortly.");
       return;
     }
-    // Morning deep check 2026-12-02: the state flag above only
-    // flips AFTER a re-render, so a same-tick double-tap passed the
-    // guard twice (submitVerification once generated TWO invite
-    // codes). The synchronous ref flips in the same tick.
-    if (TURNSTILE_SITE_KEY && !captchaToken) { setError("Please confirm you are human first."); return; }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError("Please confirm you are human first.");
+      return;
+    }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setResetBusy(true);
@@ -203,7 +208,10 @@ export default function SignIn() {
       setError("Enter your password.");
       return;
     }
-    if (TURNSTILE_SITE_KEY && !captchaToken) { setError("Please confirm you are human first."); return; }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError("Please confirm you are human first.");
+      return;
+    }
     // Morning deep check 2026-12-02: the state flag above only
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
@@ -328,7 +336,18 @@ export default function SignIn() {
           ) : null}
         </div>
 
-        <GhostButton className="w-full" onClick={() => { sessionStorage.removeItem("pm-recovery"); if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search); setRecoveryMode(false); }}>
+        <GhostButton className="w-full" onClick={async () => {
+          // 2026-12-15 HIGH: exit recovery only AFTER the recovery
+          // session is really signed out (local scope, timed, error
+          // shown) — offline failure used to leave the account
+          // signed in for the next person on a shared phone.
+          try {
+            await signOut("local");
+            sessionStorage.removeItem("pm-recovery");
+            if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
+            setRecoveryMode(false);
+          } catch { setError("Could not sign out of the reset session — check your connection and try again. Do not hand this phone to anyone yet."); }
+        }}>
           Back to sign in
         </GhostButton>
       </div>

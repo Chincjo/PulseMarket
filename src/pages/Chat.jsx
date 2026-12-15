@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchConversationsChecked, fetchParticipantsVerified } from "../lib/chat";
-import { agreedPriceLive } from "../lib/listings";
+import { agreedPriceLive, displaySellerLabel } from "../lib/listings";
 import { formatMoney } from "../lib/fees";
 
 // Design 3 (Richard, 2026-12-13): WhatsApp-style stamp —
@@ -354,7 +354,7 @@ export default function Chat({ verification }) {
               <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {shown.map((c) => {
                   const isBuyer = c.buyer_id === user?.id;
-                  const other = isBuyer ? c.seller_label || "Seller" : "Buyer";
+                  const other = isBuyer ? displaySellerLabel(c.seller_label) : "Buyer";
                   const lapsed = isBuyer
                     ? unverifiedSellerIds[c.seller_id]
                     : unverifiedBuyerIds[c.buyer_id];

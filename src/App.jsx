@@ -63,6 +63,7 @@ function applyAppearance(s) {
   // Theme=Light, so Light appeared broken. Theme alone decides now.
   const dark = s.theme === "dark" || (s.theme !== "light" && prefersDark);
   root.classList.toggle("dark", dark);
+  root.classList.toggle("low-data", s.lowData === true);
   root.style.colorScheme = dark ? "dark" : "light";
   // Night deep check 2026-12-09: theme-color was hard-coded dark
   // in index.html, so in light mode the browser chrome stayed

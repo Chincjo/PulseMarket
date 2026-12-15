@@ -36,12 +36,15 @@ export function deleteDraft(id) {
 
 // App settings: appearance + notification toggles.
 export function getSettings() {
-  return load("pm-settings", {
+  const defaults = {
     theme: "system", // system | light | dark
     background: "system", // system | white | black | brown
     notifications: { priceDrops: true, checkpoints: true, disputes: true, ratings: true },
     verifiedOnlyChat: false,
-  });
+    lowData: false,
+  };
+  const saved = load("pm-settings", {});
+  return { ...defaults, ...saved, notifications: { ...defaults.notifications, ...(saved.notifications || {}) } };
 }
 export function saveSettings(s) {
   save("pm-settings", s);

@@ -76,14 +76,9 @@ export function formatNaira(n) {
 // Milestone 25: the labels are currency-aware — same strings with
 // the right symbol, built from the currency's own flat / threshold /
 // cap / secure-flat amounts.
-export function feeLabels(currency = "NGN") {
-  const R = ngnRateFor(currency);
-  const cap = Math.max(1, Math.ceil(2000 / R));
-  const flat = Math.min(cap, Math.max(2, Math.round(150 / R))); // Night 2026-12-12: label must match clamped charge (KWD-class)
-  const threshold = Math.max(1, Math.round(5000 / R));
-  const sym = currencySymbol(currency);
+export function feeLabels() {
   return {
-    serviceFlat: `(flat ${sym}${flat.toLocaleString("en-NG")} under ${sym}${threshold.toLocaleString("en-NG")})`,
+    serviceFlat: "(6%)", // flat/threshold retired 2026-12-13; kept for label shape
     servicePercent: `(6%)`,
     secure: `(included in the 6%)`,
     cashNoFee: "(cash — no fee)",

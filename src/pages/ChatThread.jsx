@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
+import { ScamShield } from "../components/RioUpgrades";
 import { useAuth } from "../lib/auth";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
 import { formatMoney } from "../lib/fees";
@@ -955,7 +956,7 @@ export default function ChatThread({ verification }) {
               app payment adds fees on top — a buyer could read the
               agreed price as the total they pay. Name it plainly. */}
           <p className="mt-1 text-brown-dark/80">
-            Paying through the app adds the service fee and the small payment fee on top of this price.
+            Paying through the app adds the 6% service fee (plus shipping if it is shipped) on top of this price.
           </p>
           {agreedTermsDrifted(conversation.agreed_terms, listingDeal) ? (
             <p className="mt-1 text-brown-dark/80">
@@ -1221,6 +1222,7 @@ export default function ChatThread({ verification }) {
         </button>
       </div>
 
+      <ScamShield text={draft} />
       <form onSubmit={handleSend} className="flex items-center gap-2.5">
         <input
           className="min-h-12 flex-1 rounded-full border border-neutral-300 bg-white px-5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
@@ -1283,7 +1285,7 @@ export default function ChatThread({ verification }) {
             {bargainMode ? (
               <p className="w-full text-sm text-neutral-500">
                 The other person confirms it first — the price only locks after they confirm. Checkout
-                then adds the service fee and the secure fee on top of it.
+                then adds the 6% service fee on top of it.
               </p>
             ) : null}
           </form>
