@@ -49,12 +49,31 @@ import { AuthProvider, useAuth } from "./lib/auth";
 import { isOwnerEmail } from "./lib/payments";
 
 const TABS = [
-  { to: "/", label: "Home", icon: "⌂" },
-  { to: "/search", label: "Search", icon: "⌕" },
-  { to: "/sell", label: "Sell", icon: "+" },
-  { to: "/chat", label: "Chat", icon: "✉" },
-  { to: "/profile", label: "Profile", icon: "○" },
+  { to: "/", label: "Home", icon: "home" },
+  { to: "/search", label: "Search", icon: "search" },
+  { to: "/sell", label: "Sell", icon: "plus" },
+  { to: "/chat", label: "Chat", icon: "chat" },
+  { to: "/profile", label: "Profile", icon: "profile" },
 ];
+
+const ICON_PATHS = {
+  bell: <><path d="M18 16v-5a6 6 0 1 0-12 0v5l-1.7 2.6a.8.8 0 0 0 .7 1.2h14a.8.8 0 0 0 .7-1.2L18 16Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
+  settings: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" /></>,
+  home: <><path d="m4 11 8-7 8 7" /><path d="M6.5 9.5V20h11V9.5" /><path d="M10 20v-5h4v5" /></>,
+  search: <><circle cx="10.8" cy="10.8" r="6.3" /><path d="m15.5 15.5 4.7 4.7" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  chat: <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5Z" />,
+  up: <path d="m5 15 7-7 7 7" />,
+  profile: <><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" /></>,
+};
+
+function Icon({ name, size = 28, strokeWidth = 2.2 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
 
 function applyAppearance(s) {
   const root = document.documentElement;
@@ -745,8 +764,8 @@ function Shell() {
             <span className="text-lg font-bold">PulseMarket</span>
           </Link>
           <div className="flex-1" />
-          <Link to="/notifications" aria-label="Notifications" className="relative flex h-11 w-11 items-center justify-center rounded-full text-lg leading-none">
-            🔔
+          <Link to="/notifications" aria-label="Notifications" className={`relative flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/notifications" ? "bg-brown-soft text-brown dark:bg-[#2a1c0e]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
+            <Icon name="bell" size={28} />
             {unreadCount > 0 && (
               <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brown px-1 text-[11px] font-bold text-white">
                 {unreadCount > 9 ? "9+" : unreadCount}
@@ -755,12 +774,12 @@ function Shell() {
           </Link>
           <button
             onClick={() => navigate("/profile")}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-brown text-sm font-bold text-white"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-brown text-base font-bold text-white shadow-[0_6px_16px_rgb(125_80_39/0.35)] transition active:scale-95"
           >
             {(user.email?.[0] || "P").toUpperCase()}
           </button>
-          <Link to="/settings" aria-label="Settings" className="flex h-11 w-11 items-center justify-center rounded-full text-lg leading-none">
-            ⚙
+          <Link to="/settings" aria-label="Settings" className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/settings" ? "bg-brown-soft text-brown dark:bg-[#2a1c0e]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
+            <Icon name="settings" size={28} />
           </Link>
         </div>
       </header>
@@ -847,7 +866,7 @@ function Shell() {
             : undefined
         }
       >
-        ↑
+        <Icon name="up" size={28} strokeWidth={2.6} />
       </button>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
@@ -858,13 +877,17 @@ function Shell() {
               to={t.to}
               end={t.to === "/"}
               className={({ isActive }) =>
-                `flex min-h-16 flex-col items-center justify-center gap-1 py-2 text-[13px] font-semibold ${isActive ? "text-brown" : "text-neutral-500"}`
+                `flex min-h-[72px] flex-col items-center justify-center gap-0.5 py-2 text-[13px] font-semibold transition active:scale-95 ${isActive ? "text-brown" : "text-neutral-500 dark:text-neutral-400"}`
               }
             >
-              <span className={`flex items-center justify-center rounded-full leading-none ${t.label === "Sell" ? "fx-nav-sell -mt-6 h-12 w-12 bg-brown text-[22px] text-white shadow-[0_4px_14px_rgb(74_46_21/0.4)] ring-4 ring-white dark:ring-black" : "h-9 w-9 text-lg"}`}>
-                {t.icon}
-              </span>
-              {t.label}
+              {({ isActive }) => (
+                <>
+                  <span className={`flex items-center justify-center rounded-full ${t.label === "Sell" ? "fx-nav-sell -mt-7 h-14 w-14 bg-brown text-white shadow-[0_8px_20px_rgb(125_80_39/0.45)] ring-4 ring-white dark:ring-black" : `h-11 w-11 ${isActive ? "bg-brown-soft dark:bg-[#2a1c0e]" : ""}`}`}>
+                    <Icon name={t.icon} size={t.label === "Sell" ? 32 : 30} strokeWidth={t.label === "Sell" ? 2.6 : 2.2} />
+                  </span>
+                  {t.label}
+                </>
+              )}
             </NavLink>
           ))}
         </div>
