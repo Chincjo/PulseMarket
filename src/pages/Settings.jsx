@@ -10,6 +10,7 @@ import {
   getNotificationPrefsChecked,
   setNotificationPrefs,
 } from "../lib/notifications";
+import { MfaSettings } from "../components/SecurityFinish";
 
 
 // Server pref kind -> device settings key, for the three kinds the
@@ -310,6 +311,11 @@ export default function Settings({ applyAppearance }) {
               onChange={() => update({ lowData: settings.lowData !== true })}
               className="h-5 w-5 accent-[#7d5027]" />
           </label>
+        </Row>
+
+        <Row icon="lock" title="Two-step login" desc="Authenticator app code"
+          open={open === "mfa"} onToggle={toggle("mfa")}>
+          <MfaSettings />
         </Row>
 
         <Row icon="bell" title="Notifications" desc="Messages · Orders · Offers"

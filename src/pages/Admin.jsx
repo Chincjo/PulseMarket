@@ -77,6 +77,7 @@ import { isKnownCurrency } from "../lib/data";
 import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import UserReportExport from "../components/UserReportExport";
+import { AdminPinGate } from "../components/SecurityFinish";
 
 // Night deep check 2026-12-06: the five secondary lists below had
 // no timeout — a hung read left the section on "No X waiting" for
@@ -145,7 +146,7 @@ const REJECT_REASONS = [
   { value: "face does not match ID", label: "Face does not match the ID" },
 ];
 
-export default function Admin() {
+function AdminPanel() {
   const { user, loading: authLoading } = useAuth();
   const [disputes, setDisputes] = useState([]);
   const [securityLog, setSecurityLog] = useState([]);
@@ -3079,4 +3080,8 @@ export default function Admin() {
       )}
     </div>
   );
+}
+
+export default function Admin() {
+  return <AdminPinGate><AdminPanel /></AdminPinGate>;
 }

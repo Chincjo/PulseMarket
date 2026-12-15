@@ -8,6 +8,7 @@ import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { EMAIL_RE, withTimeout } from "../lib/email";
 import Turnstile from "../components/Turnstile";
 import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
+import { mfaState, verifyMfa } from "../lib/securityFinish";
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -70,6 +71,8 @@ export default function SignIn() {
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [newConfirm, setNewConfirm] = useState("");
+  const [mfaFactor, setMfaFactor] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
 
   useEffect(() => {
     // The recovery session can be detected before this page mounts,
@@ -221,6 +224,12 @@ export default function SignIn() {
     setBusy(true);
     try {
       await signInEmail(addr, password, captchaToken);
+      const mfa = await mfaState();
+      const factor = mfa.factors?.find((f) => f.status === "verified");
+      if (mfa.currentLevel === "aal1" && mfa.nextLevel === "aal2" && factor) {
+        setMfaFactor(factor);
+        return;
+      }
       navigate("/");
     } catch (err) {
       setError(friendlyError(err));
@@ -254,6 +263,35 @@ export default function SignIn() {
       inFlightRef.current = false;
       setBusy(false);
     }
+  }
+
+  async function submitMfa(e) {
+    e.preventDefault();
+    if (busy || !mfaFactor) return;
+    setBusy(true); setError("");
+    try {
+      await verifyMfa(mfaFactor.id, mfaCode);
+      navigate("/");
+    } catch {
+      setError("That code did not work. Check your authenticator app and try again.");
+    } finally { setBusy(false); }
+  }
+
+  if (mfaFactor) {
+    return (
+      <div className="mx-auto max-w-sm space-y-5 pt-10">
+        <h1 className="text-2xl font-bold">Two-step login</h1>
+        <p className="text-neutral-500">Enter the 6-digit code from your authenticator app.</p>
+        <form onSubmit={submitMfa} className="space-y-3">
+          <input value={mfaCode} onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+            inputMode="numeric" maxLength={6} placeholder="6-digit code" className={inputCls} />
+          {error ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
+          <PrimaryButton type="submit" className="w-full" disabled={busy || mfaCode.length !== 6}>
+            {busy ? "Checking…" : "Confirm code"}
+          </PrimaryButton>
+        </form>
+      </div>
+    );
   }
 
   // Back from the reset link: set the new password here.
