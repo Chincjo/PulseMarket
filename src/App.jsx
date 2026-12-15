@@ -1,31 +1,31 @@
-import { Component, useEffect, useRef, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
-import Home from "./pages/Home.jsx";
-import Search from "./pages/Search.jsx";
-import Sell from "./pages/Sell.jsx";
-import Swap from "./pages/Swap.jsx";
-import Chat from "./pages/Chat.jsx";
-import ChatThread from "./pages/ChatThread.jsx";
-import Checkout from "./pages/Checkout.jsx";
-import OrderDetail from "./pages/OrderDetail.jsx";
-import Handoff from "./pages/Handoff.jsx";
-import Tracking from "./pages/Tracking.jsx";
-import EvidenceLocker from "./pages/EvidenceLocker.jsx";
-import Notifications from "./pages/Notifications.jsx";
-import Invite from "./pages/Invite.jsx";
-import Dispute from "./pages/Dispute.jsx";
-import Admin from "./pages/Admin.jsx";
-import Dashboard from "./pages/Dashboard.jsx";
-import Wallet from "./pages/Wallet.jsx";
-import Profile from "./pages/Profile.jsx";
-import Plans from "./pages/Plans.jsx";
-import Settings from "./pages/Settings.jsx";
-import Verify from "./pages/Verify.jsx";
-import Welcome from "./pages/Welcome.jsx";
-import SignIn from "./pages/SignIn.jsx";
-import ForgotPassword from "./pages/ForgotPassword.jsx";
-import ListingDetail from "./pages/ListingDetail.jsx";
+const Home = lazy(() => import("./pages/Home.jsx"));
+const Search = lazy(() => import("./pages/Search.jsx"));
+const Sell = lazy(() => import("./pages/Sell.jsx"));
+const Swap = lazy(() => import("./pages/Swap.jsx"));
+const Chat = lazy(() => import("./pages/Chat.jsx"));
+const ChatThread = lazy(() => import("./pages/ChatThread.jsx"));
+const Checkout = lazy(() => import("./pages/Checkout.jsx"));
+const OrderDetail = lazy(() => import("./pages/OrderDetail.jsx"));
+const Handoff = lazy(() => import("./pages/Handoff.jsx"));
+const Tracking = lazy(() => import("./pages/Tracking.jsx"));
+const EvidenceLocker = lazy(() => import("./pages/EvidenceLocker.jsx"));
+const Notifications = lazy(() => import("./pages/Notifications.jsx"));
+const Invite = lazy(() => import("./pages/Invite.jsx"));
+const Dispute = lazy(() => import("./pages/Dispute.jsx"));
+const Admin = lazy(() => import("./pages/Admin.jsx"));
+const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
+const Wallet = lazy(() => import("./pages/Wallet.jsx"));
+const Profile = lazy(() => import("./pages/Profile.jsx"));
+const Plans = lazy(() => import("./pages/Plans.jsx"));
+const Settings = lazy(() => import("./pages/Settings.jsx"));
+const Verify = lazy(() => import("./pages/Verify.jsx"));
+const Welcome = lazy(() => import("./pages/Welcome.jsx"));
+const SignIn = lazy(() => import("./pages/SignIn.jsx"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword.jsx"));
+const ListingDetail = lazy(() => import("./pages/ListingDetail.jsx"));
 import { CopySupportEmail, Logo } from "./components/ui.jsx";
 import { GraceBall } from "./components/GracePicker.jsx";
 import { getSettings, getVerification, saveVerification } from "./lib/store";
@@ -488,7 +488,7 @@ function Shell() {
     const refresh = () => {
       Promise.all([refreshGraceCache(user.id), refreshGraceOfferCache(user.id)])
         .then(() => {
-          setGraceUi({ row: getGraceCache(), offer: getGraceOfferCache(), loaded: true });
+          setGraceUi({ row: getGraceCache(), offer: getGraceOfferCache(user.id), loaded: true });
         })
         .catch(() => {});
     };
@@ -626,6 +626,8 @@ function Shell() {
           <button
             onClick={() => {
               setVerification(deviceCopy);
+              verifyUserRef.current = user.id;
+              verifyDoneRef.current = true;
               setVerifyTimedOut(false);
               // Morning deep check 2026-12-10: this used to open the
               // full app on the device copy with no server re-check
@@ -653,12 +655,12 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Routes>
+          <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes>
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Welcome />} />
-          </Routes>
+          </Routes></Suspense>
         </main>
       </div>
     );
@@ -678,11 +680,11 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          <Routes key={user.id}>
+          <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes key={user.id}>
             <Route path="/signin" element={<SignIn />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Verify onVerified={setVerification} />} />
-          </Routes>
+          </Routes></Suspense>
         </main>
       </div>
     );
@@ -763,7 +765,7 @@ function Shell() {
       </header>
 
       <main key={location.pathname} className="fx-page mx-auto max-w-2xl px-4 pb-36 pt-6 sm:pb-32">
-        <Routes key={user.id}>
+        <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes key={user.id}>
           <Route path="/" element={<Home user={user} verification={verification} />} />
           <Route path="/search" element={<Search verification={verification} />} />
           <Route path="/sell" element={<Sell verification={verification} />} />
@@ -799,7 +801,7 @@ function Shell() {
           <Route path="/signin" element={<SignIn />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="*" element={<NotFound />} />
-        </Routes>
+        </Routes></Suspense>
       </main>
 
       {/* Milestone 42b: the minimised grace picker — a small ball

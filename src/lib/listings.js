@@ -98,7 +98,7 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     if (!s || s.length > 60) {
       throw new Error("Keep the seller name between 1 and 60 characters.");
     }
-    if (/pulsemarket/i.test(s)) {
+    if (/pulse[\s._-]*market|\b(team|official|verified|support|admin)\b/i.test(s) && s.toLowerCase() !== "verified seller") { // 2026-12-15: exact label only — "Pulse Market Team Verified Seller" slipped past the unanchored exception
       throw new Error("That seller name looks like PulseMarket itself — use your own name.");
     }
     clean.seller_label = s;
@@ -199,7 +199,7 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     }
     // (2026-12-12 morning check) "<my-id>/../<victim-id>/x.jpg"
     // passed the prefix check and resolved to the victim's photo.
-    if (photos.some((p) => p.includes("..") || p.includes("%2e") || p.includes("%2E"))) {
+    if (photos.some((p) => p.includes("..") || p.includes("%") || p.includes("\\"))) {
       throw new Error("A listing can only use photos you uploaded yourself.");
     }
     if (new Set(photos).size !== photos.length) {
@@ -238,7 +238,7 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
       : null;
     const v = String(clean.swap_video_url);
     if ((prefix && (!v.startsWith(prefix) || !v.slice(prefix.length).startsWith(`${ownerId}/`)))
-        || v.includes("..") || v.length > 500) {
+        || v.includes("..") || /[%\\]/.test(v) || v.length > 500) {
       throw new Error("A swap video must be a video you uploaded yourself.");
     }
     clean.swap_video_url = v;
@@ -267,6 +267,16 @@ function validateListingKeys(patch, allowed) {
 export const BOOST_TIERS = [
   { amount: 500, hours: 168, label: "₦500 · 7 days" },
 ];
+
+// 2026-12-15: legacy rows still store email/phone-prefix labels
+// (pre-2026-12-14). Never display those — or an impersonation
+// label — raw; fall back to "Verified seller".
+export function displaySellerLabel(label) {
+  const s = String(label || "").trim();
+  if (!s || s.includes("@") || /^\+?[0-9][0-9\s-]*$/.test(s)
+      || (/pulse[\s._-]*market|\b(team|official|support|admin)\b/i.test(s))) return "Verified seller";
+  return s;
+}
 
 export function isBoosted(listing) {
   if (!listing?.boosted_until) return false;
@@ -602,7 +612,8 @@ export async function saveVerificationRow(userId, rec) {
   const ownPath = (path) =>
     typeof path === "string" &&
     path.startsWith(`${userId}/`) &&
-    !path.includes("..") &&
+    !path.includes("..") && !path.includes("%") &&
+    !path.includes("\\") && !path.includes("//") &&
     path.length <= 300;
   const photoCheck = isOrdinary
     ? ownPath(rec.facePhotoUrl) && (!rec.govIdFrontUrl || ownPath(rec.govIdFrontUrl)) && rec.facePhotoUrl !== rec.govIdFrontUrl
@@ -1223,6 +1234,8 @@ export async function fetchActiveListings(limit = 200) {
     .from("listings")
     .select("*")
     .eq("status", "active")
+    .neq("listing_type", "swap")
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
     .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
   if (error) {
@@ -1242,6 +1255,8 @@ export async function fetchActiveListingsChecked(limit = 200) {
     .from("listings")
     .select("*")
     .eq("status", "active")
+    .neq("listing_type", "swap")
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
     .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
   if (error) {
@@ -1270,6 +1285,18 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     dbError(error, "fetch boosted listings");
     return { rows: [], failed: true };
   }
+  return { rows: await attachSellerSales((data || []).filter(isFeedListing)), failed: false };
+}
+
+// Nearby map: server radius RPC (draft SQL not run yet). Falls back
+// to [] until nearby_listings exists, so weak-network Home stays safe.
+export async function fetchNearbyListings(lat, lng, radiusKm = 10) {
+  if (!supabase || !Number.isFinite(lat) || !Number.isFinite(lng)) return { rows: [], failed: true };
+  const { data, error } = await supabase.rpc("nearby_listings", {
+    p_lat: lat, p_lng: lng,
+    p_radius_km: Math.max(1, Math.min(50, Number(radiusKm) || 10)),
+  });
+  if (error) { dbError(error, "fetch nearby listings"); return { rows: [], failed: true }; }
   return { rows: await attachSellerSales((data || []).filter(isFeedListing)), failed: false };
 }
 
@@ -1704,6 +1731,12 @@ export async function updateListing(id, patch, opts = {}) {
   // mapping (milestone-22.sql); this refuses it in the app first.
   const keys = Object.keys(clean);
   const isStatusOnly = keys.length === 1 && keys[0] === "status";
+  // Morning deep check 2026-12-14: adding a harmless field used
+  // to skip the status rules ({status:"active",description}).
+  // Status moves only as a status-only system transition.
+  if (!isStatusOnly && keys.includes("status") && clean.status !== listing.status) {
+    throw new Error("An item's status moves with its order, not in an edit.");
+  }
   if (isStatusOnly) {
     const { data: authData } = await supabase.auth.getUser();
     const caller = authData?.user || null;
@@ -1902,6 +1935,12 @@ export async function duplicateListing(listing) {
     courier: listing.courier,
     meetup_spot: listing.meetup_spot,
     photos: listing.photos,
+    // 2026-12-15: a duplicated swap listing silently became a sell
+    // listing. Carry the swap fields; estimate resets to pending
+    // server-side on insert.
+    listing_type: listing.listing_type || "sell",
+    swap_video_url: listing.swap_video_url || null,
+    swap_wants: listing.swap_wants || null,
     status: "active",
     boost_tier: null,
     boosted_until: null,
