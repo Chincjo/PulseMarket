@@ -218,3 +218,30 @@ button:disabled{cursor:not-allowed}
 /* Low-Data Mode: no heavy motion/shine; listing photos load on tap. */
 .low-data .fx-card,.low-data .fx-page,.low-data .fx-bubble{animation:none!important}
 .low-data .fx-shine{display:none}
+
+/* Login (Richard, 2026-12-15): white background, warm-brown
+   primary, clean premium card, very gentle 3D tilt (max ~2deg,
+   rests straight), subtle shine, float-in. Login stays light in
+   both themes. Reduced-motion + Low-Data kill motion below. */
+.pm-login-scene{perspective:1600px;color-scheme:light;background:#ffffff}
+.pm-login-input{background:#fff!important;color:#17120e!important;border-color:#e7d8c8!important}
+.pm-login-input::placeholder{color:#a89a8d}
+.pm-login-input:focus{border-color:#7d5027!important;box-shadow:0 0 0 3px rgb(125 80 39/.18)!important;outline:none}
+.pm-login-ghost{background:#fff!important;color:#17120e!important;border-color:#e7d8c8!important}
+.pm-login-ghost:not(:disabled):hover{border-color:#7d5027!important;color:#7d5027!important}
+.pm-login-card{animation:fx-rise .45s both;transform-style:preserve-3d;transition:transform .35s ease,box-shadow .35s ease;will-change:transform}
+.pm-login-card::after{content:"";position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(90deg,transparent,rgb(125 80 39/.08),rgb(255 255 255/.16),transparent);transform:translateX(-150%) skewX(-12deg);animation:fx-shine 1.1s .4s both;pointer-events:none;z-index:2}
+.pm-login-logo{transform:translateZ(8px)}
+.pm-login-step{animation:fx-slide .34s both}
+.pm-login-captcha{transform:translateZ(6px);box-shadow:inset 0 1px 0 rgb(255 255 255/.65),0 6px 16px rgb(0 0 0/.06),0 3px 10px rgb(125 80 39/.08)}
+.pm-login-btn{background:linear-gradient(135deg,#96683a,#7d5027 55%,#5f3c1d)!important;box-shadow:0 12px 26px rgb(125 80 39/.34),inset 0 1px 0 rgb(255 255 255/.28)!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+.pm-login-btn:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 16px 32px rgb(125 80 39/.40),inset 0 1px 0 rgb(255 255 255/.30)!important}
+.pm-login-btn:not(:disabled):active{transform:translateY(1px) scale(.98)}
+@media (prefers-reduced-motion: reduce){
+  .pm-login-card,.pm-login-step{animation:none!important;transform:none!important}
+  .pm-login-card::after{display:none}
+  .pm-login-logo,.pm-login-captcha{transform:none}
+}
+.low-data .pm-login-card,.low-data .pm-login-step{animation:none!important;transform:none!important}
+.low-data .pm-login-card::after{display:none}
+.low-data .pm-login-logo,.low-data .pm-login-captcha{transform:none}

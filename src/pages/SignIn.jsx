@@ -10,6 +10,48 @@ import Turnstile from "../components/Turnstile";
 import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 import { mfaState, verifyMfa } from "../lib/securityFinish";
 
+const shellCls = "pm-login-scene -mx-4 -mt-6 min-h-[calc(100svh-8rem)] bg-white px-4 pb-20 pt-8 text-neutral-950 sm:pt-12";
+const cardCls = "pm-login-card relative mx-auto w-full max-w-sm space-y-5 overflow-hidden rounded-[28px] border border-[#eadbc9] bg-white p-5 text-neutral-950 shadow-[0_18px_42px_rgb(125_80_39/0.16),0_4px_14px_rgb(0_0_0/0.06)] sm:p-6";
+const loginInputCls = `${inputCls} pm-login-input mt-1 rounded-2xl`;
+const errorCls = "rounded-2xl border border-red-100 bg-red-50 p-3 text-sm text-red-700";
+
+// 3D login card tilt (Richard, 2026-12-15): very gentle, max
+// about 2 degrees, card rests straight. Skips form controls so
+// typing, tapping and the CAPTCHA never move under the finger.
+function tiltMove(e) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (document.documentElement.classList.contains("low-data")) return;
+  if (e.target.closest("input,button,a,iframe,textarea,select")) { e.currentTarget.style.transform = ""; return; }
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width - 0.5;
+  const y = (e.clientY - r.top) / r.height - 0.5;
+  e.currentTarget.style.transform = `rotateX(${(-y * 4).toFixed(2)}deg) rotateY(${(x * 4).toFixed(2)}deg) translateY(-1px)`;
+}
+const tiltReset = (e) => { e.currentTarget.style.transform = ""; };
+const tiltProps = { onPointerMove: tiltMove, onPointerLeave: tiltReset, onPointerUp: tiltReset };
+
+function Brand({ title, sub }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <div aria-hidden="true" className="pm-login-logo grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#96683a] to-[#7d5027] text-2xl font-black text-white ring-2 ring-[#eadbc9] shadow-[0_10px_22px_rgb(125_80_39/0.30)]">P</div>
+        <div>
+          <p className="text-sm font-black uppercase tracking-[0.18em] text-neutral-950">PulseMarket</p>
+          <p className="text-xs font-bold text-[#7d5027]">Buy &amp; sell safely</p>
+        </div>
+      </div>
+      <div>
+        <h1 className="text-3xl font-black tracking-tight">{title}</h1>
+        <p className="mt-1 text-sm leading-6 text-neutral-500">{sub}</p>
+      </div>
+    </div>
+  );
+}
+
+function TrustLine() {
+  return <p className="rounded-2xl border-l-4 border-[#7d5027] bg-[#f7eadc] px-4 py-3 text-center text-sm font-bold text-[#5f3c1d] shadow-[inset_0_1px_0_rgb(255_255_255/0.7)]">Money held until you confirm.</p>;
+}
+
 function friendlyError(err) {
   const msg = err?.message || "";
   if (/invalid login credentials/i.test(msg))
@@ -73,6 +115,8 @@ export default function SignIn() {
   const [newConfirm, setNewConfirm] = useState("");
   const [mfaFactor, setMfaFactor] = useState(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [step, setStep] = useState(1);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     // The recovery session can be detected before this page mounts,
@@ -190,6 +234,16 @@ export default function SignIn() {
     }
   }
 
+  function continueStep(e) {
+    e.preventDefault();
+    setError("");
+    if (!EMAIL_RE.test(currentEmail())) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    setStep(2);
+  }
+
   async function submit(e) {
     e.preventDefault();
     // Entry guard: the button only disables after a re-render, so
@@ -279,27 +333,27 @@ export default function SignIn() {
 
   if (mfaFactor) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-2xl font-bold">Two-step login</h1>
-        <p className="text-neutral-500">Enter the 6-digit code from your authenticator app.</p>
+      <div className={shellCls}><div className={cardCls} {...tiltProps}>
+        <Brand title="Two-step login" sub="Enter the 6-digit code from your authenticator app." />
         <form onSubmit={submitMfa} className="space-y-3">
           <input value={mfaCode} onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
-            inputMode="numeric" maxLength={6} placeholder="6-digit code" className={inputCls} />
-          {error ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
-          <PrimaryButton type="submit" className="w-full" disabled={busy || mfaCode.length !== 6}>
+            inputMode="numeric" maxLength={6} placeholder="6-digit code" className={loginInputCls} />
+          {error ? <p className={errorCls}>{error}</p> : null}
+          <PrimaryButton type="submit" className="pm-login-btn w-full" disabled={busy || mfaCode.length !== 6}>
             {busy ? "Checking…" : "Confirm code"}
           </PrimaryButton>
         </form>
-      </div>
+        <TrustLine />
+      </div></div>
     );
   }
 
   // Back from the reset link: set the new password here.
   if (recoveryMode) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-2xl font-bold">Set a new password</h1>
-        <p className="text-neutral-500">
+      <div className={shellCls}><div className={cardCls} {...tiltProps}>
+        <Brand title="Set a new password" sub="Choose a strong new password for your account." />
+        <p className="text-sm leading-6 text-neutral-500">
           You came from the password reset link. Choose a new password
           for {user?.email ? <strong>{user.email}</strong> : "your PulseMarket account"}.
           If that is not your email, tap Back to sign in — do not save.
@@ -313,7 +367,7 @@ export default function SignIn() {
               onChange={(e) => setNewPassword(e.target.value)}
               type="password"
               placeholder="At least 6 characters"
-              className={`${inputCls} mt-1`}
+              className={loginInputCls}
             />
           </label>
           <label className="block text-sm font-semibold">
@@ -323,17 +377,17 @@ export default function SignIn() {
               onChange={(e) => setNewConfirm(e.target.value)}
               type="password"
               placeholder="Repeat your new password"
-              className={`${inputCls} mt-1`}
+              className={loginInputCls}
             />
           </label>
           {error ? (
-            <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
+            <p className={errorCls}>
               {error}
             </p>
           ) : null}
           <PrimaryButton
             type="submit"
-            className="w-full"
+            className="pm-login-btn w-full"
             disabled={busy || !newPassword || !newConfirm}
           >
             {busy ? "Saving…" : "Save new password"}
@@ -344,7 +398,7 @@ export default function SignIn() {
             "request a new one" but there was no way to do it here —
             the student had to go back to sign-in first. The resend
             lives on this screen now (same forgotPassword as below). */}
-        <div className="space-y-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+        <div className="space-y-3 border-t border-neutral-200 pt-4">
           <p className="text-sm text-neutral-500">
             Did your link expire? Send yourself a new one.
           </p>
@@ -360,21 +414,21 @@ export default function SignIn() {
               autoComplete="email"
               inputMode="email"
               placeholder="you@example.com"
-              className={`${inputCls} mt-1`}
+              className={loginInputCls}
             />
           </label>
-          <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
-          <GhostButton className="w-full" onClick={forgotPassword} disabled={resetBusy || (TURNSTILE_SITE_KEY && !captchaToken)}>
+          <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#eadbc9] bg-[#fffaf5] p-2 [&_iframe]:max-w-full"><Turnstile onToken={setCaptchaToken} resetKey={captchaReset} /></div>
+          <GhostButton className="pm-login-ghost w-full" onClick={forgotPassword} disabled={resetBusy || (TURNSTILE_SITE_KEY && !captchaToken)}>
             {resetSent ? "Send again" : resetBusy ? "Sending…" : "Send a new reset link"}
           </GhostButton>
           {resetSent ? (
-            <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+            <p className="rounded-xl border border-[#eadbc9] bg-[#fff7ee] p-3 text-sm text-[#5f3c1d]">
               Check your inbox — a password reset link is on its way to {email.trim()}.
             </p>
           ) : null}
         </div>
 
-        <GhostButton className="w-full" onClick={async () => {
+        <GhostButton className="pm-login-ghost w-full" onClick={async () => {
           // 2026-12-15 HIGH: exit recovery only AFTER the recovery
           // session is really signed out (local scope, timed, error
           // shown) — offline failure used to leave the account
@@ -388,78 +442,112 @@ export default function SignIn() {
         }}>
           Back to sign in
         </GhostButton>
-      </div>
+        <TrustLine />
+      </div></div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-2xl font-bold">Sign in</h1>
-      <p className="text-neutral-500">
-        Welcome back. Sign in to continue to PulseMarket.
-      </p>
+    <div className={shellCls}>
+      <div className={cardCls} {...tiltProps}>
+        <Brand
+          title={step === 1 ? "Buy & sell safely" : "Welcome back"}
+          sub={step === 1 ? "Verified people, open fees, and money held until you confirm." : "Enter your password to continue to PulseMarket."}
+        />
+        <div aria-label={`Sign in step ${step} of 2`} className="flex items-center gap-2">
+          {[1, 2].map((n) => (
+            <span key={n} className={`h-1.5 flex-1 rounded-full ${step >= n ? "bg-[#7d5027] shadow-[0_2px_8px_rgb(125_80_39/0.45)]" : "bg-[#eadbc9]"}`} />
+          ))}
+          <span className="text-xs font-bold text-neutral-500">Step {step} of 2</span>
+        </div>
 
-      <form onSubmit={submit} className="space-y-3">
-        <label className="block text-sm font-semibold">
-          Email address
-          <input
-            ref={emailRef}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onInput={(e) => setEmail(e.target.value)}
-            type="email"
-            name="email"
-            autoComplete="email"
-            inputMode="email"
-            placeholder="you@example.com"
-            className={`${inputCls} mt-1`}
-          />
-        </label>
-        <label className="block text-sm font-semibold">
-          Password
-          <input
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            placeholder="Your password"
-            className={`${inputCls} mt-1`}
-          />
-        </label>
-        <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
-        {error ? (
-          <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
-            {error}
-          </p>
-        ) : null}
-        <PrimaryButton
-          type="submit"
-          className="w-full"
-          disabled={busy || !email.trim() || !password || (TURNSTILE_SITE_KEY && !captchaToken)}
-        >
-          {busy ? "Signing in…" : "Sign in"}
-        </PrimaryButton>
-      </form>
-
-      <GhostButton className="w-full" onClick={google} disabled={busy}>
-        Continue with Google
-      </GhostButton>
-
-      <Link
-        to="/forgot-password"
-        state={{ email: email.trim() }}
-        className="flex min-h-11 w-full items-center justify-center text-center text-sm font-semibold text-brown underline"
-      >
-        Forgot your password?
-      </Link>
-
-      <p className="text-center text-sm text-neutral-500">
-        New to PulseMarket?{" "}
-        <Link to="/verify" className="font-semibold text-brown underline">
-          Join & verify
-        </Link>
-      </p>
+        {step === 1 ? (
+          <div key="step1" className="pm-login-step space-y-5">
+            <form onSubmit={continueStep} className="space-y-3">
+              <label className="block text-sm font-semibold">
+                Email address
+                <input
+                  ref={emailRef}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  onInput={(e) => setEmail(e.target.value)}
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="you@example.com"
+                  className={loginInputCls}
+                />
+              </label>
+              {error ? <p className={errorCls}>{error}</p> : null}
+              <PrimaryButton type="submit" className="pm-login-btn w-full" disabled={busy || !email.trim()}>
+                Continue
+              </PrimaryButton>
+            </form>
+            <div className="flex items-center gap-3 text-xs font-bold uppercase tracking-wide text-neutral-400">
+              <span className="h-px flex-1 bg-[#eadbc9]" /> or <span className="h-px flex-1 bg-[#eadbc9]" />
+            </div>
+            <GhostButton className="pm-login-ghost w-full" onClick={google} disabled={busy}>
+              <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-full border border-neutral-300 text-sm font-black text-black">G</span>
+              Continue with Google
+            </GhostButton>
+            <Link to="/verify" className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#7d5027] bg-[#fff7ee] px-4 py-2 text-sm font-bold text-[#7d5027] shadow-[0_6px_18px_rgb(125_80_39/0.14)] transition hover:-translate-y-0.5">
+              New here? Join &amp; verify
+            </Link>
+          </div>
+        ) : (
+          <div key="step2" className="pm-login-step space-y-5">
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#eadbc9] bg-[#fff7ee] px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wide text-neutral-400">Signing in as</p>
+                <p className="truncate text-sm font-bold">{email.trim()}</p>
+              </div>
+              <button type="button" onClick={() => { setStep(1); setError(""); setCaptchaToken(""); setCaptchaReset((n) => n + 1); }} className="shrink-0 text-sm font-bold text-[#7d5027] underline">
+                Change
+              </button>
+            </div>
+            <form onSubmit={submit} className="space-y-3">
+              <div>
+                <label htmlFor="pm-password" className="block text-sm font-semibold">Password</label>
+                <div className="relative mt-1">
+                  <input
+                    id="pm-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    type={showPassword ? "text" : "password"}
+                    name="password"
+                    autoComplete="current-password"
+                    placeholder="Your password"
+                    className={`${loginInputCls} pr-14`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2 top-1/2 grid h-9 w-11 -translate-y-1/2 place-items-center rounded-full text-lg"
+                  >
+                    {showPassword ? "🙈" : "👁"}
+                  </button>
+                </div>
+                <Link to="/forgot-password" state={{ email: email.trim() }} className="mt-2 inline-flex min-h-8 items-center text-sm font-bold text-[#7d5027] underline">
+                  Forgot your password?
+                </Link>
+              </div>
+              <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#eadbc9] bg-[#fffaf5] p-2 [&_iframe]:max-w-full">
+                <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
+              </div>
+              {error ? <p className={errorCls}>{error}</p> : null}
+              <PrimaryButton type="submit" className="pm-login-btn w-full" disabled={busy || !email.trim() || !password || (TURNSTILE_SITE_KEY && !captchaToken)}>
+                {busy ? "Signing in…" : "Sign in"}
+              </PrimaryButton>
+              <GhostButton className="pm-login-ghost w-full" onClick={() => { setStep(1); setError(""); }} disabled={busy}>
+                Back
+              </GhostButton>
+            </form>
+          </div>
+        )}
+        <TrustLine />
+      </div>
     </div>
   );
 }
