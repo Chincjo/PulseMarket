@@ -49,7 +49,14 @@ export default function Plans() {
 
   async function choose(plan) {
     if (!user) { setError("Sign in first — plans belong to your seller account."); return; }
-    if (active && !window.confirm("You already have an active plan. This new plan starts after it ends — it does not replace it. Continue?")) return;
+    // No-auto-renew terms stated before every purchase (2026-12-16).
+    if (!window.confirm(
+      `${plan.label} plan — ${formatMoney(plan.amount, "NGN")}, paid once by hand. ` +
+      "It does NOT auto-renew and no card is charged: when it ends, it ends " +
+      "unless you choose and pay again." +
+      (active ? " Your current plan keeps running; this one starts after it ends." : "") +
+      " Continue?"
+    )) return;
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(plan.months);
@@ -154,6 +161,17 @@ export default function Plans() {
           <Link to="/dashboard"><PrimaryButton>My listings</PrimaryButton></Link>
           <Link to="/sell"><GhostButton>Sell an item</GhostButton></Link>
         </div>
+      </div>
+
+      <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
+        <p className="font-bold">No auto-renew. No hidden charges.</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-neutral-500">
+          <li>Boosts and plans are one-off prepaid purchases. You pay by hand; the team switches it on after confirming payment.</li>
+          <li>Nothing renews by itself and no card is ever charged. When a boost (7 days) or plan ends, it ends — buy again only if you want to.</li>
+          <li>A plan bought while another is active starts after the current one ends; it does not replace or shorten it.</li>
+          <li>If we fail to switch on a paid boost or plan, contact support and we will switch it on or refund that payment. A boost/plan already used is not refunded because an item did not sell.</li>
+          <li>Free listings expire after 30 days and renew free. Full rules: <Link to="/terms" className="font-semibold text-brown underline">Terms of Use</Link>.</li>
+        </ul>
       </div>
 
       {!user ? (

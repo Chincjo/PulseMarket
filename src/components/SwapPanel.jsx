@@ -48,8 +48,8 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
 // each confirms receipt; top-up releases after both confirm.
 function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
   const mine = isOwner
-    ? { shipped: offer.owner_shipped_at, received: offer.offerer_received_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.owner_received_at }
-    : { shipped: offer.offerer_shipped_at, received: offer.owner_received_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.offerer_received_at };
+    ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.owner_received_at }
+    : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.offerer_received_at };
   const bothReceived = offer.owner_received_at && offer.offerer_received_at;
   const stepRef = useRef(false);
   const [stepBusy, setStepBusy] = useState(false);
@@ -88,7 +88,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
               I have shipped my item
             </PrimaryButton>
           )}
-          {mine.shipped && !mine.otherReceived && (
+          {mine.shipped && mine.otherShipped && !mine.otherReceived && (
             <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the other item and checked it? When both sides confirm, any held top-up is released. This cannot be undone.")}>
               I received the other item
             </PrimaryButton>
@@ -128,7 +128,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
       // One reload after a real expiry flip, never a loop.
       if (!retried && await expireOverdueSwapOffers(rows)) return load(true);
       setOffers(rows);
-    } catch { /* keep last good list */ }
+    } catch { setError("Could not load swap offers — check your connection and reload."); }
   };
   useEffect(() => { if (user) load(); }, [listing.id, user?.id]); // eslint-disable-line
 

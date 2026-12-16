@@ -14,6 +14,8 @@ const KIND_LABEL = Object.fromEntries(COMMENT_KINDS.map((k) => [k.id, k.label]))
 export default function ListingComments({ listing, user }) {
   const [rows, setRows] = useState([]);
   const [failed, setFailed] = useState(false);
+  const [loadedFor, setLoadedFor] = useState(null);
+  const loading = loadedFor !== listing.id;
   const [kind, setKind] = useState("opinion");
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
@@ -26,6 +28,7 @@ export default function ListingComments({ listing, user }) {
       if (!alive) return;
       setRows(res.rows);
       setFailed(res.failed);
+      setLoadedFor(listing.id);
     });
     return () => { alive = false; };
   }, [listing.id]);
@@ -47,12 +50,15 @@ export default function ListingComments({ listing, user }) {
     } finally { setBusy(false); }
   }
 
+  const [reported, setReported] = useState({});
   async function report(id) {
+    if (reported[id]) return;
+    setReported((r) => ({ ...r, [id]: true }));
     setError(""); setNotice("");
     try {
       await reportListingComment(id, user.id);
       setNotice("Reported. The team will review it.");
-    } catch (err) { setError(err.message); }
+    } catch (err) { setReported((r) => ({ ...r, [id]: false })); setError(err.message); }
   }
 
   return (
@@ -98,7 +104,9 @@ export default function ListingComments({ listing, user }) {
       )}
 
       <div className="mt-5 space-y-3">
-        {failed ? (
+        {loading ? (
+          <p className="text-sm text-neutral-500">Loading comments…</p>
+        ) : failed ? (
           <p className="text-sm text-neutral-500">Comments are being switched on for this item.</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-neutral-500">No comments yet. Be the first to share your opinion.</p>
@@ -109,7 +117,7 @@ export default function ListingComments({ listing, user }) {
             <div className="mt-2 flex items-center justify-between text-xs text-neutral-400">
               <span>{new Date(c.created_at).toLocaleDateString("en-NG")}</span>
               {user && c.user_id !== user.id ? (
-                <button onClick={() => report(c.id)} className="min-h-11 font-semibold underline">Report</button>
+                <button onClick={() => report(c.id)} disabled={!!reported[c.id]} className="min-h-11 font-semibold underline disabled:opacity-50">{reported[c.id] ? "Reported" : "Report"}</button>
               ) : null}
             </div>
           </article>

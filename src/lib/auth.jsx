@@ -120,8 +120,9 @@ export function AuthProvider({ children }) {
     return () => listener.subscription.unsubscribe();
   }, [configured]);
 
-  async function signUpEmail(email, password, captchaToken) {
-    const { data, error } = await withTimeout(supabase.auth.signUp({ email, password, options: captchaToken ? { captchaToken } : undefined }));
+  async function signUpEmail(email, password, captchaToken, metadata) {
+    const options = { ...(captchaToken ? { captchaToken } : {}), ...(metadata ? { data: metadata } : {}) };
+    const { data, error } = await withTimeout(supabase.auth.signUp({ email, password, options }));
     if (error) throw error;
     return data;
   }
@@ -138,11 +139,11 @@ export function AuthProvider({ children }) {
     return data;
   }
 
-  async function signInGoogle() {
+  async function signInGoogle(path = "/") {
     const { data, error } = await withTimeout(
       supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/` },
+        options: { redirectTo: `${window.location.origin}${path}` },
       })
     );
     if (error) throw error;

@@ -50,14 +50,10 @@ export default function DealRoom({ order, listing, isBuyer }) {
         ) : (
           <Link to={`/tracking/${order.id}`}><GhostButton className="w-full">Tracking</GhostButton></Link>
         )}
-        {isBuyer && order.payment_method !== "cash" ? (
-          <Link to={`/dispute/${order.id}`}><GhostButton className="w-full">Report problem</GhostButton></Link>
-        ) : (
-          <Link to={`/listing/${order.listing_id}`}><GhostButton className="w-full">View item</GhostButton></Link>
-        )}
+        <Link to={`/dispute/${order.id}`}><GhostButton className="w-full">Report problem</GhostButton></Link>
       </div>
       <div className="mt-4 space-y-3">
-        {order.delivery_method === "meetup" ? <SafeMeetupTimer /> : null}
+        {order.delivery_method === "meetup" ? <SafeMeetupTimer orderId={order.id} /> : null}
         <EvidencePack order={order} listing={listing} />
       </div>
     </section>

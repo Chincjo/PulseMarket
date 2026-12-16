@@ -54,6 +54,18 @@ export function CopySupportEmail() {
   );
 }
 
+// Legal footer links (2026-12-16) — reachable signed in or out.
+export function LegalLinks({ className = "" }) {
+  return (
+    <nav aria-label="Legal" className={`flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-neutral-500 ${className}`}>
+      <Link to="/privacy" className="underline">Privacy Policy</Link>
+      <Link to="/terms" className="underline">Terms of Use</Link>
+      <Link to="/copyright" className="underline">Copyright &amp; Takedown</Link>
+      <span>PulseMarket is for students 16+</span>
+    </nav>
+  );
+}
+
 export function Logo({ size = 36 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-label="PulseMarket logo">

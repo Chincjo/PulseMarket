@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { formatMoney } from "../lib/fees";
 import { fetchActiveListingsChecked } from "../lib/listings";
 import { listingUrl } from "../lib/ideas";
+import { getSettings } from "../lib/store";
 import { GhostButton, PrimaryButton } from "./ui";
 
 const card = "rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800";
@@ -36,23 +37,30 @@ export function ListingCoach({ name, category, condition, price, newPrice, photo
 }
 
 export function PriceTruthMeter({ listing }) {
+  const lowData = getSettings().lowData === true;
+  const [asked, setAsked] = useState(false);
   const [state, setState] = useState({ loading: true, rows: [], failed: false });
   useEffect(() => {
+    if (lowData && !asked) return;
     let alive = true;
-    fetchActiveListingsChecked(200).then((res) => {
+    Promise.race([fetchActiveListingsChecked(200),
+      new Promise((res) => setTimeout(() => res({ rows: [], failed: true }), 15000))]).then((res) => {
       if (!alive) return;
-      const rows = (res.rows || []).filter((l) =>
-        l.id !== listing.id && l.category === listing.category &&
+      const same = (res.rows || []).filter((l) =>
+        l.id !== listing.id && l.seller_id !== listing.seller_id &&
+        l.category === listing.category &&
         (l.currency || "NGN") === (listing.currency || "NGN") && Number(l.price) > 0);
-      setState({ loading: false, rows, failed: res.failed });
-    });
+      const sameCond = same.filter((l) => l.condition === listing.condition);
+      setState({ loading: false, rows: sameCond.length >= 3 ? sameCond : same, failed: res.failed });
+    }).catch(() => alive && setState({ loading: false, rows: [], failed: true }));
     return () => { alive = false; };
-  }, [listing.id, listing.category, listing.currency]);
+  }, [listing.id, listing.category, listing.currency, listing.condition, listing.seller_id, lowData, asked]);
 
   const result = useMemo(() => {
-    if (state.rows.length < 3) return null;
+    if (state.rows.length < 3 || !(Number(listing.price) > 0)) return null;
     const prices = state.rows.map((l) => Number(l.price)).sort((a, b) => a - b);
-    const median = prices[Math.floor(prices.length / 2)];
+    const mid = Math.floor(prices.length / 2);
+    const median = prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
     const ratio = Number(listing.price) / median;
     return { median, ratio, label: ratio < 0.6 ? "Suspiciously cheap — inspect carefully" : ratio > 1.4 ? "Higher than similar listings" : "Fair range" };
   }, [state.rows, listing.price]);
@@ -60,7 +68,9 @@ export function PriceTruthMeter({ listing }) {
   return (
     <section className={card}>
       <h2 className="font-bold">Price Truth Meter</h2>
-      {state.loading ? <p className="mt-1 text-neutral-500">Checking similar active listings…</p>
+      {lowData && !asked ? <button onClick={() => { setState((s) => ({ ...s, loading: true })); setAsked(true); }} className="mt-1 min-h-11 font-semibold text-brown underline">Tap to check similar prices (low-data mode)</button>
+        : state.loading ? <p className="mt-1 text-neutral-500">Checking similar active listings…</p>
+        : state.failed ? <p className="mt-1 text-neutral-500">Could not check similar listings — weak network. Reload to try again.</p>
         : result ? <p className="mt-1 text-neutral-600 dark:text-neutral-300"><b>{result.label}.</b> Similar {listing.category} listings: median {formatMoney(result.median, listing.currency)} from {state.rows.length} active items.</p>
         : <p className="mt-1 text-neutral-500">Not enough similar active listings yet to judge this price honestly.</p>}
     </section>
@@ -93,7 +103,7 @@ export function SellerRadar({ listings, orders, saveCounts, userId }) {
   const views = active.reduce((n, l) => n + (Number(l.views) || 0), 0);
   const saves = active.reduce((n, l) => n + (Number(saveCounts[l.id]) || 0), 0);
   const selling = orders.filter((o) => o.seller_id === userId);
-  const completed = selling.filter((o) => ["delivered", "released"].includes(o.status)).length;
+  const completed = selling.filter((o) => o.status === "released").length;
   const hot = [...active].sort((a, b) => (saveCounts[b.id] || 0) - (saveCounts[a.id] || 0))[0];
   const action = !active.length ? "Post your first item with clear photos."
     : saves >= 8 ? "People are saving your items — offer watchers 5–10% off or drop price a little."
@@ -124,10 +134,11 @@ export function SellerRadar({ listings, orders, saveCounts, userId }) {
 
 const SCAM_PATTERNS = [
   [/\b(otp|one[- ]time code|verification code|pin code)\b/i, "Never share OTP, PIN or verification codes."],
-  [/(pay|transfer|send money).{0,40}(outside|direct|my account|whatsapp)/i, "Keep payment inside PulseMarket or cash face to face."],
+  [/(?<!do not |don't |never )(pay|transfer|send money).{0,40}(outside|direct|my account|whatsapp)/i, "Keep payment inside PulseMarket or cash face to face."],
+  [/(account number|bank account).{0,30}\d{10}|\d{10}.{0,30}(transfer|send|pay)/i, "Keep payment inside PulseMarket or cash face to face — do not transfer to a personal account."],
   [/(receipt|alert|screenshot).{0,40}(sent|paid|proof)/i, "A receipt screenshot is not proof. Wait for PulseMarket confirmation."],
-  [/(https?:\/\/|www\.|wa\.me|t\.me)/i, "Be careful with links in chat. Do not enter password or bank details."],
-  [/(\+?234|0)[789][01]\d{8}/, "Moving to phone/WhatsApp removes PulseMarket protection."],
+  [/(https?:\/\/|www\.|wa\.me|t\.me|\b[\w-]+\s*\.\s*(com|net|org|me|ly|io|ng|co)\b)/i, "Be careful with links in chat. Do not enter password or bank details."],
+  [/(\+?234|0)[\s.\-()]*[789][01](?:[\s.\-()]*\d){8}/, "Moving to phone/WhatsApp removes PulseMarket protection."],
 ];
 export function ScamShield({ text }) {
   const warning = SCAM_PATTERNS.find(([re]) => re.test(text || ""))?.[1];
@@ -135,10 +146,16 @@ export function ScamShield({ text }) {
   return <p className="rounded-xl border border-brown bg-brown-soft p-3 text-sm font-semibold text-brown-dark">Chat Scam Shield: {warning}</p>;
 }
 
-export function SafeMeetupTimer() {
-  const [started, setStarted] = useState(null);
-  const [checked, setChecked] = useState(false);
-  const [now, setNow] = useState(0);
+export function SafeMeetupTimer({ orderId }) {
+  const key = `pm-meetup-timer:${orderId || "general"}`;
+  const read = (k) => { try { const v = Number(localStorage.getItem(k)); return v && Date.now() - v < 12 * 3600e3 ? v : null; } catch { return null; } };
+  const [box, setBox] = useState(() => ({ key, started: read(key), checked: false }));
+  // Order A -> B without remount must not show A's timer.
+  const started = box.key === key ? box.started : read(key);
+  const checked = box.key === key ? box.checked : false;
+  const setStarted = (v) => setBox((b) => ({ key, started: v, checked: b.key === key ? b.checked : false }));
+  const setChecked = (v) => setBox((b) => ({ key, started: b.key === key ? b.started : read(key), checked: v }));
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!started || checked) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -151,10 +168,13 @@ export function SafeMeetupTimer() {
       <h2 className="font-bold">Safe Meetup Timer</h2>
       <p className="mt-1 text-neutral-500">Meet in a public place. Start when you arrive, check in when safe. This timer stays on this phone — it does not send alerts yet.</p>
       {started ? <p className="mt-3 text-2xl font-extrabold">{mins}:{String(secs).padStart(2, "0")}</p> : null}
-      {checked ? <p className="mt-2 font-semibold">Checked in safe.</p> : started ? (
-        <PrimaryButton className="mt-3 w-full" onClick={() => setChecked(true)}>I am safe — check in</PrimaryButton>
+      {checked ? (<>
+        <p className="mt-2 font-semibold">Checked in safe.</p>
+        <GhostButton className="mt-3 w-full" onClick={() => { setChecked(false); setStarted(null); try { localStorage.removeItem(key); } catch {} }}>Reset timer</GhostButton>
+      </>) : started ? (
+        <PrimaryButton className="mt-3 w-full" onClick={() => { setChecked(true); try { localStorage.removeItem(key); } catch {} }}>I am safe — check in</PrimaryButton>
       ) : (
-        <PrimaryButton className="mt-3 w-full" onClick={() => { setStarted(Date.now()); setNow(Date.now()); }}>Start meetup timer</PrimaryButton>
+        <PrimaryButton className="mt-3 w-full" onClick={() => { const t = Date.now(); setStarted(t); setNow(t); try { localStorage.setItem(key, String(t)); } catch {} }}>Start meetup timer</PrimaryButton>
       )}
     </section>
   );
@@ -173,13 +193,14 @@ export function EvidencePack({ order, listing }) {
     `Meetup/shipping: ${order.meetup_spot || order.ship_to_state || "—"}`,
     `Created: ${order.created_at || "—"}`,
     "Keep chat, photos, handoff/tracking proof inside PulseMarket.",
+    "Share this pack only with the PulseMarket team — it can show your meetup spot.",
   ].join("\n");
   function download() {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     a.download = `pulsemarket-evidence-${order.code}.txt`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     setNote("Evidence pack downloaded.");
   }
   async function copy() {

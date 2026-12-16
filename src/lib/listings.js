@@ -66,6 +66,15 @@ export function maxPriceFor(currency = "NGN") {
 // currency pass nothing and get the NGN cap.
 function checkListingValues(patch, currency = "NGN", ownerId = null) {
   const clean = { ...patch };
+  // 2026-12-16: public listing text must not carry contact details —
+  // a WhatsApp number in the description bypassed chat/comment rules.
+  for (const k of ["title", "description", "swap_wants"]) {
+    const v = String(clean[k] || "");
+    if (/(https?:\/\/|www\.|wa\.me|t\.me)/i.test(v)
+      || /(\+?234|0)[789][01]\d{8}/.test(v.replace(/[\s.\-()]/g, ""))
+      || /\b(whatsapp me|dm me|message me on)\b/i.test(v))
+      throw new Error("Do not put phone numbers or links in a listing — chat inside PulseMarket instead.");
+  }
   if (clean.title !== undefined) {
     const t = String(clean.title || "").trim();
     if (!t || t.length > 120) {

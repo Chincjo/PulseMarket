@@ -8,7 +8,7 @@ import { CopySupportEmail, GhostButton, Logo, PrimaryButton } from "../component
 import { useAuth } from "../lib/auth";
 
 const SAFETY = [
-  { title: "Money on hold", body: "The buyer pays into hold. The seller never touches it until the buyer confirms." },
+  { title: "Money on hold", body: "The buyer pays into hold. For shipping, half the carrier cost can advance after proof; the rest releases after the buyer confirms, or automatically after 48 hours." },
   { title: "Meet + inspect", body: "Meet at a safe spot, scan the seller code, check the item with photo and video." },
   { title: "Released", body: "Money releases to the seller after approval — or automatically after 48 hours." },
 ];
@@ -21,6 +21,7 @@ export default function Welcome() {
       <h1 className="mt-6 text-3xl font-bold">PulseMarket</h1>
       <p className="mt-2 max-w-sm text-neutral-500">
         Buy and sell safely with verified people around the world.
+        Students 16+ only.
       </p>
 
       <div className="mt-8 w-full max-w-sm space-y-3 text-left">
@@ -36,8 +37,8 @@ export default function Welcome() {
       </div>
 
       <div className="mt-8 w-full max-w-sm space-y-2">
-        <Link to="/verify" className="block">
-          <PrimaryButton className="w-full">Join & verify</PrimaryButton>
+        <Link to="/signup" className="block">
+          <PrimaryButton className="w-full">Create student account</PrimaryButton>
         </Link>
         <Link to="/signin" className="block">
           <GhostButton className="w-full">

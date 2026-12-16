@@ -5,9 +5,16 @@ import { supabase } from "./supabase";
 // so plainly instead of faking security.
 async function rpc(name, args) {
   if (!supabase) return { notOn: true };
-  const { data, error } = await supabase.rpc(name, args);
+  // Night check 2026-12-15: only PostgREST "function not in schema
+  // cache" (PGRST202) means not switched on. Any other error (blocked
+  // request, weak network) must fail CLOSED — the old broad match let
+  // a blocked admin_pin_status request open the admin panel.
+  const { data, error } = await Promise.race([
+    supabase.rpc(name, args),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("Network is slow — please try again.")), 15000)),
+  ]);
   if (error) {
-    if (/function|schema cache|does not exist|not found/i.test(error.message || ""))
+    if (error.code === "PGRST202") // message match removed 2026-12-16: a missing helper inside a live RPC must not open admin
       return { notOn: true };
     throw new Error(error.message || "Something went wrong. Please try again.");
   }
@@ -25,14 +32,16 @@ export const savePayoutBank = (bankName, accountNumber, accountName) =>
     p_account_name: accountName,
   });
 
+const timed = (p) => Promise.race([p, new Promise((_, rej) =>
+  setTimeout(() => rej(new Error("Network is slow — please try again.")), 15000))]);
 export async function mfaState() {
   if (!supabase) return { notOn: true, factors: [] };
   const [{ data: aal, error: aalError }, { data: factors, error: factorError }] =
-    await Promise.all([
+    await timed(Promise.all([
       supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
       supabase.auth.mfa.listFactors(),
-    ]);
-  if (aalError || factorError) return { notOn: true, factors: [] };
+    ]));
+  if (aalError || factorError) throw new Error("Could not check two-step login — please try again.");
   return {
     currentLevel: aal?.currentLevel || "aal1",
     nextLevel: aal?.nextLevel || "aal1",
@@ -40,25 +49,25 @@ export async function mfaState() {
   };
 }
 export async function enrollMfa() {
-  const { data, error } = await supabase.auth.mfa.enroll({
+  const { data, error } = await timed(supabase.auth.mfa.enroll({
     factorType: "totp",
     friendlyName: "PulseMarket",
-  });
+  }));
   if (error) throw error;
   return data;
 }
 export async function verifyMfa(factorId, code) {
   const { data: challenge, error: challengeError } =
-    await supabase.auth.mfa.challenge({ factorId });
+    await timed(supabase.auth.mfa.challenge({ factorId }));
   if (challengeError) throw challengeError;
-  const { error } = await supabase.auth.mfa.verify({
+  const { error } = await timed(supabase.auth.mfa.verify({
     factorId,
     challengeId: challenge.id,
     code: String(code || "").trim(),
-  });
+  }));
   if (error) throw error;
 }
 export async function unenrollMfa(factorId) {
-  const { error } = await supabase.auth.mfa.unenroll({ factorId });
+  const { error } = await timed(supabase.auth.mfa.unenroll({ factorId }));
   if (error) throw error;
 }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
+import { useAuth } from "../lib/auth";
+import { isOwnerUser } from "../lib/disputes";
 import {
   adminPinStatus, enrollMfa, fetchPayoutBank, lockAdminPin, mfaState,
   savePayoutBank, setAdminPin, unenrollMfa, verifyAdminPin, verifyMfa,
@@ -11,17 +13,33 @@ const card = "rounded-[18px] border border-neutral-200 bg-neutral-50 p-5 dark:bo
 // keeps only a bcrypt hash, wrong tries lock, unlock lives 15 min
 // in memory + server row, idle 15 min relocks.
 export function AdminPinGate({ children }) {
-  const [state, setState] = useState("checking"); // checking|notOn|setup|locked|open
+  const { user } = useAuth();
+  const [box, setBox] = useState({ uid: null, s: "checking" }); // checking|notOn|setup|locked|open|error
+  const state = box.uid === (user?.id || null) ? box.s : "checking"; // never carry "open" across accounts
+  const uid = user?.id || null;
+  const setState = useCallback((s) => setBox((b) => ({ uid, s: typeof s === "function" ? s(b.uid === uid ? b.s : "checking") : s })), [uid]);
   const [pin, setPin] = useState("");
   const [pin2, setPin2] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const idle = useRef(null);
+  const inFlight = useRef(false);
+  const check = useCallback((showChecking) => {
+    if (showChecking) setState("checking");
+    adminPinStatus()
+      .then((r) => {
+        if (r.notOn) setState("notOn");
+        else if (!r.data?.is_set) setState("setup");
+        else setState(r.data?.unlocked ? "open" : "locked");
+      })
+      .catch(() => setState("error")); // fail closed, never open
+  }, [setState]);
   const relock = useCallback(() => {
     setState((s) => (s === "open" ? "locked" : s));
-    lockAdminPin().catch(() => {});
-  }, []);
+    lockAdminPin().catch(() => setTimeout(() => lockAdminPin().catch(() => {}), 5000));
+  }, [setState]);
   useEffect(() => {
+    if (!isOwnerUser(user)) return;
     let live = true;
     adminPinStatus()
       .then((r) => {
@@ -30,9 +48,20 @@ export function AdminPinGate({ children }) {
         else if (!r.data?.is_set) setState("setup");
         else setState(r.data?.unlocked ? "open" : "locked");
       })
-      .catch(() => live && setState("notOn"));
+      .catch(() => live && setState("error"));
     return () => { live = false; };
-  }, []);
+  }, [user, setState]);
+  // Server unlock is a fixed 15 min; recheck so an active owner is
+  // sent back to the PIN screen instead of hitting failing RPCs.
+  useEffect(() => {
+    if (state !== "open") return;
+    const t = setInterval(() => {
+      adminPinStatus().then((r) => {
+        if (!r.notOn && r.data?.is_set && !r.data?.unlocked) setState("locked");
+      }).catch(() => {});
+    }, 60000);
+    return () => clearInterval(t);
+  }, [state, setState]);
   useEffect(() => {
     if (state !== "open") return;
     const arm = () => {
@@ -51,17 +80,26 @@ export function AdminPinGate({ children }) {
 
   async function submit(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || inFlight.current) return;
     if (!/^\d{6,12}$/.test(pin)) { setMsg("PIN must be 6–12 digits."); return; }
     if (state === "setup" && pin !== pin2) { setMsg("PINs do not match."); return; }
+    inFlight.current = true;
     setBusy(true); setMsg("");
     try {
       const r = state === "setup" ? await setAdminPin(pin) : await verifyAdminPin(pin);
       if (r.notOn) { setState("notOn"); return; }
+      // Draft SQL returns {unlocked:false,error} for a wrong PIN so the
+      // failed-tries counter commits (raising would roll it back).
+      if (r.data?.unlocked !== true) { setMsg(r.data?.error || "Wrong PIN."); return; }
       setPin(""); setPin2(""); setState("open");
     } catch (err) { setMsg(err.message); }
-    finally { setBusy(false); }
+    finally { inFlight.current = false; setBusy(false); }
   }
+  if (!isOwnerUser(user)) return children; // panel shows its own not-available page; no PIN banner leak
+  if (state === "error")
+    return (<div className="mx-auto max-w-sm space-y-3 px-4 py-10 text-sm">
+      <p className="text-neutral-500">Could not check the admin lock. Admin stays locked until the check works.</p>
+      <PrimaryButton className="w-full" onClick={() => check(true)}>Try again</PrimaryButton></div>);
   if (state === "checking")
     return <p className="mx-auto max-w-3xl px-4 py-6 text-sm text-neutral-500">Checking admin lock…</p>;
   if (state === "notOn")

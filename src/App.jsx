@@ -1,6 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Analytics } from "@vercel/analytics/react";
 const Home = lazy(() => import("./pages/Home.jsx"));
 const Search = lazy(() => import("./pages/Search.jsx"));
 const Sell = lazy(() => import("./pages/Sell.jsx"));
@@ -24,9 +23,11 @@ const Settings = lazy(() => import("./pages/Settings.jsx"));
 const Verify = lazy(() => import("./pages/Verify.jsx"));
 const Welcome = lazy(() => import("./pages/Welcome.jsx"));
 const SignIn = lazy(() => import("./pages/SignIn.jsx"));
+const SignUp = lazy(() => import("./pages/SignUp.jsx"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword.jsx"));
 const ListingDetail = lazy(() => import("./pages/ListingDetail.jsx"));
-import { CopySupportEmail, Logo } from "./components/ui.jsx";
+const Legal = lazy(() => import("./pages/Legal.jsx"));
+import { CopySupportEmail, LegalLinks, Logo } from "./components/ui.jsx";
 import { GraceBall } from "./components/GracePicker.jsx";
 import { getSettings, getVerification, saveVerification } from "./lib/store";
 import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
@@ -127,6 +128,7 @@ function Shell() {
   // wait. Bumping verifyNonce re-runs the check.
   const [verifyTimedOut, setVerifyTimedOut] = useState(false);
   const [verifyNonce, setVerifyNonce] = useState(0);
+  const [verifyCheckedFor, setVerifyCheckedFor] = useState(null);
   // Poll guards: the hourly auto-release must never run twice at once
   // (a slow check overlapping the next hour's tick), and neither poll
   // needs to run while the tab is hidden.
@@ -440,6 +442,7 @@ function Shell() {
           if (timer) clearTimeout(timer);
           verifyUserRef.current = user.id;
           verifyDoneRef.current = true;
+          setVerifyCheckedFor(user.id);
           if (isFirstCheck) setVerifying(false);
         }
       }
@@ -600,10 +603,26 @@ function Shell() {
     };
   }, [user]);
 
+  // Legal pages (2026-12-16): public in every state — a visitor
+  // must read Privacy/Terms/Copyright before joining, and a
+  // suspended or unverified user must still reach them.
+  const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname];
+  if (legalKind) {
+    return (
+      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+        <main className="mx-auto max-w-2xl px-4 pb-12 pt-6">
+          <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading…</p>}>
+            <Legal kind={legalKind} />
+          </Suspense>
+        </main>
+      </div>
+    );
+  }
+
   // While the server check is in flight the loading screen holds,
   // even when a device copy exists — the device copy is not proof
   // of approval (see the verifying note above).
-  if (loading || (user && verifying)) {
+  if (loading || (user && verifying) || (user && verifyCheckedFor !== user.id && !verifyTimedOut)) {
     return (
       <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <Logo size={56} />
@@ -648,6 +667,7 @@ function Shell() {
               setVerification(deviceCopy);
               verifyUserRef.current = user.id;
               verifyDoneRef.current = true;
+          setVerifyCheckedFor(user.id);
               setVerifyTimedOut(false);
               // Morning deep check 2026-12-10: this used to open the
               // full app on the device copy with no server re-check
@@ -676,11 +696,13 @@ function Shell() {
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes>
+            <Route path="/signup" element={<SignUp />} />
             <Route path="/verify" element={<Verify onVerified={setVerification} />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Welcome />} />
           </Routes></Suspense>
+          <LegalLinks className="mt-6" />
         </main>
       </div>
     );
@@ -701,6 +723,7 @@ function Shell() {
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes key={user.id}>
+            <Route path="/signup" element={<SignUp />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="*" element={<Verify onVerified={setVerification} />} />
@@ -742,7 +765,9 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
-          {location.pathname === "/signin" ? (
+          {location.pathname === "/signup" ? (
+            <SignUp />
+          ) : location.pathname === "/signin" ? (
             <SignIn />
           ) : location.pathname === "/forgot-password" ? (
             <ForgotPassword />
@@ -813,6 +838,7 @@ function Shell() {
           <Route path="/plans" element={<Plans />} />
           <Route path="/settings" element={<Settings applyAppearance={applyAppearance} />} />
           <Route path="/verify" element={<Verify onVerified={setVerification} />} />
+          <Route path="/signup" element={<SignUp />} />
           {/* (2026-12-12 morning check) A password-reset link
               creates a recovery session, so the student is
               signed in when they land — /signin must exist in
@@ -822,6 +848,7 @@ function Shell() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="*" element={<NotFound />} />
         </Routes></Suspense>
+        <LegalLinks className="mt-10" />
       </main>
 
       {/* Milestone 42b: the minimised grace picker — a small ball
@@ -905,7 +932,6 @@ export default function App() {
       <AuthProvider>
         <Shell />
       </AuthProvider>
-      <Analytics />
     </ErrorBoundary>
   );
 }

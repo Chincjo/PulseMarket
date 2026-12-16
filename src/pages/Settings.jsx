@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { getSettings, getVerification, saveSettings } from "../lib/store";
+import { LegalLinks } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchBlockedIds } from "../lib/chat";
 import { universityState } from "../lib/data";
@@ -343,6 +344,12 @@ export default function Settings({ applyAppearance }) {
             Return / dispute and PulseMarket notices always come through, even if you turn the
             others off — the team needs to reach you about a frozen order.
           </p>
+          <p className="text-sm text-neutral-500">
+            Email: turning <b>Boost</b> off also stops optional listing-expiry
+            reminder emails. Receipt, order and dispute emails are account
+            emails and still come while your account is open. You can also
+            reply “unsubscribe” to any optional email.
+          </p>
           <label className="flex items-center justify-between text-sm">
             <span>
               Price drops on saved items
@@ -371,6 +378,7 @@ export default function Settings({ applyAppearance }) {
               promised nothing extra and its value was never read.
               The verifications.chat_verified_only column stays in the
               database (locked on resubmit by SQL) — UI removal only. */}
+          <LegalLinks className="justify-start" />
           <p className="text-sm text-neutral-500">
             Blocked users:{" "}
             {blockedCount === null
@@ -401,9 +409,11 @@ export default function Settings({ applyAppearance }) {
                 // been cleared.
                 try {
                   await signOut();
-                } finally {
-                  window.location.reload();
-                }
+                } catch { /* offline: local wipe below still signs this phone out */ }
+                Object.keys(localStorage)
+                  .filter((k) => k.startsWith("sb-"))
+                  .forEach((k) => localStorage.removeItem(k));
+                window.location.reload();
               }
             }}
             className="rounded-full border border-red-300 px-4 py-2 text-sm font-semibold text-red-600 dark:border-red-900 dark:text-red-400"
@@ -446,6 +456,7 @@ export default function Settings({ applyAppearance }) {
               seller pays the return. Disputes are reviewed by the PulseMarket team.
             </p>
             <p>Version 0.1 — foundation build. Support: pulsemarketsupport@gmail.com</p>
+            <LegalLinks className="justify-start" />
           </div>
         </Row>
       </div>

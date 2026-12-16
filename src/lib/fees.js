@@ -1,26 +1,10 @@
-// PulseMarket fee rules (Richard locked 2026-12-13). Cash face-to-face
-// deals have NO fee. Held / in-app payments: buyer pays a flat 6%
-// service fee on the item price; no separate secure fee (secureFee
-// stays 0 for order-row compatibility). Seller keeps full item price.
-// Server twin pm_fee_breakdown matches (milestone-62).
-//
-// Milestone 25 — currency-aware, SAME formula as the database
-// (pm_fee_breakdown). NGN constants: flat 150, threshold 5000, cap 2000,
-// secure flat 100. For currency C with rate R = NGN per 1 unit of C:
-//   flat = max(2, round(150 / R)); threshold = max(1, round(5000 / R));
-//   cap = max(1, ceil(2000 / R)); secureFlat = max(1, round(100 / R)).
-// Cash or price 0 → 0 / 0. Else service = price < threshold ? flat
-// : max(flat, min(round(price * 0.05), cap)) — Milestone 42 (B2):
-// the percent branch never drops below the flat fee, so $3–$9
-// foreign items pay the flat fee instead of $0. Milestone 43:
-// the flat fee minimum is 2, not 1 (Richard, 2026-12-06 — $2 is
-// the reasonable amount buyers will pay; $3 would cost more than
-// the item on the cheapest listings). NGN is unchanged: its flat
-// is ₦150, above the minimum. Secure =
-// round(price * 0.015) + secureFlat. A new user's grace period
-// waives the service fee only (see grace.js).
-// Check: USD @1450 → 2 / 3 / 2 / 1, so $3 held → service 2, secure 1;
-// $100 held → service 2, secure 3. NGN @1 → 150 / 5000 / 2000 / 100.
+// PulseMarket fee rules (Richard locked 2026-12-13, milestone-62).
+// Cash face-to-face = NO fee. Held / in-app: buyer pays flat 6% of
+// item price (secureFee stays 0, folded in); seller keeps full price.
+// Grace period may waive the service fee (grace.js). The old flat/
+// 5%-capped formula is DEAD — do not restore it. Server twin:
+// pm_fee_breakdown. Check: ₦5,000 held -> ₦300 fee, ₦5,300 total
+// before shipping; shipping = carrier estimate + 5% handling.
 import { currencySymbol, ngnRateFor } from "./data";
 import { graceFeeWaived } from "./grace";
 

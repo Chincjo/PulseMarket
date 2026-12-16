@@ -273,6 +273,7 @@ export default function Wallet() {
         </div>
       )}
 
+
       <section>
         <h2 className="mb-3 text-lg font-bold">Money in / out</h2>
         {loading ? (

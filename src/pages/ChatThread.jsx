@@ -1223,6 +1223,8 @@ export default function ChatThread({ verification }) {
       </div>
 
       <ScamShield text={draft} />
+      {/* Warn the person RECEIVING a scam message too, not only the sender. */}
+      <ScamShield text={messages.filter((m) => m.sender_id !== user.id).slice(-5).map((m) => m.body).join(" \n ")} />
       <form onSubmit={handleSend} className="flex items-center gap-2.5">
         <input
           className="min-h-12 flex-1 rounded-full border border-neutral-300 bg-white px-5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"

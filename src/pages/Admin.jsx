@@ -37,6 +37,7 @@ import {
 } from "../lib/orders";
 import { approveShippingProof, checkSellerDebtForPayout, fetchShippingProofQueue, formatDebtByCurrency } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
+import { withEmailFooter } from "../lib/email";
 import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, fetchLockedPins, unlockDeliveryPin, unlockHandoff } from "../lib/handoff";
 import { fetchEvidenceForOrder, useSignedEvidenceUrls } from "../lib/evidence";
@@ -2643,7 +2644,10 @@ function AdminPanel() {
             <h2 className="font-semibold">Expiry emails to send ({expiryEmails.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Listing expiry warnings (7/3/1 days). The in-app notification
-              already went to the owner; send this email by hand, then mark it sent.
+              already went to the owner; send this email by hand — copy the
+              WHOLE body below including the unsubscribe footer — then mark it sent.
+              If the seller replied “unsubscribe” or turned Boost notifications
+              off, do not send; mark it sent to clear it.
             </p>
             {expiryEmailError ? <p className="mt-2 text-sm text-red-600">{expiryEmailError}</p> : null}
             {secondaryLoading ? (
@@ -2657,7 +2661,7 @@ function AdminPanel() {
                   <li key={r.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
                     <p className="font-bold">{r.email_subject}</p>
                     <p className="text-neutral-500">To: {r.email_to} · {timeAgo(r.created_at)}</p>
-                    <p className="mt-1 whitespace-pre-wrap text-neutral-500">{r.email_body}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-neutral-500">{withEmailFooter(r.email_body)}</p>
                     <div className="mt-2">
                       <GhostButton disabled={busyAction !== ""} onClick={() => handleExpiryEmailSent(r)}>
                         {busyAction === `expiry-email-${r.id}` ? "Marking…" : "Mark email sent"}

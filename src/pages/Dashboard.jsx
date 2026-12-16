@@ -24,6 +24,7 @@ import {
   currentPlan, expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
   redeemPlanBoost, renewListing,
 } from "../lib/plans";
+import { fetchWelcomeBonus, redeemWelcomeBoost } from "../lib/signup";
 
 // (M56) L3: the actions below used to await with no ceiling — a
 // hung connection left the button on its busy label for ever (same
@@ -76,6 +77,7 @@ export default function Dashboard() {
   // Plans & boost (Richard, 2026-12-13): active plan + included
   // boosts left, for the per-item Renew / Boost buttons.
   const [myPlan, setMyPlan] = useState(null);
+  const [welcomeBoost, setWelcomeBoost] = useState("");
   // Fix 7 (Richard design 2): Buying / Selling rows filter the
   // orders list below and scroll to it. "all" = everything.
   const [orderFilter, setOrderFilter] = useState("all");
@@ -115,13 +117,15 @@ export default function Dashboard() {
       // to their empty states and the catch below never fired. Each
       // list settles on its own: a failed list keeps what was already
       // on screen, and the loadError banner says so.
-      const [listingsRes, ordersRes, plansRes] = await Promise.all([
+      const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
         fetchMyPlans(user.id).catch(() => ({ rows: [] })),
+        fetchWelcomeBonus().catch(() => ({ status: "" })),
       ]);
       if (mounted.current) {
         setMyPlan(currentPlan(plansRes.rows));
+        setWelcomeBoost(bonusRes.status || "");
       }
       if (mounted.current) {
         if (listingsRes.failed || ordersRes.failed) {
@@ -342,6 +346,7 @@ export default function Dashboard() {
     if (busyRef.current) return;
     // Morning deep check 2026-12-14: spending money/credit needs
     // a confirm — one accidental tap used to do it.
+    if (kind === "welcome-boost" && !window.confirm(`Use your FREE welcome boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
     if (kind === "plan-boost" && !window.confirm(`Use one included plan boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
     if (kind === "boost" && !window.confirm(`Boost "${listing.title}" for ₦500 (7 days)? You pay into the PulseMarket account and the team starts it after confirming payment.`)) return;
     busyRef.current = listing.id;
@@ -351,6 +356,9 @@ export default function Dashboard() {
       if (kind === "renew") {
         await withTimeout(renewListing(listing.id));
         setPlanNotice(`"${listing.title}" renewed — live for 30 more days.`);
+      } else if (kind === "welcome-boost") {
+        await withTimeout(redeemWelcomeBoost(listing.id));
+        setPlanNotice(`Free welcome boost live on "${listing.title}" for 7 days.`);
       } else if (kind === "plan-boost") {
         await withTimeout(redeemPlanBoost(listing.id));
         setPlanNotice(`Plan boost live on "${listing.title}" for 7 days.`);
@@ -380,6 +388,15 @@ export default function Dashboard() {
           Your {myPlan.plan_months === 12 ? "1 year" : `${myPlan.plan_months} months`} plan is active
           until {new Date(myPlan.expires_at).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}
           {" "}· {planBoostsLeft(myPlan)} included boost{planBoostsLeft(myPlan) === 1 ? "" : "s"} left.
+        </p>
+      ) : null}
+      {welcomeBoost === "available" ? (
+        <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
+          <b>Free welcome boost ready.</b> Tap “Use free boost” on your first listing — 7 days at the top, free.
+        </p>
+      ) : welcomeBoost === "pending" ? (
+        <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">
+          Your free welcome boost unlocks after verification approval.
         </p>
       ) : null}
       {planNotice ? (
@@ -599,7 +616,11 @@ export default function Dashboard() {
                   </GhostButton>
                 ) : null}
                 {d.status === "active" && !isListingExpired(d) && !isBoosted(d) ? (
-                  planBoostsLeft(myPlan) > 0 ? (
+                  welcomeBoost === "available" ? (
+                    <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "welcome-boost")}>
+                      Use free boost · 7 days
+                    </GhostButton>
+                  ) : planBoostsLeft(myPlan) > 0 ? (
                     <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "plan-boost")}>
                       Use plan boost · 7 days
                     </GhostButton>

@@ -39,10 +39,12 @@ export function estimateSwapValue({ newPrice, condition, category, damage, curre
   if (cond === undefined || !category) return 0;
   const dmg = DAMAGE_LEVELS.find((d) => d.value === damage)?.factor ?? 1;
   const rate = ngnRateFor(currency || "NGN");
-  const base = Number(newPrice) > 0
-    ? Number(newPrice)
+  const cap = Math.max(1, Math.round(50000000 / rate));
+  const raw = Number(newPrice);
+  const base = Number.isFinite(raw) && raw > 0
+    ? Math.min(raw, cap)
     : Math.round((CATEGORY_BASE_NGN[category] ?? 10000) / rate);
-  return Math.max(0, Math.round(base * cond * dmg));
+  return Math.min(cap, Math.max(0, Math.round(base * cond * dmg)));
 }
 
 // Richard: a price way above our estimate turns the box red and
@@ -82,11 +84,13 @@ export async function uploadSwapVideo(userId, file) {
   if (file.size > 50 * 1024 * 1024) {
     throw new Error("That video is too big — keep swap videos under 50MB.");
   }
-  const ext = (file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+  const ext = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!["mp4", "mov", "webm", "m4v", "3gp"].includes(ext))
+    throw new Error("That file is not a video — choose an MP4, MOV or WebM video.");
   const path = `${userId}/swap-${Date.now()}.${ext}`;
   const { error } = await supabase.storage
     .from(LISTING_PHOTOS_BUCKET)
-    .upload(path, file, { contentType: file.type || "video/mp4", upsert: false });
+    .upload(path, file, { contentType: file.type?.startsWith("video/") ? file.type : `video/${ext === "mov" ? "quicktime" : ext}`, upsert: false });
   if (error) throw error;
   return supabase.storage.from(LISTING_PHOTOS_BUCKET).getPublicUrl(path).data.publicUrl;
 }
@@ -150,6 +154,11 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
   if (!supabase) throw new Error("Supabase is not configured.");
   // 2026-12-15: %-encoded paths bypass the media delete guard.
   if ((photos || []).some((ph) => /[%\\]/.test(String(ph)))) throw new Error("That photo link is not allowed.");
+  if ((photos || []).length > 4 || String(title || "").length > 120 || String(description || "").length > 1000)
+    throw new Error("Keep the offer title under 120 characters, description under 1,000, and at most 4 photos.");
+  for (const n of [moneyAmount, topUpAmount, offerEstimate])
+    if (n != null && (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > 50000000))
+      throw new Error("That money amount does not look right.");
   const { data, error } = await supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
     offer_title: title || null, offer_description: description || null,
@@ -173,7 +182,7 @@ export async function fetchSwapOffers(listingId) {
     .from("swap_offers").select("*")
     .eq("listing_id", listingId)
     .order("created_at", { ascending: false }).limit(100);
-  if (error) return [];
+  if (error) { if (notOn(error)) return []; throw new Error("Could not load swap offers."); }
   return data || [];
 }
 

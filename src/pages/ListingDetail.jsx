@@ -729,7 +729,8 @@ export default function ListingDetail() {
         </p>
         <p className="mt-1 text-neutral-500">
           The seller keeps the full {formatMoney(listing.price, listingCurrency)}. Held money
-          releases only after the buyer confirms the item. If the buyer is in their free
+          releases after the buyer confirms the item, or automatically 48 hours after
+          delivery (shipping may advance half the carrier cost after proof). If the buyer is in their free
           days, the service fee is waived at checkout and the held total is lower.
         </p>
         </div>

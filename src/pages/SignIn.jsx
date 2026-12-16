@@ -321,14 +321,15 @@ export default function SignIn() {
 
   async function submitMfa(e) {
     e.preventDefault();
-    if (busy || !mfaFactor) return;
+    if (busy || inFlightRef.current || !mfaFactor) return;
+    inFlightRef.current = true;
     setBusy(true); setError("");
     try {
       await verifyMfa(mfaFactor.id, mfaCode);
       navigate("/");
     } catch {
       setError("That code did not work. Check your authenticator app and try again.");
-    } finally { setBusy(false); }
+    } finally { inFlightRef.current = false; setBusy(false); }
   }
 
   if (mfaFactor) {
@@ -343,6 +344,11 @@ export default function SignIn() {
             {busy ? "Checking…" : "Confirm code"}
           </PrimaryButton>
         </form>
+        <button type="button" disabled={busy}
+          onClick={async () => { try { await signOut("local"); setMfaFactor(null); setMfaCode(""); } catch { setError("Could not sign out — you are still signed in. Try again."); } }}
+          className="mt-3 min-h-11 w-full text-sm font-semibold text-brown underline">
+          Sign out instead
+        </button>
         <TrustLine />
       </div></div>
     );
@@ -491,8 +497,8 @@ export default function SignIn() {
               <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-full border border-neutral-300 text-sm font-black text-black">G</span>
               Continue with Google
             </GhostButton>
-            <Link to="/verify" className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#7d5027] bg-[#fff7ee] px-4 py-2 text-sm font-bold text-[#7d5027] shadow-[0_6px_18px_rgb(125_80_39/0.14)] transition hover:-translate-y-0.5">
-              New here? Join &amp; verify
+            <Link to="/signup" className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#7d5027] bg-[#fff7ee] px-4 py-2 text-sm font-bold text-[#7d5027] shadow-[0_6px_18px_rgb(125_80_39/0.14)] transition hover:-translate-y-0.5">
+              New here? Create student account
             </Link>
           </div>
         ) : (

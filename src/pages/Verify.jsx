@@ -32,6 +32,7 @@ import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import Turnstile from "../components/Turnstile";
 import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 import { useAuth } from "../lib/auth";
+import { saveSignupProfile } from "../lib/signup";
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -213,6 +214,8 @@ export default function Verify({ onVerified, initialVerification }) {
   // first use. One ref covers all of them: no two may run at once.
   const inFlightRef = useRef(false);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  // 16+ attestation (2026-12-16): students 16+, no DOB collected.
+  const [adult, setAdult] = useState(false);
 
   // Step 2 — student verification.
   // A rejected student submits again, so the form starts filled with
@@ -276,7 +279,16 @@ export default function Verify({ onVerified, initialVerification }) {
   // screen, and an approved student is not asked to submit again.
   // A failed check changes nothing: the device copy stays.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id) { navigate("/signup", { replace: true }); return; }
+    // Sign-up answers (2026-12-16): prefill + store server-side
+    // (safe-fail before M75). Verification itself is unchanged.
+    const sp = user.user_metadata?.signup_profile;
+    if (sp?.fullName) {
+      saveSignupProfile(sp).catch(() => {});
+      setUniversity((v) => v || sp.university || "");
+      setFullName((v) => v || sp.fullName || "");
+      setAccountType((v) => v || "student");
+    }
     // Another student's device copy on this phone: drop it now —
     // fields, state and storage — before it can pre-fill this
     // student's form or lend them the other student's invite code.
@@ -443,6 +455,10 @@ export default function Verify({ onVerified, initialVerification }) {
       setError("Password must be at least 6 characters.");
       return;
     }
+    if (!adult) {
+      setError("PulseMarket is for students 16 or older — confirm your age first.");
+      return;
+    }
     if (password !== confirm) {
       setError("The two passwords do not match.");
       return;
@@ -476,6 +492,10 @@ export default function Verify({ onVerified, initialVerification }) {
     // Entry guard, same as createAccount above: a double-tap
     // started Google sign-in twice.
     if (busy) return;
+    if (!adult) {
+      setError("PulseMarket is for students 16 or older — confirm your age first.");
+      return;
+    }
     setError("");
     if (!configured) {
       setError("Student accounts are being switched on — please check back shortly.");
@@ -1746,8 +1766,10 @@ export default function Verify({ onVerified, initialVerification }) {
             <p className="text-center text-sm text-red-600">{signOutError}</p>
           ) : null}
           <p className="text-center text-xs text-neutral-400">
-            By joining you agree to meet in safe places and never pay outside the
-            app for shipped items.
+            Students 16+ only. By joining you agree to the{" "}
+            <Link to="/terms" className="underline">Terms</Link> and{" "}
+            <Link to="/privacy" className="underline">Privacy Policy</Link> — meet in
+            safe places and never pay outside the app for shipped items.
           </p>
         </div>
       );
@@ -1839,8 +1861,10 @@ export default function Verify({ onVerified, initialVerification }) {
           <p className="text-center text-sm text-red-600">{signOutError}</p>
         ) : null}
         <p className="text-center text-xs text-neutral-400">
-          By joining you agree to meet in safe places and never pay outside the
-          app for shipped items.
+          Students 16+ only. By joining you agree to the{" "}
+          <Link to="/terms" className="underline">Terms</Link> and{" "}
+          <Link to="/privacy" className="underline">Privacy Policy</Link> — meet in
+          safe places and never pay outside the app for shipped items.
         </p>
       </div>
     );
@@ -1885,6 +1909,14 @@ export default function Verify({ onVerified, initialVerification }) {
           Confirm password
           <input value={confirm} onChange={(e) => setConfirm(e.target.value)} type="password" placeholder="Repeat your password" className={`${inputCls} mt-1`} />
         </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)}
+            className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+          <span>I am 16 or older and I agree to the{" "}
+            <Link to="/terms" className="font-semibold text-brown underline">Terms of Use</Link>{" "}
+            and <Link to="/privacy" className="font-semibold text-brown underline">Privacy Policy</Link>.
+            Under-16s cannot join.</span>
+        </label>
         <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
         {error ? (
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
@@ -1894,7 +1926,7 @@ export default function Verify({ onVerified, initialVerification }) {
         <PrimaryButton
           type="submit"
           className="w-full"
-          disabled={busy || !email || !password || !confirm || (TURNSTILE_SITE_KEY && !captchaToken)}
+          disabled={busy || !adult || !email || !password || !confirm || (TURNSTILE_SITE_KEY && !captchaToken)}
         >
           {busy ? "Creating account…" : "Create account"}
         </PrimaryButton>
