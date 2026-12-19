@@ -315,7 +315,7 @@ export default function Home({ user, verification }) {
             return (
               <>
                 <div className="grid grid-cols-2 gap-[18px]">
-                  {feed.slice(0, 12).map((l, i) => (
+                  {feed.slice(0, 60).map((l, i) => (
                     <ListingCard key={l.id} index={i} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
                   ))}
                 </div>

@@ -341,6 +341,8 @@ export default function Tracking() {
     setError("");
     setNotice("");
     setBusy(action);
+    let timedOut = false;
+    const pending = fn();
     try {
       // Morning deep check 2026-12-08: money actions used to await
       // with no ceiling — a hung connection left the button on its
@@ -348,7 +350,7 @@ export default function Tracking() {
       // could not tell whether the money had moved. The ceiling
       // frees the page; the catch below re-reads the order first,
       // so a retry cannot apply an action that already landed.
-      const result = await withTimeout(fn(), ms);
+      const result = await withTimeout(pending, ms);
       if (result?.order) setOrder(result.order);
       if (result?.reason) setNotice(result.reason);
       else if (result?.note) setNotice(result.note);
@@ -375,6 +377,12 @@ export default function Tracking() {
       // before the user can retry, and say so, instead of a
       // bare connection error that invites a double apply.
       if (err?.message === "Timed out") {
+        // Morning check 2026-12-17: keep the lock until the real
+        // action settles — freeing it let resolve-vs-reject race.
+        timedOut = true;
+        pending.then(async () => { await load(); setNotice("That action finished — the page now shows the latest status."); setError(""); })
+          .catch(() => {})
+          .finally(() => { if (busyRef.current === action) { busyRef.current = ""; setBusy(""); } });
         const refreshFailed = await load();
         setError(
           refreshFailed
@@ -385,8 +393,7 @@ export default function Tracking() {
         setError(err?.message || "Something went wrong. Please try again.");
       }
     } finally {
-      busyRef.current = "";
-      setBusy("");
+      if (!timedOut) { busyRef.current = ""; setBusy(""); }
     }
   }
 

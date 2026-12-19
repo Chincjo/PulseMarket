@@ -556,7 +556,7 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   if (!user) throw new Error("Sign in first to upload evidence.");
   const { data: order, error: orderError } = await supabase
     .from("orders")
-    .select("id, buyer_id, seller_id, status, frozen")
+    .select("id, buyer_id, seller_id, status, frozen, return_status")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError) throw orderError;
@@ -581,6 +581,9 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   // show the item actually received, so it can only be recorded
   // once the parcel has shipped. Packing videos (seller) are
   // unaffected — the seller films before shipping.
+  if (kind === "return" && !(order.return_status === "opened" && order.status === "delivered")) {
+    throw new Error("Record return evidence after the item is delivered and the return is opened — it must show the item going back.");
+  }
   if (kind === "unboxing" && !["shipped", "delivered"].includes(order.status)) {
     throw new Error("Record your unboxing video once the parcel has shipped — it must show the item you actually received.");
   }
@@ -599,9 +602,11 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   // dispute is open — the evidence is part of what the team is
   // reviewing. Handoff photos already refuse when frozen; Evidence
   // Locker uploads did not.
-  if (order.frozen) {
-    throw new Error("This order is frozen — a dispute is open. The PulseMarket team resolves it first.");
-  }
+  // 2026-12-18: frozen used to block ALL new evidence, so a seller
+  // could not answer an open dispute in-app. Uploads are allowed
+  // while frozen (deletes stay blocked); DB twin in milestone-79.
+  // Until that SQL runs the database may still refuse — the error
+  // surfaces plainly instead of the upload box silently failing.
   // Who may record what: the buyer records the unboxing, dispute
   // and return videos; the seller records the packing video and the
   // shipping photos. Either side could upload any kind before, so a

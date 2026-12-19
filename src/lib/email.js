@@ -21,7 +21,7 @@ export const TRANSACTIONAL_EMAIL_FOOTER =
   "can be stopped in PulseMarket > Settings > Notifications.";
 export function withEmailFooter(body, kind = "optional") {
   const text = String(body || "");
-  if (/unsubscribe|Settings > Notifications/.test(text)) return text;
+  if (text.trimEnd().endsWith(OPTIONAL_EMAIL_FOOTER.trim()) || text.trimEnd().endsWith(TRANSACTIONAL_EMAIL_FOOTER.trim())) return text;
   return text + (kind === "transactional" ? TRANSACTIONAL_EMAIL_FOOTER : OPTIONAL_EMAIL_FOOTER);
 }
 

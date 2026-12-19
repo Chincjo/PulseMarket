@@ -96,8 +96,16 @@ async function recordLedgerMove(order, moves, actorId) {
     currency: order.currency || "NGN",
     note: m.note || null,
     created_by: createdBy,
+    // M77 draft: real column + unique index, so one transfer cannot
+    // back two holds even in a parallel confirm race.
+    ...(m.transferRef ? { transfer_ref: m.transferRef } : {}),
   }));
-  const { error } = await supabase.from("wallet_ledger").insert(rows);
+  let { error } = await supabase.from("wallet_ledger").insert(rows);
+  if (error && (error.code === "PGRST204" || error.code === "42703")) {
+    // Column not switched on yet — retry without it (note still has it).
+    ({ error } = await supabase.from("wallet_ledger")
+      .insert(rows.map((r) => { const { transfer_ref: _ref, ...rest } = r; return rest; })));
+  }
   if (error) throw error;
 }
 
@@ -1051,7 +1059,9 @@ export async function confirmReceipt(orderId, user, opts = {}) {
   if (order.status !== "paid") {
     throw new Error(`This order is ${order.status} — there is no transfer to confirm.`);
   }
-  const receivedAmount = Math.floor(Number(opts?.receivedAmount) || 0);
+  const rawReceived = Number(opts?.receivedAmount) || 0;
+  if (!Number.isInteger(rawReceived)) throw new Error("Enter the transfer amount in whole naira — no kobo decimals.");
+  const receivedAmount = rawReceived;
   const transferRef = String(opts?.transferRef || "").trim().slice(0, 120).replace(/[^A-Za-z0-9]/g, "").toUpperCase(); // 2026-12-13: ABC-123 = abc123
   if (receivedAmount <= 0) {
     throw new Error("Enter the amount that actually arrived in the bank transfer before confirming.");
@@ -1188,6 +1198,14 @@ export async function confirmReceipt(orderId, user, opts = {}) {
       throw new Error(`This order is ${fresh.status} — there is no transfer to confirm.`);
     }
     order = fresh;
+    // 2026-12-18: a shipping re-price between the first read and
+    // this one changed the total — never book a larger hold than
+    // the transfer that actually arrived.
+    if (receivedAmount !== fresh.total) {
+      throw new Error(
+        `This order now needs ${formatMoney(fresh.total, fresh.currency || "NGN")} held, but ${formatMoney(receivedAmount, fresh.currency || "NGN")} arrived — the shipping fee changed. Do not confirm until the difference is settled.`
+      );
+    }
     // Morning deep check 2026-12-10: the reference used to live
     // only as text in the hold leg's note and was never looked up
     // — the same bank reference could confirm two different
@@ -1223,9 +1241,13 @@ export async function confirmReceipt(orderId, user, opts = {}) {
         kind: "hold",
         amount: order.total,
         note: `Held for order ${order.code} — received ${formatMoney(receivedAmount, order.currency || "NGN")}${transferRef ? ` (ref ${transferRef})` : ""}`,
+        transferRef: transferRef || null,
       },
     ], user);
   } catch (err) {
+    if (err?.code === "23505" && /transfer_ref/.test(err?.message || "")) {
+      throw new Error("This transfer reference is already on another order's hold — one transfer cannot back two orders.");
+    }
     if (err?.code === "23505") {
       return finishHeld();
     }
@@ -2682,7 +2704,15 @@ export async function fetchStuckReservedListings(user) {
       .order("created_at", { ascending: false })
       .limit(1000);
     if (ordersError) throw ordersError;
+    // 2026-12-19: accepted swaps reserve with no order — they are
+    // not stuck, and Back-to-active would un-reserve a live swap.
+    const { data: swaps, error: swapsError } = await supabase
+      .from("swap_offers").select("listing_id")
+      .in("listing_id", ids).eq("status", "accepted");
+    if (swapsError) throw swapsError;
+    const swapped = new Set((swaps || []).map((x) => x.listing_id));
     for (const listing of page) {
+      if (swapped.has(listing.id)) continue;
       const mine = (orders || []).filter((o) => o.listing_id === listing.id);
       if (mine.some((o) => OPEN.includes(o.status))) continue;
       stuck.push({ listing, latestOrder: mine[0] || null });

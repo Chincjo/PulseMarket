@@ -36,7 +36,7 @@ function BonusCards({ status }) {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2 text-left">
-        {[["M12 3v18M7 7c0-2 10-2 10 0s-10 3-10 6 10 4 10 2", "No service fee", "Pick your grace days after verification."],
+        {[["M12 3v18M7 7c0-2 10-2 10 0s-10 3-10 6 10 4 10 2", "No service fee", "Pick grace days within 24 hours after verification."],
           ["M5 19 19 5M9 5h10v10", "Free 7-day boost", "Boost your first listing free."]].map(([d, t, b]) => (
           <div key={t} className="rounded-2xl border border-[#eadbc9] bg-[#fff7ee] p-3 text-[#5f3c1d]">
             {icon(d)}<p className="mt-1 text-sm font-black">{t}</p><p className="text-xs leading-5">{b}</p>
@@ -71,27 +71,36 @@ export default function SignUp() {
     if (!user) return;
     let pending = null;
     try { pending = JSON.parse(sessionStorage.getItem("pm-signup-profile") || "null"); } catch { /* ignore */ }
-    const p = pending || user.user_metadata?.signup_profile;
+    // Night check 2026-12-16: pending answers are bound to the typed
+    // email — on a shared phone they must never land on another signer.
+    const p = (pending?.email && pending.email === (user.email || "").toLowerCase() ? pending.profile : null)
+      || user.user_metadata?.signup_profile;
     fetchWelcomeBonus().then((b) => setBonus(b.status)).catch(() => {});
     if (!p?.fullName) return;
-    sessionStorage.removeItem("pm-signup-profile");
-    saveSignupProfile(p).finally(() => navigate("/verify", { replace: true }));
+    // 2026-12-18: only drop the saved answers once they are stored
+    // server-side — before M75 the save safe-fails and removing
+    // them lost the promised profile/bonus for Google sign-ups.
+    // Either way go to Verify; it prefills and surfaces reg errors.
+    saveSignupProfile(p)
+      .then((saved) => { if (saved) sessionStorage.removeItem("pm-signup-profile"); })
+      .catch(() => {})
+      .finally(() => navigate("/verify", { replace: true }));
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function validatePage(n) {
     const p = profile();
     if (n === 1) {
-      if (p.fullName.length < 2) return "Enter your full name.";
+      if (p.fullName.length < 2 || p.fullName.length > 100) return "Enter your full name (under 100 characters).";
       if (!EMAIL_RE.test(f.email.trim())) return "Enter a valid email address.";
       if (f.password.length < 6) return "Password must be at least 6 characters.";
       if (f.password !== f.confirm) return "The two passwords do not match.";
     }
     if (n === 2) {
-      if (p.university.length < 2) return "Enter your university.";
+      if (p.university.length < 2 || p.university.length > 160) return "Enter your university (under 160 characters).";
       if (!Number.isInteger(p.age) || p.age < 16 || p.age > 100) return "PulseMarket is for students 16 or older — enter your age.";
       if (!p.level) return "Choose your level.";
-      if (p.universityId.length < 3) return "Enter your university ID / reg number.";
-      if (p.department.length < 2) return "Enter your department.";
+      if (p.universityId.length < 3 || p.universityId.length > 60) return "Enter your university ID / reg number (under 60 characters).";
+      if (p.department.length < 2 || p.department.length > 120) return "Enter your department (under 120 characters).";
     }
     if (n === 3) {
       if (!adult) return "Confirm you are 16 or older and agree to Terms and Privacy.";
@@ -115,11 +124,18 @@ export default function SignUp() {
     if (!guard()) return;
     try {
       const p = profile();
+      try { sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: p })); } catch { /* metadata still carries them */ }
       const data = await signUpEmail(f.email.trim(), f.password, captchaToken, { signup_profile: p, full_name: p.fullName });
-      if (data?.session) { await saveSignupProfile(p); navigate("/verify"); }
+      if (data?.session) {
+        // Account exists now — a reg-taken save must not strand the
+        // user here ("already registered" on retry). Verify shows it.
+        try { if (await saveSignupProfile(p)) sessionStorage.removeItem("pm-signup-profile"); } catch { /* Verify surfaces it */ }
+        navigate("/verify");
+      }
       else setAwaiting(true); // answers ride in account metadata until confirmed
     } catch (err) {
-      setError(/already registered/i.test(err?.message || "")
+      setError(/already in use/i.test(err?.message || "") ? err.message
+        : /already registered/i.test(err?.message || "")
         ? "An account with that email already exists — please sign in instead."
         : /network|fetch|timed out/i.test(err?.message || "")
           ? "Could not reach the server. Check your connection and try again."
@@ -131,7 +147,7 @@ export default function SignUp() {
     if (bad) { setError(bad); return; }
     if (!guard()) return;
     try {
-      sessionStorage.setItem("pm-signup-profile", JSON.stringify(profile()));
+      sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: profile() }));
       await signInGoogle("/signup");
     } catch { setError("Google sign-up could not start — please use email and password."); }
     finally { done(); }
@@ -149,6 +165,7 @@ export default function SignUp() {
     <div className={shell}><div className={card} {...tilt}>
       <h1 className="text-3xl font-black">Your account is ready</h1>
       <p className="text-sm leading-6 text-neutral-500">Next step: verify your student ID or selfie. The team approves it — then your bonus unlocks.</p>
+      {error ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error} Your student details were not saved — tell support on the Verify page if this stays.</p> : null}
       <BonusCards status={bonus} />
       <Link to="/verify" className="block"><PrimaryButton className="pm-login-btn w-full">Verify now</PrimaryButton></Link>
     </div></div>
@@ -165,9 +182,9 @@ export default function SignUp() {
         <p className="mt-1 text-sm font-semibold text-neutral-500">{subs[page - 1]}</p>
         <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#f0e4d7]"><div className="h-full rounded-full bg-[#7d5027] transition-all" style={{ width: `${page * 33.333}%` }} /></div>
       </div>
-      <form onSubmit={submit} className="space-y-3">
+      <form onSubmit={(e) => { if (page < 3) { e.preventDefault(); next(); } else submit(e); }} className="space-y-3">
         {page === 1 && <>
-          {field("Full name", <input value={f.fullName} onChange={set("fullName")} autoComplete="name" placeholder="e.g. Obinna Richard" className={inp} />)}
+          {field("Full name", <input value={f.fullName} onChange={set("fullName")} maxLength={100} autoComplete="name" placeholder="e.g. Obinna Richard" className={inp} />)}
           {field("Email", <input value={f.email} onChange={set("email")} type="email" autoComplete="email" placeholder="you@example.com" className={inp} />)}
           {field("Password", <span className="relative block">
             <input value={f.password} onChange={set("password")} type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="Create password" className={`${inp} pr-16`} />
@@ -177,15 +194,17 @@ export default function SignUp() {
         </>}
         {page === 2 && <>
           {field("University", <>
-            <input value={f.university} onChange={set("university")} list="pm-universities" placeholder="e.g. University of Port Harcourt" className={inp} />
-            <datalist id="pm-universities">{UNIVERSITY_NAMES.map((u) => <option key={u} value={u} />)}</datalist></>)}
+            <select value={f.university} onChange={set("university")} className={inp}>
+              <option value="">Choose your university</option>
+              {UNIVERSITY_NAMES.map((u) => <option key={u} value={u}>{u}</option>)}
+            </select></>)}
           <div className="grid grid-cols-2 gap-2">
             {field("Age", <input value={f.age} onChange={set("age")} type="number" min="16" max="100" inputMode="numeric" placeholder="16+" className={inp} />)}
             {field("Level", <select value={f.level} onChange={set("level")} className={inp}>
               <option value="">Choose</option>{LEVELS.map((l) => <option key={l}>{l}</option>)}</select>)}
           </div>
-          {field("University ID / reg number", <input value={f.universityId} onChange={set("universityId")} placeholder="e.g. U2026/04115" className={inp} />)}
-          {field("Department", <input value={f.department} onChange={set("department")} placeholder="e.g. Geology and Mining Technology" className={inp} />)}
+          {field("University ID / reg number", <input value={f.universityId} onChange={set("universityId")} maxLength={60} placeholder="e.g. U2026/04115" className={inp} />)}
+          {field("Department", <input value={f.department} onChange={set("department")} maxLength={120} placeholder="e.g. Geology and Mining Technology" className={inp} />)}
           <p className="text-center text-xs font-semibold text-neutral-500">Private — your age and university ID are never shown on your public profile.</p>
         </>}
         {page === 3 && <>
@@ -205,7 +224,8 @@ export default function SignUp() {
             : <PrimaryButton type="submit" className="pm-login-btn min-h-12 flex-1 text-base" disabled={busy}>{busy ? "Creating account…" : "Create my account"}</PrimaryButton>}
         </div>
       </form>
-      {page === 3 && <GhostButton className="pm-login-ghost min-h-12 w-full" onClick={google} disabled={busy}>Continue with Google</GhostButton>}
+      {page === 3 && <><GhostButton className="pm-login-ghost min-h-12 w-full" onClick={google} disabled={busy}>Continue with Google</GhostButton>
+      <p className="text-center text-xs font-semibold text-neutral-500">Use the same email you typed ({f.email || "page 1"}) for Google, so your student details and bonus stay attached.</p></>}
       <p className="text-center text-sm text-neutral-500">Already have an account? <Link to="/signin" className="font-bold text-[#7d5027] underline">Sign in</Link></p>
     </div></div>
   );

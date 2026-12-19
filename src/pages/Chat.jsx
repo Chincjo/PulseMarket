@@ -51,6 +51,7 @@ export default function Chat({ verification }) {
   // (M56) L5: the same warning for the seller's side — a buyer who
   // is no longer verified. The check below only covered sellers.
   const [unverifiedBuyerIds, setUnverifiedBuyerIds] = useState({});
+  const [verifiedIds, setVerifiedIds] = useState({}); // tick only on positive true (2026-12-17)
   // Poll guard: one load at a time, and none while the tab is hidden —
   // a slow fetch used to stack overlapping 20s polls.
   const loadRunning = useRef(false);
@@ -81,7 +82,9 @@ export default function Chat({ verification }) {
       // load — the plain fetch returned [] on error, so the morning
       // M4 catch never fired and a failed poll wiped the list.
       if (page.failed) return { rows, hasMore: more, failed: true };
-      rows = rows.concat(page.rows || []);
+      // 2026-12-19: cursor is <=, boundary row repeats — dedupe.
+      const seen = new Set(rows.map((c) => c.id));
+      rows = rows.concat((page.rows || []).filter((c) => !seen.has(c.id)));
       more = page.hasMore === true;
       if (!more || page.rows.length === 0) break;
       before = page.rows[page.rows.length - 1]?.last_message_at || null;
@@ -157,7 +160,9 @@ export default function Chat({ verification }) {
       }, 15000);
       try {
         const { rows, hasMore: more, failed } = await loadPages(user.id, pagesLoaded.current);
-        if (cancelled) return;
+        // 2026-12-18: a slow older load must not overwrite a newer
+        // refresh that started after its timeout freed the guard.
+        if (cancelled || gen !== loadGenRef.current) return;
         if (failed) {
           // Night deep check 2026-12-01: the checked fetch makes
           // this branch reachable at last — the plain fetch returned
@@ -197,6 +202,7 @@ export default function Chat({ verification }) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
               }
               setUnverifiedSellerIds(bad);
+              setVerifiedIds((prev) => ({ ...prev, ...Object.fromEntries(sellerIds.filter((id) => verified[id] === true).map((id) => [id, true])) }));
             }
           } catch {
             // Secondary check failed — leave the note off, keep chats.
@@ -219,6 +225,7 @@ export default function Chat({ verification }) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
               }
               setUnverifiedBuyerIds(bad);
+              setVerifiedIds((prev) => ({ ...prev, ...Object.fromEntries(buyerIds.filter((id) => verified[id] === true).map((id) => [id, true])) }));
             }
           } catch {
             // Secondary check failed — leave the note off, keep chats.
@@ -382,7 +389,7 @@ export default function Chat({ verification }) {
                           <span className="flex items-baseline justify-between gap-2">
                             <span className="truncate font-bold">
                               {other}
-                              {!lapsed ? (
+                              {verifiedIds[isBuyer ? c.seller_id : c.buyer_id] && !lapsed ? (
                                 <span className="text-brown" title="Verified"> ✓</span>
                               ) : null}
                             </span>

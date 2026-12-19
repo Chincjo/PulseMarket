@@ -1053,8 +1053,8 @@ export async function respondOffer(messageId, decision) {
   // (ChatThread already hides the buttons for your own offers; this
   // covers any other caller of respondOffer.)
   const me = await currentUserId();
-  if (!me || msg.sender_id === me) {
-    dbError("You cannot accept or decline your own offer.", "respond to offer");
+  if (!me || (msg.sender_id === me && decision !== "declined")) {
+    dbError("You cannot accept your own offer.", "respond to offer");
     return false;
   }
   // Morning deep check 2026-11-30 (H5): only a participant of the
@@ -1075,7 +1075,8 @@ export async function respondOffer(messageId, decision) {
   // blocked check, so this app-side check is the ONLY thing
   // stopping a blocked student from answering an offer — if the
   // check itself errors, refuse rather than let the answer through.
-  if (await blockedWithOther(msg.conversation_id, me, { failClosed: true })) {
+  const selfWithdraw = msg.sender_id === me && decision === "declined";
+  if (!selfWithdraw && await blockedWithOther(msg.conversation_id, me, { failClosed: true })) {
     lastGateError = "You cannot message this student.";
     dbError("You cannot message this student.", "respond to offer");
     return false;
@@ -1086,7 +1087,7 @@ export async function respondOffer(messageId, decision) {
   // agreed price. (The database refuses the message update too,
   // but answering also sets conversations.agreed_price, so refuse
   // here first — same reasoning as the blocked check above.)
-  const gateRefusal = await verificationGateRefusal(msg.conversation_id, me);
+  const gateRefusal = selfWithdraw ? null : await verificationGateRefusal(msg.conversation_id, me);
   if (gateRefusal) {
     lastGateError = gateRefusal;
     dbError(gateRefusal, "respond to offer");
@@ -1196,7 +1197,7 @@ export async function respondOffer(messageId, decision) {
   // what marks it (see sendOffer).
   const isBargain =
     typeof msg.body === "string" && msg.body.startsWith("Bargain completed at");
-  if (msg.sender_id) {
+  if (msg.sender_id && msg.sender_id !== me) {
     notifyUser(msg.sender_id, {
       kind: "message",
       title: isBargain

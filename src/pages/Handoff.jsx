@@ -266,7 +266,21 @@ export default function Handoff() {
       // landed. The ~15s ceiling frees the page; the catch below
       // re-reads the handoff status first, so a retry cannot
       // apply an action that already landed.
-      const updated = await withTimeout(fn());
+      // 2026-12-19: retain the promise — freeing busy on timeout
+      // while a wrong-code scan still landed burned 2 of 5 tries.
+      const actionPromise = fn();
+      actionPromise.catch(() => {});
+      let updated;
+      try {
+        updated = await withTimeout(actionPromise);
+      } catch (err) {
+        if (String(err?.message || "").startsWith("Network timed out") || err?.message === "Timed out") {
+          busyRef.current = `${action}:pending`;
+          actionPromise.finally(() => { busyRef.current = ""; setBusy(""); });
+          throw err;
+        }
+        throw err;
+      }
       if (updated) setOrder(updated);
       // Morning deep check 2026-12-01 (m36): the status refresh is
       // best-effort — a failed refresh used to report as if the
@@ -322,8 +336,10 @@ export default function Handoff() {
         setError(err?.message || "Something went wrong. Please try again.");
       }
     } finally {
-      busyRef.current = "";
-      setBusy("");
+      if (!String(busyRef.current).endsWith(":pending")) {
+        busyRef.current = "";
+        setBusy("");
+      }
     }
   }
 

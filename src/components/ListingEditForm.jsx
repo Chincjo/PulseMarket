@@ -79,12 +79,15 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
     setBusy(true);
     saveRef.current = true;
     try {
-      await onSave({
-        title: cleanTitle,
-        price: n,
-        condition,
-        description: cleanDescription,
-      });
+      // 2026-12-19: changed fields only — sending every deal key
+      // blocked even a description-only edit during a live order.
+      const patch = {};
+      if (cleanTitle !== listing.title) patch.title = cleanTitle;
+      if (n !== listing.price) patch.price = n;
+      if (condition !== listing.condition) patch.condition = condition;
+      if (cleanDescription !== listing.description) patch.description = cleanDescription;
+      if (Object.keys(patch).length === 0) { setError("Nothing changed."); return; }
+      await onSave(patch);
     } catch (err) {
       setError(err?.message || "Could not save the changes. Try again.");
     } finally {

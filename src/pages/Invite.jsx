@@ -137,7 +137,7 @@ export default function Invite() {
     );
   }
 
-  const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely`;
+  const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely: ${window.location.origin}/signup`;
 
   async function copyCode() {
     setCopyError("");
@@ -150,7 +150,7 @@ export default function Invite() {
         area.value = code;
         document.body.appendChild(area);
         area.select();
-        document.execCommand("copy");
+        if (!document.execCommand("copy")) throw new Error("copy failed");
         document.body.removeChild(area);
       }
       setCopied(true);
@@ -220,8 +220,7 @@ export default function Invite() {
           </p>
         ) : count === null ? (
           <p className="mt-1 text-sm text-neutral-500">
-            Referral counting is not switched on yet — the PulseMarket team
-            needs to run supabase/milestone-11.sql first.
+Could not load how many people joined — your code above still works. Try loading the page again.
           </p>
         ) : (
           <p className="mt-1 text-2xl font-bold">

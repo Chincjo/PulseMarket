@@ -229,6 +229,10 @@ export default function Settings({ applyAppearance }) {
       } else {
         setServerPrefs(saved);
       }
+    } catch {
+      setServerPrefs(prevPrefs);
+      syncDevicePref(kind, current);
+      setPrefsNote("That setting could not be saved — check your connection and try again.");
     } finally {
       prefsBusyRef.current = false;
       setPrefsBusy(false);
@@ -391,6 +395,7 @@ export default function Settings({ applyAppearance }) {
             onClick={async () => {
               if (window.confirm("Clear all PulseMarket data on this device (drafts, settings, verification)?")) {
                 Object.keys(localStorage).filter((k) => k.startsWith("pm-")).forEach((k) => localStorage.removeItem(k));
+                try { Object.keys(sessionStorage).filter((k) => k.startsWith("pm-")).forEach((k) => sessionStorage.removeItem(k)); } catch { /* ignore */ }
                 // Night deep check 2026-12-06: the grace picker's
                 // "don't show again" flag lives under
                 // `gracePickerClosed:<userId>`, not under `pm-`, so
@@ -446,9 +451,10 @@ export default function Settings({ applyAppearance }) {
             <p>
               PulseMarket is a marketplace for verified people to buy and sell
               safely, in their own country and around the world. Listing is free.
-              The buyer pays a small fee, the seller keeps the full price. Money
+              For money held in the app the buyer pays a 6% service fee and the
+              seller keeps the full price; cash face-to-face has no fee. Money
               is held until the buyer confirms the item is correct with photo and
-              video. No scam.
+              video.
             </p>
             <p>
               Terms: be honest about condition, meet in safe public places, never

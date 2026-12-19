@@ -209,7 +209,8 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     // Night deep check 2026-12-09: an unboxing video must show the
     // item actually received, so it is only offered once the parcel
     // has shipped (uploadEvidence refuses it earlier too).
-    (o) => o.value !== "unboxing" || ["shipped", "delivered"].includes(order.status)
+    (o) => (o.value !== "unboxing" || ["shipped", "delivered"].includes(order.status))
+      && (o.value !== "return" || (order.status === "delivered" && order.return_status === "opened"))
   );
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);

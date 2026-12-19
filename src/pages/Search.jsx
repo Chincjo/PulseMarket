@@ -15,8 +15,8 @@ const MAX_PRICE_NAIRA = 50000000;
 
 export default function Search({ verification }) {
   const [params] = useSearchParams();
-  const [q, setQ] = useState(params.get("q") || "");
-  const [category, setCategory] = useState(params.get("category") || "");
+  const [q, setQ] = useState((params.get("q") || "").slice(0, 200));
+  const [category, setCategory] = useState((params.get("category") || "").slice(0, 60));
   const [condition, setCondition] = useState("");
   const [university, setUniversity] = useState("");
   const [state, setState] = useState("");
@@ -125,10 +125,8 @@ export default function Search({ verification }) {
 
   // Keep the URL in sync when a category pill is tapped from Home.
   useEffect(() => {
-    const c = params.get("category") || "";
-    setCategory(c);
-    const query = params.get("q") || "";
-    setQ(query);
+    setCategory((params.get("category") || "").slice(0, 60));
+    setQ((params.get("q") || "").slice(0, 200));
   }, [params]);
 
   // Price bounds are sanitised: empty, negative or non-numeric input
@@ -282,7 +280,7 @@ export default function Search({ verification }) {
       ) : !loading && results.length === 0 ? (
         <EmptyState
           title="No listings match yet"
-          body="Listings from verified sellers around the world will appear here. Try a different search or post the item yourself."
+          body={`Listings from verified sellers will appear here. Try a different search or post the item yourself.${mainCount === 200 ? " Search covers the newest 200 listings." : ""}`}
           action={
             <Link to="/sell">
               <PrimaryButton>Sell an item</PrimaryButton>

@@ -203,7 +203,7 @@ export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", 
   // pm_shipping_fee (milestone-37 §2) normalises the same way, so
   // the app and the server still agree on the fee.
   const normState = (s) => String(s || "").trim().toLowerCase();
-  if (!buyerState || !sellerState || normState(buyerState) === normState(sellerState)) {
+  if (!normState(buyerState) || !normState(sellerState) || normState(buyerState) === normState(sellerState)) {
     ngnFee = 1500;
     key = "same";
     label = "Same state";

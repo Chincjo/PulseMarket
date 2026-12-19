@@ -1363,14 +1363,16 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // before any money moves, so a refused resolve leaves nothing
   // changed behind it.
   if (!attested) {
-    const { data: returnProof, error: proofError } = await supabase
+    let proofQuery = supabase
       .from("evidence")
       .select("id")
       .eq("order_id", order.id)
       .eq("user_id", order.buyer_id)
       .eq("kind", "return")
-      .eq("verified", true)
-      .limit(1);
+      .eq("verified", true);
+    const proofAfter = order.return_opened_at || order.delivered_at;
+    if (proofAfter) proofQuery = proofQuery.gte("created_at", proofAfter);
+    const { data: returnProof, error: proofError } = await proofQuery.limit(1);
     if (proofError) throw proofError;
     if (!returnProof || returnProof.length === 0) {
       throw new Error(
@@ -1785,6 +1787,14 @@ export async function rejectReturn(orderId) {
   if (order.return_status !== "opened") {
     throw new Error("There is no open return for this order.");
   }
+  // Night check 2026-12-18: if refund/release legs already moved
+  // (resolve crashed after writing them), rejecting strands the
+  // order with no exit — finish the resolve close-out instead.
+  const { data: movedLegs, error: legsError } = await supabase
+    .from("wallet_ledger").select("id").eq("order_id", order.id)
+    .in("kind", ["refund", "release"]).limit(1);
+  if (legsError) throw new Error("Could not check this order's money — check your connection and try again.");
+  if (movedLegs?.length) throw new Error("Money already moved on this return — finish Resolve return instead of rejecting it.");
   const updated = await updateOrder(orderId, {
     return_status: "rejected",
   });
@@ -1908,6 +1918,30 @@ export async function recordSellerDebt(orderId, amount, note) {
   return data;
 }
 
+// Team records a cash repayment. Amount is capped app-side at what
+// is still owed (gate math); draft M81 caps it server-side and lets
+// it credit 'available' only up to the negative hole, so a seller
+// who already paid cash is not charged again from future earnings.
+export async function recordSellerRepayment(orderId, amount) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const user = await currentUser();
+  if (!user || !isOwnerEmail(user.email)) throw new Error("Only the PulseMarket team can record a repayment.");
+  const { order, failed } = await readOrderChecked(orderId);
+  if (failed) throw new Error("Could not check this order — check your connection and try again.");
+  if (!order) throw new Error("Order not found.");
+  const owedByCur = await sellerDebtByCurrency(order.seller_id);
+  const owed = owedByCur[order.currency || "NGN"] || 0;
+  const amt = Math.floor(Number(amount) || 0);
+  if (amt <= 0 || amt > owed) throw new Error(`Enter an amount between 1 and ${owed} — that is what is still owed.`);
+  const { data, error } = await supabase.from("wallet_ledger").insert({
+    order_id: order.id, user_id: order.seller_id, bucket: "available",
+    kind: "repayment", amount: amt, currency: order.currency || "NGN",
+    note: `Seller repayment for order ${order.code}`, created_by: user.id,
+  }).select().single();
+  if (error) throw new Error(error.message || "Could not record the repayment.");
+  return data;
+}
+
 // True when the seller still owes money (unsettled 'debt' entries,
 // minus any 'repayment' entries). The coordinator gates listing and
 // withdrawals on this.
@@ -1929,13 +1963,13 @@ export async function sellerDebtByCurrency(sellerId) {
   // seller's debt was undercounted past 1000 rows. Page through
   // every debt/repayment row (same pattern as getBalancesChecked).
   const byCurrency = {};
+  const availableByCurrency = {};
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("wallet_ledger")
-      .select("kind, amount, currency")
+      .select("kind, amount, currency, bucket")
       .eq("user_id", sellerId)
-      .in("kind", ["debt", "repayment"])
       // Night deep check 2026-12-03: paging with no order at all
       // — past 1000 debt/repayment rows, rows could be missed or
       // double-counted and the debt gate read wrong. Same tiebreak
@@ -1948,10 +1982,18 @@ export async function sellerDebtByCurrency(sellerId) {
       const cur = row.currency || "NGN";
       if (row.kind === "debt") byCurrency[cur] = (byCurrency[cur] || 0) + Math.abs(Number(row.amount) || 0);
       if (row.kind === "repayment") byCurrency[cur] = (byCurrency[cur] || 0) - (Number(row.amount) || 0);
+      if (row.bucket === "available") availableByCurrency[cur] = (availableByCurrency[cur] || 0) + (Number(row.amount) || 0);
     }
     if (!data || data.length < PAGE) break;
   }
+  // Morning check 2026-12-19: the debt row already subtracts from
+  // available, and the advance credited it first. Advance never
+  // withdrawn (available 0) or later earnings covering it means
+  // nothing is still owed — the old gate blocked that seller
+  // forever and cash repayment charged them twice. Owed is the
+  // smaller of outstanding debt and the negative available hole.
   for (const cur of Object.keys(byCurrency)) {
+    byCurrency[cur] = Math.min(byCurrency[cur], Math.max(0, -(availableByCurrency[cur] || 0)));
     if (!(byCurrency[cur] > 0)) delete byCurrency[cur];
   }
   return byCurrency;

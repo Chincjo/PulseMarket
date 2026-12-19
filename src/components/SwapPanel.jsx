@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CATEGORIES, CONDITIONS } from "../lib/data";
 import { formatMoney } from "../lib/fees";
-import { uploadListingPhotos } from "../lib/listings";
+import { removeUploadedListingMedia, uploadListingPhotos } from "../lib/listings";
 import {
   DAMAGE_LEVELS, createSwapOffer, estimateSwapValue, expireOverdueSwapOffers,
   fetchSwapOffers, isOverpriced, officialSwapEstimate, setSwapOfferStatus,
@@ -67,15 +67,19 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
       <p className="font-bold">Protected swap — next steps</p>
       <ol className="space-y-1 text-neutral-600 dark:text-neutral-300">
         <li>{mark(true)}1. Team confirms the exchange with both sides and gives the GIG shipping estimate for both parcels.</li>
-        {offer.top_up_amount ? (
+        {offer.top_up_amount && offer.offer_type !== "money" ? (
           <li>{mark(offer.top_up_status === "held" || offer.top_up_status === "released")}
             2. Top-up {formatMoney(offer.top_up_amount, currency)} is paid into the PulseMarket hold
             (transfer to PulseMarket, never straight to the other person).
             Status: <b>{offer.top_up_status || "due"}</b>. It is released only when both sides confirm receipt.</li>
         ) : null}
+        {offer.offer_type === "money" && offer.money_amount ? (
+          <li>{mark(offer.top_up_status === "held" || offer.top_up_status === "released")}
+            2. Money offer {formatMoney(offer.money_amount, currency)} must be paid into the PulseMarket hold and confirmed by the team BEFORE the owner ships. Do not ship against a promise or a screenshot. Status: <b>{offer.top_up_status || "due"}</b>.</li>
+        ) : null}
         <li>{mark(offer.owner_shipped_at && offer.offerer_shipped_at)}
-          {offer.top_up_amount ? "3" : "2"}. Both sides drop their parcel at GIG and share the receipt. Follow the checkpoints — interstate is checkpoint stops, not live tracking.</li>
-        <li>{mark(bothReceived)}{offer.top_up_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount ? " and the top-up is released" : ""}.</li>
+          {offer.top_up_amount || offer.money_amount ? "3" : "2"}. {offer.offer_type === "money" ? "Owner drops the parcel at GIG only after the team confirms the money is held, and shares the receipt." : "Both sides drop their parcel at GIG and share the receipt."} Follow the checkpoints — interstate is checkpoint stops, not live tracking.</li>
+        <li>{mark(bothReceived)}{offer.top_up_amount || offer.money_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount ? " and the top-up is released" : ""}.</li>
       </ol>
       {offer.exchange_status === "disputed" ? (
         <p className="font-semibold text-red-600">Dispute opened — the PulseMarket team will resolve this with both sides. Do not send anything more until the team says so.</p>
@@ -83,12 +87,25 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
         <p className="font-semibold">Both sides confirmed receipt — swap complete. 🎉</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {!mine.shipped && (
-            <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.")}>
+          {!mine.shipped && !(offer.offer_type === "money" && !isOwner) && (
+            <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.",
+              (offer.top_up_amount || offer.money_amount) && offer.top_up_status !== "held"
+                ? "The money for this swap is NOT confirmed held yet. Shipping now means trusting a promise — PulseMarket cannot protect money it does not hold. Ship anyway?"
+                : "Mark your item as shipped? This cannot be undone.")}>
               I have shipped my item
             </PrimaryButton>
           )}
-          {mine.shipped && mine.otherShipped && !mine.otherReceived && (
+          {offer.offer_type === "money" && !isOwner && offer.owner_shipped_at && !offer.offerer_received_at && (
+            <PrimaryButton disabled={stepBusy} onClick={() => step({ offerer_received_at: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the item and checked it? The held money is then released to the owner. This cannot be undone.")}>
+              I received the item
+            </PrimaryButton>
+          )}
+          {offer.offer_type === "money" && isOwner && offer.offerer_received_at && !offer.owner_received_at && (
+            <PrimaryButton disabled={stepBusy} onClick={() => step({ owner_received_at: new Date().toISOString() }, "Swap complete. Thank you.", "The buyer confirmed receipt. Mark this swap complete so the held money is released to you?")}>
+              Buyer received it — complete swap
+            </PrimaryButton>
+          )}
+          {offer.offer_type !== "money" && mine.shipped && mine.otherShipped && !mine.otherReceived && (
             <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the other item and checked it? When both sides confirm, any held top-up is released. This cannot be undone.")}>
               I received the other item
             </PrimaryButton>
@@ -104,6 +121,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
 }
 
 export default function SwapPanel({ listing, user, isOwner }) {
+  const [nowMs] = useState(() => Date.now());
   const currency = listing.currency || "NGN";
   const [offers, setOffers] = useState([]);
   const [type, setType] = useState("item");
@@ -142,8 +160,8 @@ export default function SwapPanel({ listing, user, isOwner }) {
       setError("Top-up must be whole numbers, or leave it empty."); return;
     }
     busyRef.current = true; setBusy(true); setError("");
+    let photos = [];
     try {
-      let photos = [];
       if (type === "item" && photoFiles.length) {
         const urls = await Promise.all(photoFiles.slice(0, 4).map((f) => new Promise((res, rej) => {
           const r = new FileReader();
@@ -163,6 +181,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
       setTitle(""); setDesc(""); setMoney(""); setTopUp(""); setPhotoFiles([]);
       load();
     } catch (err) {
+      await removeUploadedListingMedia(photos);
       setError(err?.message || "Could not send your offer. Try again.");
     } finally { busyRef.current = false; setBusy(false); }
   }
@@ -222,7 +241,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
       {error ? <p className="rounded-xl bg-red-50 p-3 text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
       {done ? <p className="rounded-xl bg-brown-soft p-3 text-brown-dark">{done}</p> : null}
 
-      {!isOwner && listing.status === "active" && user ? (
+      {!isOwner && listing.status === "active" && user && !(listing.expires_at && new Date(listing.expires_at).getTime() <= nowMs) ? (
         <div className="space-y-2">
           <div className="flex gap-2">
             {[["item", "Offer my item"], ["money", "Offer money"]].map(([v, l]) => (
@@ -263,7 +282,12 @@ export default function SwapPanel({ listing, user, isOwner }) {
               <label className="block rounded-xl border border-dashed border-neutral-300 p-3 text-center dark:border-neutral-700">
                 Photos of your item and its faults (optional, up to 4)
                 <input type="file" accept="image/*" multiple
-                  onChange={(e) => setPhotoFiles([...e.target.files].slice(0, 4))}
+                  onChange={(e) => {
+                    const files = [...e.target.files].slice(0, 4);
+                    const bad = files.find((f) => !/^image\/(jpeg|png|webp|heic|heif)$/i.test(f.type) || f.size > 10 * 1024 * 1024);
+                    if (bad) { setError("Keep swap photos as JPG/PNG/WebP under 10MB each."); e.target.value = ""; return; }
+                    setError(""); setPhotoFiles(files);
+                  }}
                   className="mt-1 block w-full" />
               </label>
             </>

@@ -35,6 +35,7 @@ export default function Turnstile({ onToken, resetKey = 0 }) {
       .then((turnstile) => {
         if (!alive || !boxRef.current) return;
         if (!turnstile) { setFailed(true); return; }
+        try {
         widgetId = turnstile.render(boxRef.current, {
           sitekey: TURNSTILE_SITE_KEY,
           theme: "auto",
@@ -42,6 +43,7 @@ export default function Turnstile({ onToken, resetKey = 0 }) {
           "expired-callback": () => tokenRef.current(""),
           "error-callback": () => { tokenRef.current(""); if (alive) setFailed(true); },
         });
+        } catch { tokenRef.current(""); if (alive) setFailed(true); }
       })
       .catch(() => { tokenRef.current(""); if (alive) setFailed(true); });
     return () => {

@@ -69,8 +69,11 @@ function releaseReminder(order, hoursLeft) {
     0,
     Math.floor((Date.now() - baseAt) / (60 * 60 * 1000))
   );
+  if (elapsedHours >= 48) {
+    return "The 48 hours are up — the money is due to release. If it has not moved, contact the PulseMarket team.";
+  }
   if (elapsedHours >= 47) {
-    return "Almost there — the money releases within the hour unless you confirm or open a return first.";
+    return "Almost there — the money releases within the hour unless you confirm, open a return, or open a dispute first.";
   }
   if (elapsedHours >= 24) {
     return `More than a day has passed since delivery. Less than a day left — ${hoursLabel(hoursLeft)} until the money releases automatically.`;
@@ -225,7 +228,7 @@ export default function Notifications() {
     // starts with "/" — and react-router would follow it out of
     // the app as a protocol-relative URL. Refuse those too.
     const link = String(item.link || "");
-    if (link.startsWith("/") && !link.startsWith("//")) navigate(item.link);
+    if (link.startsWith("/") && !link.startsWith("//") && !link.startsWith("/\\")) navigate(item.link);
   }
 
   async function onMarkAllRead() {

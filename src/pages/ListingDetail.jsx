@@ -657,7 +657,7 @@ export default function ListingDetail() {
             <p className="text-sm text-neutral-400">No ratings yet</p>
           )}
         </div>
-        {trustTier(sellerSales || 0) ? (
+        {sellerVerified === true && trustTier(sellerSales || 0) ? (
           <span className="ml-2 inline-block rounded-full bg-brown-soft px-2.5 py-1 text-xs font-bold text-brown-dark">
             {trustTier(sellerSales).icon} {trustTier(sellerSales).label} · {sellerSales} sales
           </span>
@@ -786,7 +786,7 @@ export default function ListingDetail() {
           >
             {saved ? "★ Saved to watchlist" : "☆ Save to watchlist"}
           </button>
-          <ShareButton listing={listing} tier={trustTier(sellerSales || 0)} />
+          <ShareButton listing={listing} tier={sellerVerified === true ? trustTier(sellerSales || 0) : null} />
           {hiddenByState ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-center text-sm text-neutral-600 dark:bg-neutral-900">
               This item is only for buyers in {listing.state}.
@@ -808,7 +808,7 @@ export default function ListingDetail() {
       {/* Owner actions */}
       {isOwner ? (
         <div className="space-y-3">
-          <ShareButton listing={listing} tier={trustTier(sellerSales || 0)} />
+          <ShareButton listing={listing} tier={sellerVerified === true ? trustTier(sellerSales || 0) : null} />
           {saveCount != null ? (
             <p className="rounded-xl bg-neutral-100 p-3 text-sm dark:bg-neutral-900">
               🔖 {saveCount} {saveCount === 1 ? "person" : "people"} saved this item.

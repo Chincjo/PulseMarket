@@ -10,7 +10,8 @@
 import { supabase } from "./supabase";
 import { ngnRateFor } from "./data";
 import { SUGGEST_PRICE } from "./fees";
-import { LISTING_PHOTOS_BUCKET } from "./listings";
+import { LISTING_PHOTOS_BUCKET, hasFakeTrustMark } from "./listings";
+import { hasContactDetails } from "./contactGuard";
 import { isListingExpired } from "./plans";
 
 // Damage scale Richard asked for: value drops with dents and
@@ -85,7 +86,7 @@ export async function uploadSwapVideo(userId, file) {
     throw new Error("That video is too big — keep swap videos under 50MB.");
   }
   const ext = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!["mp4", "mov", "webm", "m4v", "3gp"].includes(ext))
+  if (!["mp4", "mov", "webm"].includes(ext)) // bucket MIME list rejects m4v/3gp — refuse honestly here
     throw new Error("That file is not a video — choose an MP4, MOV or WebM video.");
   const path = `${userId}/swap-${Date.now()}.${ext}`;
   const { error } = await supabase.storage
@@ -100,6 +101,9 @@ export async function fetchSwapListingsChecked(limit = 100) {
   const { data, error } = await supabase
     .from("listings").select("*")
     .eq("status", "active").eq("listing_type", "swap")
+    // 2026-12-19: expiry in the query — 100 expired-newest used to
+    // starve the page while live items sat past the limit.
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
     .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
   if (error) return { rows: [], failed: true, notOn: notOn(error) };
@@ -154,6 +158,12 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
   if (!supabase) throw new Error("Supabase is not configured.");
   // 2026-12-15: %-encoded paths bypass the media delete guard.
   if ((photos || []).some((ph) => /[%\\]/.test(String(ph)))) throw new Error("That photo link is not allowed.");
+  // 2026-12-18: offer text had NO guard — contact details and fake
+  // trust marks went straight to the owner.
+  if (hasContactDetails(`${title || ""} ${description || ""}`))
+    throw new Error("Do not put phone numbers or links in a swap offer — chat inside PulseMarket instead.");
+  if (hasFakeTrustMark(`${title || ""} ${description || ""}`))
+    throw new Error("Do not put verified ticks or seller badges in a swap offer — PulseMarket shows the real badge itself.");
   if ((photos || []).length > 4 || String(title || "").length > 120 || String(description || "").length > 1000)
     throw new Error("Keep the offer title under 120 characters, description under 1,000, and at most 4 photos.");
   for (const n of [moneyAmount, topUpAmount, offerEstimate])

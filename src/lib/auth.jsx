@@ -177,7 +177,7 @@ export function AuthProvider({ children }) {
       // out (the background sign-out may still land) — the device
       // copy must not survive for the next signer on a shared phone.
       saveVerification(null);
-      try { sessionStorage.removeItem("pm-recovery"); } catch { /* ignore */ }
+      try { sessionStorage.removeItem("pm-recovery"); sessionStorage.removeItem("pm-signup-profile"); } catch { /* ignore */ }
     }
   }
 

@@ -78,6 +78,7 @@ export default function Dashboard() {
   // boosts left, for the per-item Renew / Boost buttons.
   const [myPlan, setMyPlan] = useState(null);
   const [welcomeBoost, setWelcomeBoost] = useState("");
+  const [boostReadFailed, setBoostReadFailed] = useState(false);
   // Fix 7 (Richard design 2): Buying / Selling rows filter the
   // orders list below and scroll to it. "all" = everything.
   const [orderFilter, setOrderFilter] = useState("all");
@@ -120,12 +121,15 @@ export default function Dashboard() {
       const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
-        fetchMyPlans(user.id).catch(() => ({ rows: [] })),
-        fetchWelcomeBonus().catch(() => ({ status: "" })),
+        fetchMyPlans(user.id).then((r) => ({ rows: r, failed: false }), () => ({ rows: [], failed: true })),
+        fetchWelcomeBonus().then((r) => ({ ...r, failed: false }), () => ({ status: "", failed: true })),
       ]);
       if (mounted.current) {
         setMyPlan(currentPlan(plansRes.rows));
         setWelcomeBoost(bonusRes.status || "");
+        // 2026-12-19: failed plan/bonus read must not flip a free
+        // boost into a paid one.
+        setBoostReadFailed(Boolean(plansRes.failed || bonusRes.failed));
       }
       if (mounted.current) {
         if (listingsRes.failed || ordersRes.failed) {
@@ -329,11 +333,16 @@ export default function Dashboard() {
     busyRef.current = listing.id;
     setError("");
     setBusyId(listing.id);
+    const work = duplicateListing(listing);
     try {
-      await withTimeout(duplicateListing(listing));
+      await withTimeout(work);
       await reload();
     } catch (err) {
-      setError(err?.message || "Could not duplicate the listing. Try again.");
+      if (/timed out/i.test(err?.message || "")) {
+        await work.catch(() => {}); // hold busy until it settles — no second copy
+        await reload().catch(() => {});
+        setError("That took too long — the copy may already exist. Check your listings before duplicating again.");
+      } else setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {
       busyRef.current = null;
       setBusyId(null);
@@ -620,6 +629,8 @@ export default function Dashboard() {
                     <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "welcome-boost")}>
                       Use free boost · 7 days
                     </GhostButton>
+                  ) : boostReadFailed ? (
+                    <GhostButton disabled>Boost check failed — reload</GhostButton>
                   ) : planBoostsLeft(myPlan) > 0 ? (
                     <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "plan-boost")}>
                       Use plan boost · 7 days

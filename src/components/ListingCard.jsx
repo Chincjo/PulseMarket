@@ -38,7 +38,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
   const country = listing.country || "Nigeria";
   const currency = listing.currency || "NGN";
   const desc = [
-    listing.seller_label ? `${displaySellerLabel(listing.seller_label)} ✓` : null,
+    listing.seller_label ? `${displaySellerLabel(listing.seller_label)}${listing.seller_verified === true ? " ✓" : ""}` : null,
     listing.state || country,
     listing.condition,
   ]
@@ -59,10 +59,10 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
             decoding="async"
           />
         ) : listing.photos?.[0] ? (
-          <button type="button" onClick={(e) => { e.preventDefault(); setShowPhoto(true); }}
+          <span onClick={(e) => { e.preventDefault(); setShowPhoto(true); }}
             className="flex h-32 w-full items-center justify-center bg-neutral-100 text-sm font-semibold text-brown dark:bg-neutral-900">
             Low-Data: tap to load photo
-          </button>
+          </span>
         ) : (
           <div className="flex h-32 items-center justify-center bg-neutral-100 text-sm text-neutral-400 dark:bg-neutral-900">
             No photo yet
@@ -74,7 +74,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <p key={pop} className={`mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft ${pop ? "fx-pop" : ""}`}>
             {formatMoney(listing.price, currency)}
           </p>
-          {trustTier(listing.seller_sales || 0) ? (
+          {listing.seller_verified === true && trustTier(listing.seller_sales || 0) ? (
             <span className="mt-1.5 mr-1.5 inline-block rounded-full bg-brown-soft px-2 py-0.5 text-xs font-bold text-brown-dark">
               {trustTier(listing.seller_sales).icon} {trustTier(listing.seller_sales).label}
             </span>

@@ -11,7 +11,7 @@ import { ScamShield } from "../components/RioUpgrades";
 import { useAuth } from "../lib/auth";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
 import { formatMoney } from "../lib/fees";
-import { agreedPriceLive, agreedTermsDrifted, fetchListingChecked } from "../lib/listings";
+import { agreedPriceLive, agreedTermsDrifted, fetchListingChecked, displaySellerLabel } from "../lib/listings";
 import {
   MAX_MESSAGE_LENGTH,
   OFFER_EXPIRY_DAYS,
@@ -99,6 +99,7 @@ export default function ChatThread({ verification }) {
   // so a lapsed buyer could still send offers and book meetups.
   // The note below shows only for the seller, never for the buyer.
   const [buyerNoLongerVerified, setBuyerNoLongerVerified] = useState(false);
+  const [otherVerified, setOtherVerified] = useState(false); // tick only on positive true
   // Either side lapsed, for the send / offer / meetup gates below:
   // only one of the two flags is ever set at a time (the buyer view
   // sets the seller flag, the seller view sets the buyer flag), so
@@ -248,6 +249,7 @@ export default function ChatThread({ verification }) {
         // it never fired and a network blip showed "Chat not
         // found". A failure now gets the retry state instead.
         const { row: conv, failed: convFailed } = await fetchConversationChecked(id);
+        if (gen !== loadGenRef.current) return; // stale load, newer one owns the screen
         if (convFailed) {
           if (!cancelled) {
             setLoadFailed(true);
@@ -314,7 +316,7 @@ export default function ChatThread({ verification }) {
             fetchPickupTicketsChecked(id),
             fetchBlockedIdsChecked(user.id),
           ]);
-          if (cancelled) return;
+          if (cancelled || gen !== loadGenRef.current) return;
           // Night deep check 2026-12-01: a failed messages read
           // keeps the messages already on screen and shows the
           // retry note — the plain fetchers return [] on error,
@@ -373,6 +375,7 @@ export default function ChatThread({ verification }) {
               conv.seller_id in verified && verified[conv.seller_id] !== true
             );
             setBuyerNoLongerVerified(false);
+            setOtherVerified(verified[conv.seller_id] === true);
             setHasOpenOrder(openOrder);
           }
         } else if (conv.seller_id === user.id && conv.buyer_id) {
@@ -390,6 +393,7 @@ export default function ChatThread({ verification }) {
               conv.buyer_id in buyerVerified && buyerVerified[conv.buyer_id] !== true
             );
             setSellerNoLongerVerified(false);
+            setOtherVerified(buyerVerified[conv.buyer_id] === true);
             setHasOpenOrder(openOrder);
           }
         } else if (!cancelled) {
@@ -917,8 +921,8 @@ export default function ChatThread({ verification }) {
             </p>
             <p className="truncate text-xs text-neutral-500">
               {conversation.buyer_id === user.id
-                ? `Seller: ${conversation.seller_label}${sellerNoLongerVerified ? "" : " ✓ verified"}`
-                : `You are the seller${buyerNoLongerVerified ? "" : " · buyer ✓ verified"}`}
+                ? `Seller: ${displaySellerLabel(conversation.seller_label)}${otherVerified && !sellerNoLongerVerified ? " ✓ verified" : ""}`
+                : `You are the seller${otherVerified && !buyerNoLongerVerified ? " · buyer ✓ verified" : ""}`}
             </p>
           </div>
           {conversation.listing_id ? (
@@ -950,7 +954,7 @@ export default function ChatThread({ verification }) {
             Agreed price: {formatMoney(conversation.agreed_price, conversation.listing_currency || "NGN")}
           </p>
           <p className="mt-1 text-brown-dark/80">
-            You both agreed this price. Pay cash face to face (no fee) or pay through the app — the money is held until you confirm delivery.
+            You both agreed this price. Pay cash face to face (no fee) or pay through the app — the money is held until the buyer confirms delivery.
           </p>
           {/* Night deep check 2026-12-07: the banner never said the
               app payment adds fees on top — a buyer could read the
@@ -1118,6 +1122,13 @@ export default function ChatThread({ verification }) {
                     {" · "}
                     {timeAgo(m.created_at)}
                   </p>
+                  {mine && m.offer_status === "pending" && !offerExpired ? (
+                    <div className="mt-3">
+                      <GhostButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "declined")}>
+                        {respondingId === m.id ? "Saving…" : "Withdraw offer"}
+                      </GhostButton>
+                    </div>
+                  ) : null}
                   {canRespond ? (
                     <div className="mt-3 flex gap-2">
                       <PrimaryButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "accepted")}>
@@ -1162,7 +1173,7 @@ export default function ChatThread({ verification }) {
                         : "rounded-bl-md border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900"
                     }`}
                   >
-                    <p>{m.body}</p>
+                    <p className="whitespace-pre-wrap break-words">{m.body}</p>
                     <p
                       className={`mt-1 text-right text-[11px] ${
                         mine ? "text-white/75" : "text-neutral-400"
@@ -1286,8 +1297,8 @@ export default function ChatThread({ verification }) {
             </GhostButton>
             {bargainMode ? (
               <p className="w-full text-sm text-neutral-500">
-                The other person confirms it first — the price only locks after they confirm. Checkout
-                then adds the 6% service fee on top of it.
+                The other person confirms it first — the price only locks after they confirm. Paying
+                through the app adds the 6% service fee on top; cash face-to-face has no fee.
               </p>
             ) : null}
           </form>

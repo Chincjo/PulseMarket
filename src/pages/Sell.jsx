@@ -18,7 +18,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { feeBreakdown, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
-import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, uploadListingPhotos } from "../lib/listings";
+import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, sellerLabelFor, uploadListingPhotos } from "../lib/listings";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
@@ -344,7 +344,7 @@ export default function Sell({ verification }) {
       // Night check 2026-12-14: seller_label is public on every card —
       // never derive it from the email (publishes the address prefix /
       // phone-number emails). Verified first name, else neutral.
-      const sellerLabel = (verification?.fullName || "").trim().split(/\s+/)[0] || "Verified seller";
+      const sellerLabel = sellerLabelFor(verification);
       const row = await createListingRow({
         seller_id: user.id,
         seller_label: sellerLabel,

@@ -209,6 +209,7 @@ export default function OrderDetail() {
     setError("");
     setNotice("");
     setBusy(action);
+    let work;
     try {
       // Morning deep check 2026-12-08: money actions used to await
       // with no ceiling — a hung connection left the button on its
@@ -217,7 +218,8 @@ export default function OrderDetail() {
       // ceiling frees the page; the catch below re-reads the
       // order first, so a retry cannot apply an action that
       // already landed.
-      const updated = await withTimeout(fn());
+      work = fn();
+      const updated = await withTimeout(work);
       setOrder(updated);
       // Morning deep check 2026-12-01 (m9): every money action
       // used to end with the same generic "Done." and the screen
@@ -291,6 +293,10 @@ export default function OrderDetail() {
       // before the user can retry, and say so, instead of a
       // bare connection error that invites a double apply.
       if (err?.message === "Timed out") {
+        // 2026-12-18: hold the busy lock until the action itself
+        // settles — freeing it on timeout let a second conflicting
+        // action (Cancel while Confirm writes the hold) start.
+        await work.catch(() => {});
         const refreshFailed = await load(true);
         setError(
           refreshFailed

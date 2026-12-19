@@ -79,7 +79,8 @@ export default function UserReportExport() {
             <GhostButton type="button" onClick={() => download("pulsemarket-user-report.txt", reportToText(report), "text/plain")}>Download text</GhostButton>
             <GhostButton type="button" onClick={() => download("pulsemarket-user-report.json", JSON.stringify(report, null, 2), "application/json")}>Download JSON</GhostButton>
             <GhostButton type="button" onClick={async () => {
-              await navigator.clipboard.writeText(reportToText(report)); setCopied(true);
+              try { await navigator.clipboard.writeText(reportToText(report)); setCopied(true); }
+              catch { setCopied(false); }
             }}>{copied ? "Copied" : "Copy text"}</GhostButton>
           </div>
           <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap text-xs">{reportToText(report)}</pre>

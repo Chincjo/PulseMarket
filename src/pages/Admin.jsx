@@ -21,6 +21,9 @@
 // supabase/milestone-12.sql); the helpers in src/lib/disputes.js
 // also check the signed-in email before querying.
 import { useCallback, useEffect, useRef, useState } from "react";
+// Night check 2026-12-16: DB-stored media URLs are seller-writable
+// via direct API — only our own storage links are clickable here.
+const safeMediaHref = (u) => (/^https:\/\/jkvrkhqmzvpiovalhybf\.supabase\.co\/storage\//.test(String(u || "")) ? u : undefined);
 import { useAuth } from "../lib/auth";
 import {
   cancelOrder,
@@ -35,7 +38,7 @@ import {
   refundHeldOrder,
   setConfirmedShippingFee,
 } from "../lib/orders";
-import { approveShippingProof, checkSellerDebtForPayout, fetchShippingProofQueue, formatDebtByCurrency } from "../lib/shipping";
+import { approveShippingProof, checkSellerDebtForPayout, fetchShippingProofQueue, formatDebtByCurrency, recordSellerRepayment } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
 import { withEmailFooter } from "../lib/email";
 import { notifyUser } from "../lib/notifications";
@@ -184,6 +187,8 @@ function AdminPanel() {
   // Milestone 19 — withdrawal debt check (seller user id -> amount owed).
   const [debtSellerId, setDebtSellerId] = useState("");
   const [debtResult, setDebtResult] = useState(null);
+  const [repayOrderId, setRepayOrderId] = useState("");
+  const [repayAmount, setRepayAmount] = useState("");
   // Night deep check 2026-12-02 — record a manual withdrawal payout
   // in the ledger (seller user id, amount, currency). Before this
   // the payout left no ledger row, so the seller's available balance
@@ -300,6 +305,16 @@ function AdminPanel() {
   const signedEvidenceUrls = useSignedEvidenceUrls(
     selectedEvidence.map((e) => e.url)
   );
+  // 2026-12-17: waybill/receipt live in the private evidence bucket;
+  // stored public URLs 403, so mint signed ones and gate Approve on
+  // a signed URL actually existing (no blind approval).
+  const signedProofUrls = useSignedEvidenceUrls(
+    proofQueue.flatMap((o) => [o.waybill_photo, o.receipt_photo])
+  );
+  const proofHref = (u) => {
+    const s = signedProofUrls.get(u);
+    return s && s !== u && safeMediaHref(s) ? s : undefined;
+  };
 
   const isOwner = isOwnerUser(user);
 
@@ -859,9 +874,13 @@ function AdminPanel() {
   // held. The RPC re-prices the total; the buyer is notified to
   // top up the difference, and the team confirms the NEW total
   // in confirmReceipt.
-  async function handleSetShippingFee(e) {
+  async function handleSetShippingFee(e, orderArg = null) {
     e.preventDefault();
-    if (!selectedOrder) return;
+    // 2026-12-19: form lived only inside dispute detail, but disputes
+    // need held+ orders — reserved/paid could never be repriced.
+    // Paid orders now pass their order in directly.
+    const ord = orderArg || selectedOrder;
+    if (!ord) return;
     if (actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
@@ -871,63 +890,63 @@ function AdminPanel() {
       setError("Enter a shipping fee over 0.");
       return;
     }
-    const oldFee = selectedOrder.shipping_fee || 0;
-    const oldCarrier = oldFee - (selectedOrder.handling_fee || 0);
+    const oldFee = ord.shipping_fee || 0;
+    const oldCarrier = oldFee - (ord.handling_fee || 0);
     if (fee === oldCarrier) {
       setError("That is already the shipping fee on this order.");
       return;
     }
     // Entered fee is carrier-only; server adds 5% handling.
     const newShipping = fee + Math.round(fee * 0.05);
-    const newTotal = (selectedOrder.total || 0) - oldFee + newShipping;
+    const newTotal = (ord.total || 0) - oldFee + newShipping;
     // (M56) L1: a fee drop used to say the buyer "tops up -₦500",
     // and there was no sanity check at all — a stray zero could set
     // a ₦750,000 shipping fee. Over ₦100,000 is almost certainly a
     // typo (the dearest small-parcel GIG quote is a few thousand).
     // 2026-12-15: same cap as orders.js — flat 100,000 blocked
     // legit NGN carrier quotes; the lib fix was dead via this UI.
-    if (fee > ((selectedOrder.currency || "NGN") === "NGN" ? 2000000 : 100000)) {
+    if (fee > ((ord.currency || "NGN") === "NGN" ? 2000000 : 100000)) {
       setError("That shipping fee looks too high — check it and try again.");
       return;
     }
     const diff = newShipping - oldFee;
     const topupLine =
       diff > 0
-        ? `the buyer tops up ${formatMoney(diff, selectedOrder.currency)} before the money is held`
+        ? `the buyer tops up ${formatMoney(diff, ord.currency)} before the money is held`
         : diff < 0
-          ? `the total drops by ${formatMoney(-diff, selectedOrder.currency)} — the buyer is owed that back`
+          ? `the total drops by ${formatMoney(-diff, ord.currency)} — the buyer is owed that back`
           : "the total stays the same";
     if (
       !window.confirm(
-        `Set shipping for order ${selectedOrder.code} to carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling ${formatMoney(Math.round(fee * 0.05), selectedOrder.currency)} = ${formatMoney(newShipping, selectedOrder.currency)}? The total becomes ${formatMoney(newTotal, selectedOrder.currency)} — ${topupLine}.`
+        `Set shipping for order ${ord.code} to carrier ${formatMoney(fee, ord.currency)} + 5% handling ${formatMoney(Math.round(fee * 0.05), ord.currency)} = ${formatMoney(newShipping, ord.currency)}? The total becomes ${formatMoney(newTotal, ord.currency)} — ${topupLine}.`
       )
     ) {
       return;
     }
     setError("");
     setNotice("");
-    actionRef.current = `shipfee-${selectedOrder.id}`;
-    setBusyAction(`shipfee-${selectedOrder.id}`);
+    actionRef.current = `shipfee-${ord.id}`;
+    setBusyAction(`shipfee-${ord.id}`);
     try {
       const returnedTotal = await withTimeout(
-        setConfirmedShippingFee(selectedOrder.id, fee, user)
+        setConfirmedShippingFee(ord.id, fee, user)
       );
       // (2026-12-12 morning check) Timed: a hung notice used to
       // hold every team action until reload, after the fee had
       // already changed. Wording follows the direction of the
       // change — a fee drop is money owed back, not a top-up.
       const toldBuyer = await withTimeout(
-        notifyUser(selectedOrder.buyer_id, {
+        notifyUser(ord.buyer_id, {
           kind: "order",
           title: "Shipping fee confirmed",
-          body: `The shipping fee for order ${selectedOrder.code} is ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
-          link: `/order/${selectedOrder.id}`,
-          orderId: selectedOrder.id,
+          body: `The shipping fee for order ${ord.code} is ${formatMoney(newShipping, ord.currency)} (carrier ${formatMoney(fee, ord.currency)} + 5% handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, ord.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
+          link: `/order/${ord.id}`,
+          orderId: ord.id,
         })
       ).catch(() => false);
       setShippingFeeAmount("");
-      const fresh = await withTimeout(fetchOrder(selectedOrder.id)).catch(() => null);
-      if (fresh) setSelectedOrder(fresh);
+      const fresh = await withTimeout(fetchOrder(ord.id)).catch(() => null);
+      if (fresh) if (!orderArg) setSelectedOrder(fresh);
       // (M56) M3: the notice used to be sent fire-and-forget and
       // the team was always told "The buyer was told to top up" —
       // but a kind-'order' notice is silently dropped when the
@@ -935,8 +954,8 @@ function AdminPanel() {
       // not land, so the team tells them by chat instead.
       setNotice(
         toldBuyer
-          ? `Shipping fee set to ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was told.${diff < 0 ? " Return the difference to the buyer." : ""}`
-          : `Shipping fee set to ${formatMoney(newShipping, selectedOrder.currency)} (carrier ${formatMoney(fee, selectedOrder.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, selectedOrder.currency)}. The buyer was NOT told — the notice could not be sent (they may have order notices off). Tell them by chat.${diff < 0 ? " Return the difference to the buyer." : ""}`
+          ? `Shipping fee set to ${formatMoney(newShipping, ord.currency)} (carrier ${formatMoney(fee, ord.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, ord.currency)}. The buyer was told.${diff < 0 ? " Return the difference to the buyer." : ""}`
+          : `Shipping fee set to ${formatMoney(newShipping, ord.currency)} (carrier ${formatMoney(fee, ord.currency)} + 5% handling) — the total is now ${formatMoney(returnedTotal ?? newTotal, ord.currency)}. The buyer was NOT told — the notice could not be sent (they may have order notices off). Tell them by chat.${diff < 0 ? " Return the difference to the buyer." : ""}`
       );
     } catch (err) {
       if (!(await timedOut(err))) setError(err?.message || "Could not set the shipping fee.");
@@ -1635,6 +1654,18 @@ function AdminPanel() {
   // outside the app (Wallet.jsx: the seller emails the team), so
   // this check refuses the payout in plain words while debt is
   // owed — it does not pay anything itself.
+  async function handleRecordRepayment(e) {
+    e.preventDefault();
+    if (actionRef.current) { setError("Another team action is still running — wait a moment, then try again."); return; }
+    actionRef.current = "record-repayment"; setError(""); setNotice(""); setBusyAction("record-repayment");
+    try {
+      await withTimeout(recordSellerRepayment(repayOrderId.trim(), repayAmount));
+      setNotice("Repayment recorded — the seller's debt and balance are updated.");
+      setRepayAmount(""); setDebtResult(null);
+    } catch (err) { setError(err?.message || "Could not record the repayment."); }
+    finally { actionRef.current = ""; setBusyAction(""); }
+  }
+
   async function handleDebtCheck(e) {
     e.preventDefault();
     const sellerId = debtSellerId.trim();
@@ -1899,6 +1930,13 @@ function AdminPanel() {
                       <>
                         <p className="mt-1 text-sm font-bold">{v.university}</p>
                         <p className="text-sm">Student ID: {v.student_id}</p>
+                        {v.signup_profile ? (
+                          <p className="text-sm text-neutral-500">
+                            Sign-up: {v.signup_profile.full_name} · age {v.signup_profile.age} · {v.signup_profile.level} · {v.signup_profile.department} · reg {v.signup_profile.university_id}
+                            {String(v.signup_profile.university_id).replace(/[^a-z0-9]/gi, "").toLowerCase() !== String(v.student_id || "").replace(/[^a-z0-9]/gi, "").toLowerCase()
+                              ? " — ⚠ reg does not match Student ID above" : ""}
+                          </p>
+                        ) : null}
                       </>
                     )}
                     <p className="text-xs text-neutral-500">
@@ -2019,7 +2057,9 @@ function AdminPanel() {
                         <div className="mt-2 flex flex-wrap gap-2">
                           <GhostButton
                             type="button"
-                            disabled={busyAction !== "" || !rejectReason}
+                            disabled={busyAction !== "" || !rejectReason
+                              || (rejectReason !== "other" && rejectReason !== "name mismatch"
+                                  && !photosAreCurrent(photoUrls[v.user_id], v))}
                             onClick={handleConfirmReject}
                           >
                             {busyAction === `rejected-${v.user_id}` ? "Rejecting…" : "Confirm reject"}
@@ -2455,6 +2495,16 @@ function AdminPanel() {
                   >
                     <span className="font-bold">{o.code}</span> · {o.status} ·{" "}
                     {formatMoney(o.total, o.currency)} · {o.delivery_method} · {timeAgo(o.created_at)}
+                    {o.delivery_method === "shipping" && o.payment_method !== "cash" ? (
+                      <form onSubmit={(e) => handleSetShippingFee(e, o)} className="mt-2 flex flex-wrap items-end gap-2">
+                        <div>
+                          <label className="text-xs font-semibold text-neutral-500" htmlFor={`ship-fee-${o.id}`}>Confirmed carrier fee (5% handling added)</label>
+                          <input id={`ship-fee-${o.id}`} type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmount} onChange={(e) => setShippingFeeAmount(e.target.value)} placeholder="7500" />
+                        </div>
+                        <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmount}>Set shipping fee</PrimaryButton>
+                        <span className="text-xs text-neutral-500">Now: fee {formatMoney(o.shipping_fee || 0, o.currency)} · total {formatMoney(o.total || 0, o.currency)}</span>
+                      </form>
+                    ) : null}
                     <div className="mt-2">
                       <GhostButton
                         disabled={busyAction !== ""}
@@ -2501,15 +2551,15 @@ function AdminPanel() {
                     {l.photos?.length ? (
                       <div className="mt-2 flex gap-2">
                         {l.photos.map((ph, i) => (
-                          <a key={i} href={ph} target="_blank" rel="noreferrer">
-                            <img src={ph} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                          <a key={i} href={safeMediaHref(ph)} target="_blank" rel="noreferrer">
+                            {safeMediaHref(ph) ? <img src={safeMediaHref(ph)} alt="" className="h-16 w-16 rounded-lg object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-lg bg-neutral-100 text-[10px] text-neutral-500 dark:bg-neutral-900">photo hidden</span>}
                           </a>
                         ))}
                       </div>
                     ) : null}
                     {l.swap_video_url ? (
                       <p className="mt-2">
-                        <a href={l.swap_video_url} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
+                        <a href={safeMediaHref(l.swap_video_url)} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
                           Watch condition video
                         </a>
                       </p>
@@ -2692,9 +2742,9 @@ function AdminPanel() {
                   <li key={o.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
                     <span className="font-bold">{o.code}</span> · Waybill {o.waybill_number} · {o.courier || "transport"} · shipped {timeAgo(o.shipping_proof_at || o.updated_at)}
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {o.waybill_photo ? <a href={o.waybill_photo} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Waybill photo</a> : null}
-                      {o.receipt_photo ? <a href={o.receipt_photo} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Receipt photo</a> : null}
-                      <GhostButton disabled={busyAction !== ""} onClick={() => handleApproveProof(o)}>
+                      {o.waybill_photo ? <a href={proofHref(o.waybill_photo)} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Waybill photo</a> : null}
+                      {o.receipt_photo ? <a href={proofHref(o.receipt_photo)} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-300 px-3 py-1 font-semibold dark:border-neutral-700">Receipt photo</a> : null}
+                      <GhostButton disabled={busyAction !== "" || !proofHref(o.waybill_photo) || !proofHref(o.receipt_photo)} onClick={() => handleApproveProof(o)}>
                         {busyAction === `proof-${o.id}` ? "Approving…" : "Approve proof"}
                       </GhostButton>
                     </div>
@@ -2917,6 +2967,18 @@ function AdminPanel() {
                   {busyAction === "debt-check" ? "Checking…" : "Check debt before payout"}
                 </PrimaryButton>
               </div>
+            </form>
+            <form onSubmit={handleRecordRepayment} className="mt-3 space-y-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+              <p className="text-xs font-semibold text-neutral-500">Record a cash repayment the seller paid back</p>
+              <label className="block text-sm font-semibold">Order ID
+                <input className={`${inputCls} mt-1`} placeholder="Order the debt came from" value={repayOrderId} onChange={(e) => setRepayOrderId(e.target.value)} />
+              </label>
+              <label className="block text-sm font-semibold">Amount repaid
+                <input className={`${inputCls} mt-1`} type="number" min="1" placeholder="Amount, no kobo" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} />
+              </label>
+              <PrimaryButton type="submit" disabled={busyAction !== "" || !repayOrderId.trim() || !repayAmount}>
+                {busyAction === "record-repayment" ? "Recording…" : "Record repayment"}
+              </PrimaryButton>
             </form>
             {debtResult ? (
               Object.keys(debtResult.byCurrency || {}).length > 0 ? (

@@ -1,0 +1,66 @@
+// Shared contact-bypass guard for public text (listings, comments,
+// ratings). Morning deep check 2026-12-17: the three copies had
+// drifted and all were walk-around-able (underscore/comma phone
+// separators, fullwidth digits, +44/+1 numbers, "richard @ gmail .
+// com", "whatsapp richard123", example.xyz). One helper now.
+// Client gate only — the DB mirror is milestone-73.sql (draft).
+const WORD_DIGITS = { zero: "0", oh: "0", nought: "0", nil: "0", one: "1", two: "2", three: "3", four: "4",
+  five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
+
+export function hasContactDetails(text) {
+  let v = String(text || "").normalize("NFKC")
+    .split("").filter((c) => ![0x200b,0x200c,0x200d,0xfeff,0x2060,0x00ad,0x034f,0x061c,0xfe0f,0x20e3].includes(c.charCodeAt(0))).join("") // zero-width / keycap marks
+    .replace(/。/g, ".")
+    .replace(/[٠-٩۰-۹०-९০-৯]/g, (c) => String(c.charCodeAt(0) % 0x10)); // Arabic-Indic/Persian/Devanagari/Bengali digits
+  // Asking to stay in-app is honest, not a bypass.
+  v = v.replace(/\b(chat|message|dm|reach) me (on|in|here on) (pulsemarket|this app|the app|here)\b/gi, " ");
+  v = v.replace(/\bdm me here\b/gi, " ");
+  v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
+  // 2026-12-19: Cyrillic lookalikes ("whаtsapp richard") folded.
+  v = v.replace(/[аеоірсхуАЕОІРСХУ]/g, (c) => "aeoipcxyAEOIPCXY"["аеоірсхуАЕОІРСХУ".indexOf(c)]);
+  const lower = v.toLowerCase();
+  if (/(https?:\/\/|www\.|\bwa\.me\b|\bt\.me\/)/i.test(v)) return true;
+  // Email, plain and obfuscated: a@b.com, a @ b . com, a[at]b(dot)com,
+  // a at b dot com.
+  if (/[\w.+-]+\s*(?:@|\[at\]|\(at\))\s*[\w-]+\s*(?:\.|\(dot\)|\[dot\])\s*[a-z0-9]{2,}/i.test(v)) return true;
+  if (/\b[\w.+-]+\s+at\s+[\w-]+\s+dot\s+c\s*o\s*m\b/i.test(v)) return true;
+  if (/\b[\w.+-]+\s+at\s+[\w-]+\s+dot\s+(com|net|org|ng|io|co|me)\b/i.test(v)) return true;
+  if (/\b[\w.+-]+[\s@]+(gmail|yahoo|outlook|hotmail)\s+dot\s+(com|net|org)\b/i.test(v)) return true;
+  if (/\b(gmail|yahoo|outlook|hotmail)\s*\.\s*c\s*0\s*m\b/i.test(v)) return true; // gmail.c0m
+  if (/\b(gmail|yahoo|outlook|hotmail)\s+dot\s+c\s*o\s*m\b/i.test(v)) return true;
+  if (/\b[\w.+-]{3,}\s+(gmail|yahoo|outlook|hotmail)\s+(com|net|org)\b/i.test(v)) return true; // richard gmail com
+  // Domains: known TLDs with no space after the dot (so "Price is
+  // firm. Me I no go reduce" passes), spaced-dot only for long TLDs,
+  // and any domain carrying a path (linktr.ee/richard, x.xyz/abc).
+  if (/\b[\w-]+\.(com|net|org|ng|io|co|me|ly|xyz|shop|store|site|online|app|dev|ai|ee|link|page|bio|social|chat|info|biz)\b/i.test(v)) return true;
+  if (/\b[\w-]+\s*\.\s*(com|net|org|ng)\b/i.test(v)) return true;
+  if (/\b[\w-]+\.[a-z]{2,}\/\S+/i.test(v)) return true;
+  // Phone: fold spelled digits, collapse any separator between digit
+  // groups, then Nigerian + international (+country) shapes.
+  const spelled = lower.replace(/\b(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
+    (w) => WORD_DIGITS[w])
+    .replace(/(\d)\s*[li]\s*(\d)/g, "$11$2").replace(/(\d)\s*[li]\s*(\d)/g, "$11$2"); // 0803 l23…
+  // No regex lookbehind (old Safari <16.4 blanks the whole app).
+  const digits = spelled.replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
+    .replace(/\bo(?=[789][01]\d{8}\b)/g, "0");
+  if (/(\+?234|0)[789][01]\d{8}/.test(digits)) return true;
+  if (/(^|\D)[789][01]\d{8}(\D|$)/.test(digits)) return true; // bare 10-digit, no leading 0
+  if (/(\+|00)\d{8,15}\b/.test(digits)) return true;
+  // Social handles: "whatsapp: x", "IG: x", "whatsapp richard123",
+  // "my whatsapp is richard123", "dm me on whatsapp". Product words
+  // pass: "WhatsApp phone case", "Instagram ring light" (no digit,
+  // no connector).
+  if (/\b(whatsapp|whats app|whats-app|watsapp|telegram|instagram|insta|snapchat|snap|tiktok|ig|wa|tg|tt)\s*[:@-]\s*@?[\w.]{2,}/i.test(v)) return true;
+  if (/\b(whatsapp|whats app|telegram|instagram|insta|snapchat|tiktok)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(v)) return true;
+  // Handle with no digit/colon ("my ig is richardopene") — product
+  // words after the platform name pass ("instagram ring light").
+  for (const handle of v.matchAll(/\b(?:my\s+)?(ig|instagram|insta|telegram|tiktok|snapchat|snap|whatsapp|whats app|tg|tt|wa|facebook|fb|twitter|discord)\s+(?:is\s+)?@?([\w.]{3,})/gi)) {
+    if (!/^(phone|case|cover|ring|light|themed|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here)$/i.test(handle[2])) return true;
+  }
+  if (/\bsnap me\s+@?[\w.]{3,}/i.test(v)) return true;
+  if (/@[\w.]{3,}\s+on the gram\b/i.test(v)) return true;
+  if (/\b(dm|message|chat|reach|contact)( me)?( here)? on (whatsapp|telegram|instagram|insta|snapchat|tiktok)\b/i.test(v)) return true;
+  if (/\b(message|chat|dm|reach|contact) me outside\b/i.test(v)) return true;
+  if (/\b(whatsapp me|dm me|message me on|chat me on)\b/i.test(v)) return true;
+  return false;
+}

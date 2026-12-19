@@ -61,7 +61,7 @@ export function LegalLinks({ className = "" }) {
       <Link to="/privacy" className="underline">Privacy Policy</Link>
       <Link to="/terms" className="underline">Terms of Use</Link>
       <Link to="/copyright" className="underline">Copyright &amp; Takedown</Link>
-      <span>PulseMarket is for students 16+</span>
+      <span>PulseMarket is for people 16+</span>
     </nav>
   );
 }

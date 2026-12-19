@@ -43,8 +43,10 @@ export function getSettings() {
     verifiedOnlyChat: false,
     lowData: false,
   };
-  const saved = load("pm-settings", {});
-  return { ...defaults, ...saved, notifications: { ...defaults.notifications, ...(saved.notifications || {}) } };
+  const raw = load("pm-settings", {});
+  const saved = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const notif = saved.notifications && typeof saved.notifications === "object" ? saved.notifications : {};
+  return { ...defaults, ...saved, notifications: { ...defaults.notifications, ...notif } };
 }
 export function saveSettings(s) {
   save("pm-settings", s);

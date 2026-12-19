@@ -62,7 +62,7 @@ export function PriceTruthMeter({ listing }) {
     const mid = Math.floor(prices.length / 2);
     const median = prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
     const ratio = Number(listing.price) / median;
-    return { median, ratio, label: ratio < 0.6 ? "Suspiciously cheap — inspect carefully" : ratio > 1.4 ? "Higher than similar listings" : "Fair range" };
+    return { median, ratio, label: ratio < 0.6 ? "Well below typical for this category — inspect carefully" : ratio > 1.4 ? "Higher than similar listings" : "Fair range" };
   }, [state.rows, listing.price]);
 
   return (
@@ -134,7 +134,8 @@ export function SellerRadar({ listings, orders, saveCounts, userId }) {
 
 const SCAM_PATTERNS = [
   [/\b(otp|one[- ]time code|verification code|pin code)\b/i, "Never share OTP, PIN or verification codes."],
-  [/(?<!do not |don't |never )(pay|transfer|send money).{0,40}(outside|direct|my account|whatsapp)/i, "Keep payment inside PulseMarket or cash face to face."],
+  // No lookbehind (old Safari): "do not pay outside" may warn too — harmless.
+  [/(pay|transfer|send money).{0,40}(outside|direct|my account|whatsapp)/i, "Keep payment inside PulseMarket or cash face to face."],
   [/(account number|bank account).{0,30}\d{10}|\d{10}.{0,30}(transfer|send|pay)/i, "Keep payment inside PulseMarket or cash face to face — do not transfer to a personal account."],
   [/(receipt|alert|screenshot).{0,40}(sent|paid|proof)/i, "A receipt screenshot is not proof. Wait for PulseMarket confirmation."],
   [/(https?:\/\/|www\.|wa\.me|t\.me|\b[\w-]+\s*\.\s*(com|net|org|me|ly|io|ng|co)\b)/i, "Be careful with links in chat. Do not enter password or bank details."],

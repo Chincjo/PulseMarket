@@ -26,7 +26,8 @@
 // verifications SELECT policy only lets a student read their own row,
 // so a plain client-side count would always read 0.
 import { supabase } from "./supabase";
-import { fetchVerificationRow } from "./listings";
+import { hasContactDetails } from "./contactGuard";
+import { displaySellerLabel, fetchVerificationRow } from "./listings";
 import { notifyUser } from "./notifications";
 
 // Invite codes: 'PM-' + 6 uppercase letters/digits (no I, O, 0 or 1).
@@ -96,6 +97,8 @@ export async function submitRating(orderId, { stars, comment } = {}) {
     throw new Error("Choose 1 to 5 stars.");
   }
   const text = String(comment || "").trim();
+  if (hasContactDetails(text))
+    throw new Error("Do not put phone numbers or links in a rating — chat inside PulseMarket instead.");
   if (text.length > MAX_COMMENT_LENGTH) {
     throw new Error(`Keep your comment under ${MAX_COMMENT_LENGTH} characters.`);
   }
@@ -249,13 +252,15 @@ export async function fetchRatingsForSeller(sellerId, { before } = {}) {
     const { data: listings, error: listingsError } = await supabase
       .from("listings")
       .select("seller_id, seller_label")
-      .in("seller_id", raterIds);
+      .in("seller_id", raterIds)
+      .order("created_at", { ascending: false })
+      .limit(500);
     if (listingsError) {
       dbError(listingsError, "fetch rater labels");
     } else {
       for (const listing of listings || []) {
         if (listing.seller_id && !labels[listing.seller_id]) {
-          labels[listing.seller_id] = listing.seller_label || "Student";
+          labels[listing.seller_id] = displaySellerLabel(listing.seller_label);
         }
       }
     }

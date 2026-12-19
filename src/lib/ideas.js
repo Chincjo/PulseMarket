@@ -4,6 +4,7 @@
 import { formatMoney } from "./fees";
 import { estimateSwapValue } from "./swap";
 import { supabase } from "./supabase";
+import { displaySellerLabel } from "./listings";
 
 export function trustTier(sales) {
   if (sales >= 20) return { label: "Top Seller", icon: "🏆" };
@@ -167,7 +168,7 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillStyle = "#cccccc";
   ctx.font = "400 44px system-ui, sans-serif";
   const meta = [listing.condition, listing.state,
-    listing.seller_label ? `${listing.seller_label}${verified ? " ✓" : ""}` : verified ? "Verified seller ✓" : "Seller"]
+    listing.seller_label ? `${displaySellerLabel(listing.seller_label)}${verified ? " ✓" : ""}` : verified ? "Verified seller ✓" : "Seller"]
     .filter(Boolean).join(" · ");
   ctx.fillText(meta.slice(0, 44), 64, y); y += 104;
   ctx.fillStyle = "#e8b07d";

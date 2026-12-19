@@ -6,9 +6,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, convertApprox, countryByName, currencyForCountry } from "../lib/data";
 import { feeBreakdown, feeLabels, formatMoney, serviceFeeLabel } from "../lib/fees";
+import { graceFeeWaived } from "../lib/grace";
 import { displaySellerLabel, fetchListingChecked, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, visibleTo } from "../lib/listings";
 import { isListingExpired } from "../lib/plans";
-import { fetchConversationForListingOrThrow } from "../lib/chat";
+import { fetchConversationForListingOrThrow, fetchParticipantsVerified } from "../lib/chat";
 import { universityState } from "../lib/data";
 import { createOrder } from "../lib/orders";
 import { OWNER_EMAIL, shippingZone } from "../lib/payments";
@@ -32,6 +33,7 @@ export default function Checkout() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [listing, setListing] = useState(null);
+  const [sellerVerified, setSellerVerified] = useState(false);
   const [loading, setLoading] = useState(true);
   const [buyerState, setBuyerState] = useState("");
   // Milestone 25: the buyer's country (and region for ordinary
@@ -48,6 +50,16 @@ export default function Checkout() {
   const [shipToState, setShipToState] = useState("");
   const [reserving, setReserving] = useState(false);
   const [step, setStep] = useState(1); // 2-step checkout (Richard approved 2026-12-13)
+  // 2026-12-18: the tick used to render unconditionally at the
+  // money step. Positive confirmation only, like ListingDetail.
+  useEffect(() => {
+    if (!listing?.seller_id) return;
+    let cancelled = false;
+    fetchParticipantsVerified([listing.seller_id])
+      .then((map) => { if (!cancelled) setSellerVerified(map[listing.seller_id] === true); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [listing?.seller_id]);
   const [error, setError] = useState("");
   // Morning deep check 2026-12-01 (m4): the listing fetch had no
   // timeout — on a dead connection the spinner hung for ever. A
@@ -304,9 +316,10 @@ export default function Checkout() {
   const listingCurrency = listing?.currency || "NGN";
   const listingCountry = listing?.country || "Nigeria";
   const labels = feeLabels(listingCurrency);
+  const graceWaived = graceFeeWaived();
   const fees = useMemo(
-    () => (effectivePrice !== null ? feeBreakdown(effectivePrice, paymentMethod, listingCurrency) : null),
-    [effectivePrice, paymentMethod, listingCurrency]
+    () => (effectivePrice !== null ? feeBreakdown(effectivePrice, paymentMethod, listingCurrency, { serviceFeeWaived: graceWaived }) : null),
+    [effectivePrice, paymentMethod, listingCurrency, graceWaived]
   );
   // Approximate conversion into the buyer's own currency, always
   // labelled an estimate (static reference rates, never live).
@@ -798,7 +811,7 @@ export default function Checkout() {
     <dl className="space-y-1 text-sm">
       <div className="flex justify-between"><dt>Item</dt><dd className="font-semibold">{formatMoney(fees.price, listingCurrency)}</dd></div>
       <div className="flex justify-between">
-        <dt>Service fee {paymentMethod === "cash" ? labels.cashNoFee : serviceFeeLabel(fees.price, listingCurrency)}</dt>
+        <dt>Service fee {paymentMethod === "cash" ? labels.cashNoFee : serviceFeeLabel(fees.price, listingCurrency, { serviceFeeWaived: graceWaived })}</dt>
         <dd className="font-semibold">{formatMoney(fees.serviceFee, listingCurrency)}</dd>
       </div>
       {deliveryMethod === "shipping" ? (
@@ -846,7 +859,7 @@ export default function Checkout() {
             <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-3xl bg-neutral-200 text-5xl dark:bg-neutral-800">🛍</div>
           )}
           <p className="mt-4 text-lg font-bold">{listing.title}</p>
-          <p className="text-sm text-neutral-500">{displaySellerLabel(listing.seller_label)} ✓ · {listing.state} · {listing.condition}</p>
+          <p className="text-sm text-neutral-500">{displaySellerLabel(listing.seller_label)}{sellerVerified ? " ✓" : ""} · {listing.state} · {listing.condition}</p>
           {effectivePrice !== null && effectivePrice < listing.price ? (
             <p className="mt-1 text-sm text-neutral-500">Agreed price — listed at {formatMoney(listing.price, listingCurrency)}.</p>
           ) : null}

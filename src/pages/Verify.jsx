@@ -282,11 +282,20 @@ export default function Verify({ onVerified, initialVerification }) {
     if (!user?.id) { navigate("/signup", { replace: true }); return; }
     // Sign-up answers (2026-12-16): prefill + store server-side
     // (safe-fail before M75). Verification itself is unchanged.
-    const sp = user.user_metadata?.signup_profile;
+    let sp = user.user_metadata?.signup_profile;
+    if (!sp?.fullName) {
+      try {
+        const held = JSON.parse(sessionStorage.getItem("pm-signup-profile") || "null");
+        if (held?.email && held.email === (user.email || "").toLowerCase()) sp = held.profile;
+      } catch { /* ignore */ }
+    }
     if (sp?.fullName) {
-      saveSignupProfile(sp).catch(() => {});
+      saveSignupProfile(sp)
+        .then((saved) => { if (saved) { try { sessionStorage.removeItem("pm-signup-profile"); } catch { /* ignore */ } } })
+        .catch((e) => { setError(e?.message || ""); setFormError(e?.message || ""); });
       setUniversity((v) => v || sp.university || "");
       setFullName((v) => v || sp.fullName || "");
+      setStudentId((v) => v || sp.universityId || "");
       setAccountType((v) => v || "student");
     }
     // Another student's device copy on this phone: drop it now —
@@ -300,18 +309,18 @@ export default function Verify({ onVerified, initialVerification }) {
       // the first university and "Nigeria" — the same pre-select the
       // form defaults no longer make (a careless submit filed them
       // without a choice). Reset to empty like a fresh form.
-      setUniversity("");
+      setUniversity(sp?.university || "");
       setStudentEmail("");
-      setStudentId("");
+      setStudentId(sp?.universityId || "");
       setReferralCode("");
       // Night deep check 2026-12-01 (MINOR-5): the reset above
       // cleared the student fields but left fullName, country and
       // accountType — on a shared phone the previous student's
       // ordinary-account details could briefly render in (and, if
       // submitted fast, be filed under) this student's form.
-      setFullName("");
+      setFullName(sp?.fullName || "");
       setCountry("");
-      setAccountType(null);
+      setAccountType(sp?.fullName ? "student" : null);
     }
     let cancelled = false;
     // Night deep check 2026-12-06: the initial read was untimed —
@@ -751,6 +760,10 @@ export default function Verify({ onVerified, initialVerification }) {
   }
 
   async function submitVerification() {
+    // Night check 2026-12-16: 16+ attestation at verification submit
+    // itself — Google sign-in from /signin creates accounts with no
+    // attestation, so this is the gate every path passes through.
+    if (!adult) { setFormError("PulseMarket is for people 16 or older — confirm your age first."); return; }
     // Milestone 25: ordinary users submit through their own flow.
     if (accountType === "ordinary") return submitOrdinaryVerification();
     // No busy guard before: a double-tap generated TWO different
@@ -1099,7 +1112,9 @@ export default function Verify({ onVerified, initialVerification }) {
       setSaved(rec);
       onVerified?.(rec);
       if (row.status === "approved") navigate("/");
-      else setCheckNote("Still under review — the team has not approved it yet. Try again later.");
+      else setCheckNote(row.status === "rejected"
+        ? "Your verification was not approved — check the reason on this page and submit again."
+        : "Still under review — the team has not approved it yet. Try again later.");
     } catch {
       // Night deep check 2026-11-28: this had try/finally but no
       // catch, so an unexpected failure showed nothing at all.
@@ -1741,7 +1756,11 @@ export default function Verify({ onVerified, initialVerification }) {
               {formError}
             </p>
           ) : null}
-          <PrimaryButton
+                    <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+            <span>I am 16 or older and I agree to the Terms and Privacy Policy.</span>
+          </label>
+<PrimaryButton
             className="w-full"
             disabled={!fullName.trim() || !country || !selfieFile || submitting}
             onClick={submitVerification}
@@ -1766,7 +1785,7 @@ export default function Verify({ onVerified, initialVerification }) {
             <p className="text-center text-sm text-red-600">{signOutError}</p>
           ) : null}
           <p className="text-center text-xs text-neutral-400">
-            Students 16+ only. By joining you agree to the{" "}
+            People 16+ only. By joining you agree to the{" "}
             <Link to="/terms" className="underline">Terms</Link> and{" "}
             <Link to="/privacy" className="underline">Privacy Policy</Link> — meet in
             safe places and never pay outside the app for shipped items.
@@ -1844,7 +1863,11 @@ export default function Verify({ onVerified, initialVerification }) {
           </p>
         ) : null}
 
-        <PrimaryButton
+                <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+          <span>I am 16 or older and I agree to the Terms and Privacy Policy.</span>
+        </label>
+<PrimaryButton
           className="w-full"
           disabled={!studentId.trim() || !idFrontFile || !idBackFile || submitting}
           onClick={submitVerification}
@@ -1861,7 +1884,7 @@ export default function Verify({ onVerified, initialVerification }) {
           <p className="text-center text-sm text-red-600">{signOutError}</p>
         ) : null}
         <p className="text-center text-xs text-neutral-400">
-          Students 16+ only. By joining you agree to the{" "}
+          People 16+ only. By joining you agree to the{" "}
           <Link to="/terms" className="underline">Terms</Link> and{" "}
           <Link to="/privacy" className="underline">Privacy Policy</Link> — meet in
           safe places and never pay outside the app for shipped items.

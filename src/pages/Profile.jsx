@@ -134,8 +134,8 @@ export default function Profile({ user, verification }) {
       <Group title="Share & earn">
         <Row icon="gift" label="Invite friends" to="/invite" />
         <div className="space-y-1.5 px-[18px] py-4 text-sm text-neutral-600 dark:text-neutral-300">
-          <p><b className="text-neutral-900 dark:text-white">Referral boosts</b> — after a friend's first sale.</p>
-          <p><b className="text-neutral-900 dark:text-white">Campus ambassador</b> — boost credits for real sales.</p>
+          <p><b className="text-neutral-900 dark:text-white">Referral boosts</b> — coming soon, after a friend's first sale.</p>
+          <p><b className="text-neutral-900 dark:text-white">Campus ambassador</b> — coming soon, boost credits for real sales.</p>
           <p className="pt-1 text-[13px] text-neutral-500">Verified ✓ → Trusted (10 sales) → Top Seller (20 sales)</p>
         </div>
       </Group>

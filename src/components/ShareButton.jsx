@@ -61,6 +61,7 @@ export default function ShareButton({ listing, tier = null, variant = "full", la
         <div className="fixed inset-0 z-50" onClick={() => setMenu(null)}>
           <div className="absolute" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>{items}</div>
         </div>, document.body) : null}
+      {note ? <span className="absolute top-[96px] right-2.5 z-[2] max-w-[180px] rounded-lg bg-black/70 px-2 py-1 text-[11px] font-semibold break-all text-white">{note}</span> : null}
     </>
   );
 

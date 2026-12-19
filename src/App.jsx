@@ -606,7 +606,7 @@ function Shell() {
   // Legal pages (2026-12-16): public in every state — a visitor
   // must read Privacy/Terms/Copyright before joining, and a
   // suspended or unverified user must still reach them.
-  const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname];
+  const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname.replace(/\/+$/, "") || "/"];
   if (legalKind) {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
@@ -765,6 +765,7 @@ function Shell() {
     return (
       <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
+          <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading…</p>}>
           {location.pathname === "/signup" ? (
             <SignUp />
           ) : location.pathname === "/signin" ? (
@@ -774,6 +775,7 @@ function Shell() {
           ) : (
             <Verify onVerified={setVerification} initialVerification={verification} />
           )}
+          </Suspense>
         </main>
       </div>
     );

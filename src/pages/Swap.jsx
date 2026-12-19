@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { formatMoney } from "../lib/fees";
-import { createListingRow, maxPriceFor, uploadListingPhotos } from "../lib/listings";
+import { createListingRow, maxPriceFor, removeUploadedListingMedia, sellerLabelFor, uploadListingPhotos } from "../lib/listings";
 import { DAMAGE_LEVELS, estimateSwapValue, fetchSwapListingsChecked, isOverpriced, officialSwapEstimate, uploadSwapVideo } from "../lib/swap";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured } from "../lib/supabase";
@@ -87,7 +87,11 @@ export default function Swap({ verification }) {
     return () => { live = false; };
   }, [published]);
 
+  const photosBusyRef = useRef(false);
   async function onPhotos(e) {
+    if (photosBusyRef.current) return;
+    photosBusyRef.current = true;
+    try {
     const files = [...e.target.files].slice(0, 4 - photos.length);
     e.target.value = "";
     for (const f of files) {
@@ -98,6 +102,7 @@ export default function Swap({ verification }) {
         setError("");
       } catch (err) { setError(err.message); }
     }
+    } finally { photosBusyRef.current = false; }
   }
 
   function missing() {
@@ -119,6 +124,7 @@ export default function Swap({ verification }) {
 
   async function post() {
     if (posting || postingRef.current) return;
+    if (photosBusyRef.current) { setError("Your photos are still processing — wait a moment, then post."); return; }
     const m = missing();
     if (m.length) { setError(`Still needed: ${m.join(", ")}.`); return; }
     if (!isSupabaseConfigured() || !user) {
@@ -128,11 +134,17 @@ export default function Swap({ verification }) {
     postingRef.current = true;
     setPosting(true);
     setError("");
+    let uploaded = [];
+    // 2026-12-19: ceiling so a hung upload cannot stick the form.
+    const timed = (p, ms = 120000) => Promise.race([p, new Promise((_, rej) =>
+      setTimeout(() => rej(new Error("Network timed out — check your connection and try again.")), ms))]);
     try {
-      await assertSellerClearOfDebt(user.id);
-      const photoUrls = await uploadListingPhotos(user.id, photos);
-      const videoUrl = video ? await uploadSwapVideo(user.id, video) : null;
-      const label = (verification?.fullName || "").trim().split(/\s+/)[0] || "Verified seller";
+      await timed(assertSellerClearOfDebt(user.id), 30000);
+      const photoUrls = await timed(uploadListingPhotos(user.id, photos));
+      uploaded = [...photoUrls];
+      const videoUrl = video ? await timed(uploadSwapVideo(user.id, video), 180000) : null;
+      if (videoUrl) uploaded.push(videoUrl);
+      const label = sellerLabelFor(verification);
       const row = await createListingRow({
         seller_id: user.id,
         seller_label: label,
@@ -156,6 +168,7 @@ export default function Swap({ verification }) {
       });
       setPublished(row);
     } catch (err) {
+      await removeUploadedListingMedia(uploaded);
       const msg = err?.message || "";
       setError(/listing_type|swap_|schema cache|column/i.test(msg)
         ? "Swap is not switched on yet — the owner is setting it up. Try again soon."

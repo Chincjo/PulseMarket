@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { PrimaryButton, inputCls } from "./ui";
 import {
@@ -14,6 +14,7 @@ const KIND_LABEL = Object.fromEntries(COMMENT_KINDS.map((k) => [k.id, k.label]))
 export default function ListingComments({ listing, user }) {
   const [rows, setRows] = useState([]);
   const [failed, setFailed] = useState(false);
+  const [notOn, setNotOn] = useState(false);
   const [loadedFor, setLoadedFor] = useState(null);
   const loading = loadedFor !== listing.id;
   const [kind, setKind] = useState("opinion");
@@ -21,6 +22,7 @@ export default function ListingComments({ listing, user }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -28,6 +30,7 @@ export default function ListingComments({ listing, user }) {
       if (!alive) return;
       setRows(res.rows);
       setFailed(res.failed);
+      setNotOn(!!res.notOn);
       setLoadedFor(listing.id);
     });
     return () => { alive = false; };
@@ -35,10 +38,11 @@ export default function ListingComments({ listing, user }) {
 
   async function submit(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busyRef.current) return;
     setError(""); setNotice("");
     const problem = commentProblem(body);
     if (problem) { setError(problem); return; }
+    busyRef.current = true;
     setBusy(true);
     try {
       const row = await postListingComment({ listingId: listing.id, userId: user.id, kind, body });
@@ -47,7 +51,7 @@ export default function ListingComments({ listing, user }) {
       setNotice(row.status === "approved" ? "Comment posted." : "Comment sent for team review.");
     } catch (err) {
       setError(err.message || "Could not post your comment.");
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   }
 
   const [reported, setReported] = useState({});
@@ -69,7 +73,9 @@ export default function ListingComments({ listing, user }) {
         No harsh or hateful words, no links, no phone numbers.
       </p>
 
-      {user ? (
+      {notOn ? (
+        <p className="mt-4 text-sm text-neutral-500">Comments are being switched on — please check back shortly.</p>
+      ) : user ? (
         <form onSubmit={submit} className="mt-4 space-y-3">
           <div className="flex flex-wrap gap-2">
             {COMMENT_KINDS.map((k) => (
@@ -107,7 +113,7 @@ export default function ListingComments({ listing, user }) {
         {loading ? (
           <p className="text-sm text-neutral-500">Loading comments…</p>
         ) : failed ? (
-          <p className="text-sm text-neutral-500">Comments are being switched on for this item.</p>
+          <p className="text-sm text-neutral-500">{notOn ? "Comments are being switched on — please check back shortly." : "Could not load comments — check your connection and try again."}</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-neutral-500">No comments yet. Be the first to share your opinion.</p>
         ) : rows.map((c) => (

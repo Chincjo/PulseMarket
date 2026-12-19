@@ -3,6 +3,7 @@
 // when the tables do not exist yet (owner has not run the SQL), so the app
 // shows an honest "not switched on yet" message instead of crashing.
 import { supabase } from "./supabase";
+import { hasContactDetails } from "./contactGuard";
 import { isOwnerEmail } from "./payments";
 import { assertRealPhoto, assertSellerClearOfDebt } from "./shipping";
 import {
@@ -64,16 +65,54 @@ export function maxPriceFor(currency = "NGN") {
 // converted into it (night deep check 2026-11-29 — the raw cap
 // allowed a $50,000,000 listing). Callers that do not know the
 // currency pass nothing and get the NGN cap.
+// Morning deep check 2026-12-18: one impersonation test for every
+// public surface. NFKC folds fullwidth; the Cyrillic fold stops
+// "Vеrified" lookalikes; no-space forms (VerifiedSeller, TopSeller)
+// and ✅/☑ ticks beside a name count too — they read as the badge.
+export function looksLikePulseMarket(text) {
+  const s = String(text || "").normalize("NFKC")
+    .replace(/[аеоірсхуАЕОІРСХУ]/g, (c) => "aeoipcxyAEOIPCXY"["аеоірсхуАЕОІРСХУ".indexOf(c)]);
+  return /pulse[\s._-]*market|\b(team|official|verified|support|admin|trusted)\b|top[\s-]*seller|verified[\s-]*seller|trusted[\s-]*seller|(?:✓|✔|✅|☑|🛡|🏆)/i.test(s)
+    || /(verified|trusted|official|top)(seller|store|shop)/i.test(s.replace(/[\s._-]/g, ""));
+}
+// Fake trust marks in ordinary public text (title/description):
+// tick/shield/trophy symbols and badge phrases. Plain words like
+// "verified original charger" stay honest and pass.
+export function hasFakeTrustMark(text) {
+  // 2026-12-19: strip zero-width + fold Cyrillic — "Verified\u200bSeller"
+  // and "Vеrified seller" rendered as the badge but passed.
+  const s = String(text || "").normalize("NFKC")
+    .replace(/[\u200b-\u200f\u2060\ufeff]/g, "")
+    .replace(/[аеоірсхуАЕОІРСХУ]/g, (c) => "aeoipcxyAEOIPCXY"["аеоірсхуАЕОІРСХУ".indexOf(c)]);
+  return /(?:✓|✔|✅|☑|🛡|🏆)/.test(s)
+    || /\b(verified|trusted|top|official)\s+(seller|store|shop)\b/i.test(s)
+    || /(verified|trusted|top)(seller|store|shop)/i.test(s.replace(/[\s._-]/g, ""));
+}
+// The label a new listing carries. Student rows store no name, so
+// the old "Verified seller" fallback was rejected by our own
+// impersonation check and students could not publish at all
+// (2026-12-18). First name when clean, else neutral "Seller".
+export function sellerLabelFor(verification) {
+  const first = String(verification?.fullName || "").trim().split(/\s+/)[0] || "";
+  if (!first || first.length > 60 || looksLikePulseMarket(first)
+      || first.includes("@") || /^\+?[0-9][0-9\s-]*$/.test(first)) return "Seller";
+  return first;
+}
+
 function checkListingValues(patch, currency = "NGN", ownerId = null) {
   const clean = { ...patch };
   // 2026-12-16: public listing text must not carry contact details —
   // a WhatsApp number in the description bypassed chat/comment rules.
-  for (const k of ["title", "description", "swap_wants"]) {
+  for (const k of ["title", "description", "swap_wants", "courier", "state", "seller_label"]) {
     const v = String(clean[k] || "");
-    if (/(https?:\/\/|www\.|wa\.me|t\.me)/i.test(v)
-      || /(\+?234|0)[789][01]\d{8}/.test(v.replace(/[\s.\-()]/g, ""))
-      || /\b(whatsapp me|dm me|message me on)\b/i.test(v))
+    // 2026-12-19: join ALL public fields — number split across
+    // title/courier or description/state passed each alone.
+    if (hasContactDetails(v) || hasContactDetails(["title","description","swap_wants","courier","state","seller_label"].map((j)=>String(clean[j]||"")).join(" ")))
       throw new Error("Do not put phone numbers or links in a listing — chat inside PulseMarket instead.");
+  }
+  for (const k of ["title", "description", "swap_wants", "state", "courier"]) {
+    if (clean[k] !== undefined && hasFakeTrustMark(clean[k]))
+      throw new Error("Do not put verified ticks or seller badges in a listing — PulseMarket shows the real badge itself.");
   }
   if (clean.title !== undefined) {
     const t = String(clean.title || "").trim();
@@ -107,7 +146,7 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     if (!s || s.length > 60) {
       throw new Error("Keep the seller name between 1 and 60 characters.");
     }
-    if (/pulse[\s._-]*market|\b(team|official|verified|support|admin)\b/i.test(s) && s.toLowerCase() !== "verified seller") { // 2026-12-15: exact label only — "Pulse Market Team Verified Seller" slipped past the unanchored exception
+    if (looksLikePulseMarket(s)) {
       throw new Error("That seller name looks like PulseMarket itself — use your own name.");
     }
     clean.seller_label = s;
@@ -283,8 +322,8 @@ export const BOOST_TIERS = [
 export function displaySellerLabel(label) {
   const s = String(label || "").trim();
   if (!s || s.includes("@") || /^\+?[0-9][0-9\s-]*$/.test(s)
-      || (/pulse[\s._-]*market|\b(team|official|support|admin)\b/i.test(s))) return "Verified seller";
-  return s;
+      || looksLikePulseMarket(s)) return "Seller";
+  return s.slice(0, 60);
 }
 
 export function isBoosted(listing) {
@@ -1015,6 +1054,18 @@ export async function fetchPendingVerifications() {
     const byId = Object.fromEntries((data || []).map((r) => [r.user_id, r.warning]));
     for (const r of rows) if (byId[r.user_id]) r.duplicate_warning = byId[r.user_id];
   } catch { /* warnings are advisory; queue still loads */ }
+  // M75 signup profile (age/reg/department) for the approval
+  // cross-check; fail-soft before M75 runs (owner policy there).
+  try {
+    const ids = rows.map((r) => r.user_id);
+    if (ids.length) {
+      const { data } = await supabase.from("student_signup_profiles")
+        .select("user_id, full_name, university, age, level, university_id, department")
+        .in("user_id", ids);
+      const byId = Object.fromEntries((data || []).map((r) => [r.user_id, r]));
+      for (const r of rows) if (byId[r.user_id]) r.signup_profile = byId[r.user_id];
+    }
+  } catch { /* profile is advisory; queue still loads */ }
   return rows;
 }
 
@@ -1232,8 +1283,14 @@ async function attachSellerSales(rows) {
   if (!supabase || !ids.length) return rows;
   const { data, error } = await supabase.rpc("seller_sales_counts", { p_ids: ids.slice(0, 200) });
   if (error) return rows;
-  const byId = Object.fromEntries((data || []).map((r) => [r.seller_id, r.sales]));
-  for (const r of rows) r.seller_sales = byId[r.seller_id] ?? 0;
+  const byId = Object.fromEntries((data || []).map((r) => [r.seller_id, r]));
+  for (const r of rows) {
+    r.seller_sales = byId[r.seller_id]?.sales ?? 0;
+    // 2026-12-18: the RPC already returns verified; dropping it
+    // meant the card tick never showed and tiers showed for
+    // flagged/rejected sellers. Unknown stays unknown (no tick).
+    if (byId[r.seller_id]) r.seller_verified = byId[r.seller_id].verified === true;
+  }
   return rows;
 }
 
@@ -1800,7 +1857,15 @@ export async function updateListing(id, patch, opts = {}) {
     // not affected (they take the isStatusOnly path above).
     const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to", "photos", "title"];
     if (keys.some((k) => dealKeys.includes(k))) {
-      if ((await fetchOpenOrderCount(id)) > 0) {
+      // 2026-12-19: accepted swap = reserved on purpose, never reactivate.
+  const { data: accSwap, error: accSwapError } = await supabase
+    .from("swap_offers").select("id").eq("listing_id", id)
+    .eq("status", "accepted").limit(1);
+  if (accSwapError) throw new Error("Could not check this listing — try again.");
+  if ((accSwap || []).length > 0) {
+    throw new Error("This item has an accepted swap — it stays reserved until the swap finishes or the team cancels it.");
+  }
+  if ((await fetchOpenOrderCount(id)) > 0) {
         throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
       }
       // Night deep check 2026-12-09: a sold listing's order is no
@@ -1826,7 +1891,9 @@ export async function updateListing(id, patch, opts = {}) {
   const { data, error } = await query.select().maybeSingle();
   if (error) throw error;
   if (!data) {
-    throw new Error("This listing already has a live boost or is no longer active — confirming again would take the money without applying a new boost. Refund the buyer instead.");
+    throw new Error(opts.boostGuardIso
+      ? "This listing already has a live boost or is no longer active — confirming again would take the money without applying a new boost. Refund the buyer instead."
+      : "That change did not go through — the listing may have changed. Reload and try again.");
   }
   return data;
 }
@@ -1919,7 +1986,43 @@ export async function deleteListing(id) {
   if (error) throw error;
 }
 
+// Best-effort removal of just-uploaded listing media after a
+// failed create (Swap/SwapPanel orphaned uploads on every retry).
+export async function removeUploadedListingMedia(urls) {
+  if (!supabase?.supabaseUrl || !(urls || []).length) return;
+  try {
+    const prefix = `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`;
+    const paths = urls.filter((u) => typeof u === "string" && u.startsWith(prefix))
+      .map((u) => u.slice(prefix.length));
+    if (paths.length) await supabase.storage.from(LISTING_PHOTOS_BUCKET).remove(paths);
+  } catch { /* cleanup must never mask the original error */ }
+}
+
 export async function duplicateListing(listing) {
+  // 2026-12-17: duplicating a reserved / accepted-swap item made a
+  // second sellable copy of the same physical item (double-sell).
+  // 2026-12-18: never trust the caller's possibly-stale status —
+  // refetch, and fail closed if the swap check cannot run. A swap
+  // both sides received is finished and no longer blocks.
+  let status = listing.status;
+  if (supabase) {
+    const { data, error } = await supabase.from("listings")
+      .select("status").eq("id", listing.id).maybeSingle();
+    if (error || !data) throw new Error("Could not check this listing — try again before duplicating it.");
+    status = data.status;
+  }
+  if (status === "reserved")
+    throw new Error("This item is reserved for a buyer or swap — finish that deal before duplicating it.");
+  if (await fetchOpenOrderCount(listing.id) > 0)
+    throw new Error("This item has an open order — finish that deal before duplicating it.");
+  if (supabase) {
+    const { data, error } = await supabase.from("swap_offers")
+      .select("owner_received_at, offerer_received_at")
+      .eq("listing_id", listing.id).eq("status", "accepted");
+    if (error) throw new Error("Could not check this listing — try again before duplicating it.");
+    if ((data || []).some((o) => !o.owner_received_at || !o.offerer_received_at))
+      throw new Error("This item has an accepted swap — finish that swap before duplicating it.");
+  }
   const copy = {
     seller_id: listing.seller_id,
     seller_label: listing.seller_label,
