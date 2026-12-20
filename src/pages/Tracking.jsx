@@ -35,12 +35,19 @@ import {
   retryShippingAdvance,
   submitShippingProof,
   updateRiderDetails,
+  withdrawReturn,
 } from "../lib/shipping";
 
 // The 15–30s packing video is Milestone 9's Evidence Locker work. It
 // is shown here so the seller knows it is coming — it does NOT count
 // toward proof completeness yet.
 const PACKING_VIDEO_NOTE = "Packing video — arrives with the Evidence Locker";
+
+// 2026-12-20: stored photo URLs are seller-writable via direct API;
+// only a minted signed URL on our own storage is clickable (Admin
+// already gates this way). Raw fallback = phishing href.
+const safePhotoHref = (signed, stored) =>
+  signed && signed !== stored && /^https:\/\/jkvrkhqmzvpiovalhybf\.supabase\.co\/storage\//.test(signed) ? signed : undefined;
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -858,7 +865,7 @@ export default function Tracking() {
           <h2 className="text-lg font-bold">Confirm delivery with PIN</h2>
           <p className="text-sm text-neutral-500">
             Only confirm when the item is in your hands and you have checked it. A wrong PIN
-            confirms nothing.
+            confirms nothing — 2 wrong tries lock the PIN, so type it carefully.
           </p>
           <p className="text-sm text-neutral-500">
             You also need your unboxing video first — delivery only confirms with a verified
@@ -880,7 +887,7 @@ export default function Tracking() {
             className="w-full py-3"
             disabled={busy !== "" || pinInput.length !== 6 || unboxingMissing || evidenceFailed}
             onClick={() =>
-              run("pin", () => confirmDeliveryWithPin(order.id, pinInput, user.id), () => setPinInput(""))
+              run("pin", () => confirmDeliveryWithPin(order.id, pinInput, user.id).finally(() => setPinInput("")), () => setPinInput(""))
             }
           >
             {busy === "pin" ? "Checking…" : "Confirm delivery — I received the item"}
@@ -925,11 +932,11 @@ export default function Tracking() {
                     : "Seller-reported update — not carrier-confirmed"}
                 </p>
                 {c.note && <p className="mt-1 text-sm">{c.note}</p>}
-                {c.photo && (
-                  <a href={signedPhotoUrls.get(c.photo) || c.photo} target="_blank" rel="noreferrer" className="text-sm font-semibold text-brown underline">
+                {c.photo && (safePhotoHref(signedPhotoUrls.get(c.photo), c.photo) ? (
+                  <a href={safePhotoHref(signedPhotoUrls.get(c.photo), c.photo)} target="_blank" rel="noreferrer" className="text-sm font-semibold text-brown underline">
                     View photo
                   </a>
-                )}
+                ) : <span className="text-sm text-neutral-500">Photo link could not be made — reload to try again</span>)}
               </li>
             ))}
           </ol>
@@ -1122,16 +1129,18 @@ export default function Tracking() {
               </p>
               {order.waybill_photo && (
                 <p className="mt-2">
-                  <a href={signedPhotoUrls.get(order.waybill_photo) || order.waybill_photo} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
+                  {safePhotoHref(signedPhotoUrls.get(order.waybill_photo), order.waybill_photo) ? (
+                  <a href={safePhotoHref(signedPhotoUrls.get(order.waybill_photo), order.waybill_photo)} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
                     View waybill photo
-                  </a>
+                  </a>) : <span className="text-neutral-500">Photo link could not be made — reload to try again</span>}
                 </p>
               )}
               {order.receipt_photo && (
                 <p className="mt-1">
-                  <a href={signedPhotoUrls.get(order.receipt_photo) || order.receipt_photo} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
+                  {safePhotoHref(signedPhotoUrls.get(order.receipt_photo), order.receipt_photo) ? (
+                  <a href={safePhotoHref(signedPhotoUrls.get(order.receipt_photo), order.receipt_photo)} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
                     View receipt photo
-                  </a>
+                  </a>) : <span className="text-neutral-500">Photo link could not be made — reload to try again</span>}
                 </p>
               )}
             </div>
@@ -1295,6 +1304,13 @@ export default function Tracking() {
           <p className="mt-1 text-sm text-neutral-500">
             The PulseMarket team will resolve it after looking at the evidence.
           </p>
+          {isBuyer && !order.frozen && (
+            <div className="mt-3">
+              <GhostButton disabled={busy !== ""} onClick={() => { if (window.confirm("Withdraw this return? The order carries on as normal and the held money can be released.")) run("return-withdraw", () => withdrawReturn(order.id)); }}>
+                {busy === "return-withdraw" ? "Withdrawing…" : "Withdraw this return"}
+              </GhostButton>
+            </div>
+          )}
           {isBuyer && (
             <p className="mt-1 text-sm">
               Before the team can refund you, they need proof the item came back — record a return photo in the{" "}

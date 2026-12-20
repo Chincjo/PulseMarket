@@ -16,6 +16,9 @@ export function hasContactDetails(text) {
   v = v.replace(/\b(chat|message|dm|reach) me (on|in|here on) (pulsemarket|this app|the app|here)\b/gi, " ");
   v = v.replace(/\bdm me here\b/gi, " ");
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
+  // 2026-12-20 honest phrases: follow-me-here, product words.
+  v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b[^.]{0,30}/gi, " ");
+  v = v.replace(/\b(snap button|facebook marketplace|handle is broken)\b/gi, " ");
   // 2026-12-19: Cyrillic lookalikes ("whаtsapp richard") folded.
   v = v.replace(/[аеоірсхуАЕОІРСХУ]/g, (c) => "aeoipcxyAEOIPCXY"["аеоірсхуАЕОІРСХУ".indexOf(c)]);
   const lower = v.toLowerCase();
@@ -41,7 +44,10 @@ export function hasContactDetails(text) {
     (w) => WORD_DIGITS[w])
     .replace(/(\d)\s*[li]\s*(\d)/g, "$11$2").replace(/(\d)\s*[li]\s*(\d)/g, "$11$2"); // 0803 l23…
   // No regex lookbehind (old Safari <16.4 blanks the whole app).
-  const digits = spelled.replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
+  // Night deep check 2026-12-20: a letter split inside the number
+  // ("0803a1234567") walked past — collapse digit-letter-digit too.
+  const digits = spelled.replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
+    .replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
     .replace(/\bo(?=[789][01]\d{8}\b)/g, "0");
   if (/(\+?234|0)[789][01]\d{8}/.test(digits)) return true;
   if (/(^|\D)[789][01]\d{8}(\D|$)/.test(digits)) return true; // bare 10-digit, no leading 0
@@ -62,5 +68,17 @@ export function hasContactDetails(text) {
   if (/\b(dm|message|chat|reach|contact)( me)?( here)? on (whatsapp|telegram|instagram|insta|snapchat|tiktok)\b/i.test(v)) return true;
   if (/\b(message|chat|dm|reach|contact) me outside\b/i.test(v)) return true;
   if (/\b(whatsapp me|dm me|message me on|chat me on)\b/i.test(v)) return true;
+  // 2026-12-19 night: handle-before-platform / spoken forms.
+  if (/@[\w.]{3,}\s+(on\s+)?(instagram|ig|tiktok|telegram|twitter|facebook|discord|snapchat|the gram)\b/i.test(v)) return true;
+  if (/\b[\w.]{3,}\s+on\s+(instagram|ig|tiktok|telegram|twitter|facebook|discord|snapchat)\b/i.test(v) && !/\b(ring light|phone case|themed|style)\b/i.test(v)) return true;
+  if (/\b(find|follow|add|search) me\s+@?[\w.]{3,}/i.test(v)) return true;
+  if (/\b(my\s+)?(handle|username|user name)\s*[:@-]?\s*(is\s+)?@?[\w.]{3,}/i.test(v)) return true;
+  if (/@[\w.]{4,}/.test(v) && !/@pulsemarket\b/i.test(v)) return true; // bare @handle
+  if (/\b(discord|facebook|twitter|x|fb)\s*[:@]\s*@?[\w.]{2,}/i.test(v)) return true;
+  if (/\b(x|twitter|discord|facebook)\s+handle\s+@?[\w.]{2,}/i.test(v)) return true;
+  if (/\b[\w-]+\s+dot\s+(com|net|org|ng|io|co|me|ly|ee|xyz)\b/i.test(v)) return true;
+  if (/\bwww\s+[\w-]+\s+(com|net|org|ng)\b/i.test(v)) return true;
+  if (/\b(let'?s|lets|talk|chat|message|text|call|reach me|contact me)\b[^.]{0,20}\boutside\b/i.test(v)) return true;
+  if (/\b(phone number|number|contact|handle)\s+(is\s+)?in my (profile|bio)\b/i.test(v)) return true;
   return false;
 }

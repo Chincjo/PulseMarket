@@ -22,7 +22,7 @@ import { fetchSaveCounts, notifyPriceDrop } from "../lib/ideas";
 import { SellerRadar } from "../components/RioUpgrades";
 import {
   currentPlan, expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
-  redeemPlanBoost, renewListing,
+  cancelOwnBoostRequest, redeemPlanBoost, renewListing,
 } from "../lib/plans";
 import { fetchWelcomeBonus, redeemWelcomeBoost } from "../lib/signup";
 
@@ -121,8 +121,8 @@ export default function Dashboard() {
       const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
-        fetchMyPlans(user.id).then((r) => ({ rows: r, failed: false }), () => ({ rows: [], failed: true })),
-        fetchWelcomeBonus().then((r) => ({ ...r, failed: false }), () => ({ status: "", failed: true })),
+        fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
+        fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
       ]);
       if (mounted.current) {
         setMyPlan(currentPlan(plansRes.rows));
@@ -357,6 +357,9 @@ export default function Dashboard() {
     // a confirm — one accidental tap used to do it.
     if (kind === "welcome-boost" && !window.confirm(`Use your FREE welcome boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
     if (kind === "plan-boost" && !window.confirm(`Use one included plan boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
+    if (kind === "cancel-boost" && !window.confirm(`Cancel the pending boost request on "${listing.title}"? Only do this if you have NOT paid for it.`)) return;
+    if (["boost", "plan-boost", "welcome-boost"].includes(kind) && listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
+        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     if (kind === "boost" && !window.confirm(`Boost "${listing.title}" for ₦500 (7 days)? You pay into the PulseMarket account and the team starts it after confirming payment.`)) return;
     busyRef.current = listing.id;
     setBusyId(listing.id);
@@ -371,6 +374,9 @@ export default function Dashboard() {
       } else if (kind === "plan-boost") {
         await withTimeout(redeemPlanBoost(listing.id));
         setPlanNotice(`Plan boost live on "${listing.title}" for 7 days.`);
+      } else if (kind === "cancel-boost") {
+        await withTimeout(cancelOwnBoostRequest(listing.id));
+        setPlanNotice(`Pending boost request on "${listing.title}" cancelled.`);
       } else {
         const res = await withTimeout(boostListing(listing.id, 500));
         setPlanNotice(res.boostMessage || "Boost requested.");
@@ -624,7 +630,7 @@ export default function Dashboard() {
                     {busyId === d.id ? "Renewing…" : "Renew free · 30 days"}
                   </GhostButton>
                 ) : null}
-                {d.status === "active" && !isListingExpired(d) && !isBoosted(d) ? (
+                {d.status === "active" && d.listing_type !== "swap" && !isListingExpired(d) && !isBoosted(d) ? (
                   welcomeBoost === "available" ? (
                     <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "welcome-boost")}>
                       Use free boost · 7 days
@@ -640,6 +646,9 @@ export default function Dashboard() {
                       Boost ₦500 · 7 days
                     </GhostButton>
                   )
+                ) : null}
+                {!isBoosted(d) ? (
+                  <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "cancel-boost")}>Cancel pending boost</GhostButton>
                 ) : null}
                 <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>
               </div>

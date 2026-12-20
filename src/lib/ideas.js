@@ -161,7 +161,7 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.textAlign = "left";
   ctx.fillStyle = "#e8b07d";
   ctx.font = "800 38px system-ui, sans-serif";
-  ctx.fillText("F O R   S A L E", 64, y); y += 92;
+  ctx.fillText(listing.listing_type === "swap" ? "F O R   S W A P" : "F O R   S A L E", 64, y); y += 92;
   ctx.fillStyle = "#ffffff";
   ctx.font = "800 76px system-ui, sans-serif";
   y = wrapText(ctx, listing.title, 64, y, W - 128, 88, 2) + 18;
@@ -176,7 +176,7 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillText(formatMoney(listing.price, listing.currency || "NGN"), 64, y); y += 72;
   ctx.fillStyle = "#bbbbbb";
   ctx.font = "400 42px system-ui, sans-serif";
-  ctx.fillText(live ? "🔒 Money held until you confirm" : "See this item on PulseMarket", 64, y);
+  ctx.fillText(!live ? "See this item on PulseMarket" : listing.listing_type === "swap" ? "Swap safely with verified people" : "🔒 Money held until you confirm", 64, y);
 
   // Tap pill + link text (Status viewers tap the shared link).
   const url = `${window.location.origin}/listing/${listing.id}`;
@@ -184,7 +184,7 @@ export async function makeStatusCard(listing, tier = null) {
   roundRect(ctx, 64, H - 236, W - 128, 112, 56); ctx.fill();
   ctx.fillStyle = "#111111"; ctx.textAlign = "center";
   ctx.font = "800 48px system-ui, sans-serif";
-  ctx.fillText("Tap to buy safe ↑", W / 2, H - 162);
+  ctx.fillText(listing.listing_type === "swap" ? "Tap to swap safe ↑" : "Tap to buy safe ↑", W / 2, H - 162);
   ctx.fillStyle = "#999999";
   ctx.font = "400 34px system-ui, sans-serif";
   ctx.fillText(url.replace(/^https?:\/\//, ""), W / 2, H - 64);

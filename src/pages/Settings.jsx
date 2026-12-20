@@ -61,7 +61,7 @@ function Row({ icon, title, desc, open, onToggle, last, children }) {
   );
 }
 
-export default function Settings({ applyAppearance }) {
+export default function Settings({ applyAppearance, verification: serverVerification }) {
   const { user, signOut } = useAuth();
   const [settings, setSettings] = useState(getSettings());
   const [copied, setCopied] = useState(false);
@@ -256,7 +256,10 @@ export default function Settings({ applyAppearance }) {
 
   const toggle = (id) => () => setOpen(open === id ? "" : id);
   const stored = getVerification();
-  const verification = stored && user && stored.userId === user.id ? stored : null;
+  // 2026-12-20: device copy is minimal (no university/country) —
+  // prefer the server row App passes, else the place line is blank.
+  const verification = (serverVerification && user && (serverVerification.userId === user.id || serverVerification.user_id === user.id) ? serverVerification : null)
+    || (stored && user && stored.userId === user.id ? stored : null);
   const approved = verification?.status === "approved";
   const name = user?.email?.split("@")[0] || "Guest";
   const place =

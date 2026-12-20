@@ -95,7 +95,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <BoostedBadge />
         </span>
       ) : null}
-      <ShareButton listing={listing} tier={trustTier(listing.seller_sales || 0)} variant="icon" />
+      <ShareButton listing={listing} tier={listing.seller_verified === true ? trustTier(listing.seller_sales || 0) : null} variant="icon" />
       {onToggleSave ? (
         <button key={pop}
           type="button"

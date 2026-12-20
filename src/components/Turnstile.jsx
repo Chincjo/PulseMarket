@@ -48,7 +48,7 @@ export default function Turnstile({ onToken, resetKey = 0 }) {
       .catch(() => { tokenRef.current(""); if (alive) setFailed(true); });
     return () => {
       alive = false;
-      if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
+      if (widgetId !== undefined && widgetId !== null && window.turnstile) window.turnstile.remove(widgetId);
     };
   }, [resetKey, retry]);
 

@@ -1771,6 +1771,21 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
 // NOTE: the database transition opened -> rejected is added by
 // supabase/milestone-24.sql — until that file has been run, the
 // trigger refuses this update and the team sees its plain error.
+// Buyer withdraws their own open return (milestone-83): before
+// this, a mistaken return froze the held money until the team
+// acted. Server refuses once any refund leg exists.
+export async function withdrawReturn(orderId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  try {
+    return await updateOrder(orderId, { return_status: "withdrawn" });
+  } catch (err) {
+    if (/Unknown return status/.test(err?.message || "")) {
+      throw new Error("Withdrawing a return is not switched on yet — ask the PulseMarket team to close it for now.");
+    }
+    throw err;
+  }
+}
+
 export async function rejectReturn(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const user = await currentUser();
@@ -1932,7 +1947,12 @@ export async function recordSellerRepayment(orderId, amount) {
   const owedByCur = await sellerDebtByCurrency(order.seller_id);
   const owed = owedByCur[order.currency || "NGN"] || 0;
   const amt = Math.floor(Number(amount) || 0);
-  if (amt <= 0 || amt > owed) throw new Error(`Enter an amount between 1 and ${owed} — that is what is still owed.`);
+  if (!Number.isInteger(Number(amount)) || amt <= 0 || amt > owed) throw new Error(`Enter a whole amount between 1 and ${owed} — that is what is still owed in total. Record each order's repayment on its own order.`);
+  const { data: recent, error: recentError } = await supabase.from("wallet_ledger")
+    .select("id, created_at").eq("order_id", order.id).eq("kind", "repayment").eq("amount", amt)
+    .gte("created_at", new Date(Date.now() - 10 * 60 * 1000).toISOString()).limit(1);
+  if (recentError) throw new Error("Could not check recent repayments — try again.");
+  if ((recent || []).length) throw new Error("An identical repayment was just recorded for this order — check the balance before recording it again.");
   const { data, error } = await supabase.from("wallet_ledger").insert({
     order_id: order.id, user_id: order.seller_id, bucket: "available",
     kind: "repayment", amount: amt, currency: order.currency || "NGN",

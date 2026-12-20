@@ -173,6 +173,12 @@ export default function SignIn() {
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
     // codes). The synchronous ref flips in the same tick.
+    try {
+      const rec = JSON.parse(sessionStorage.getItem("pm-recovery") || "null");
+      if (!(rec?.at && Date.now() - rec.at < 15 * 60 * 1000 && rec.uid && user?.id === rec.uid)) {
+        setRecoveryMode(false); setError("That reset link has expired — ask for a new one."); return;
+      }
+    } catch { setError("That reset link has expired — ask for a new one."); return; }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setBusy(true);

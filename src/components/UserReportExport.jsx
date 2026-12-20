@@ -30,6 +30,7 @@ export default function UserReportExport() {
   function printReport() {
     const w = window.open("", "_blank");
     if (!w) { setError("Allow pop-ups to print / save as PDF."); return; }
+    try { w.opener = null; } catch { /* print window must not reach back */ }
     const esc = reportToText(report).replace(/&/g, "&amp;").replace(/</g, "&lt;");
     w.document.write(`<title>PulseMarket user report</title><pre style="font:13px/1.5 system-ui;white-space:pre-wrap;padding:24px">${esc}</pre>`);
     w.document.close(); w.focus(); w.print();
@@ -45,8 +46,8 @@ export default function UserReportExport() {
         case or this user's own dispute — never to random people asking.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <input className={inputCls} value={query} placeholder="Search name, email, student ID or user ID"
-          onChange={(e) => setQuery(e.target.value)}
+        <input className={inputCls} value={query} maxLength={120} placeholder="Search name, email, student ID or user ID"
+          onChange={(e) => setQuery(e.target.value.slice(0, 120))}
           onKeyDown={(e) => e.key === "Enter" && search()} />
         <PrimaryButton type="button" disabled={busy !== ""} onClick={search}>
           {busy === "search" ? "Searching…" : "Search user"}

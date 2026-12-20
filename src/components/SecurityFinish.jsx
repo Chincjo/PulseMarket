@@ -133,6 +133,9 @@ export function AdminPinGate({ children }) {
   );
 }
 
+// PARKED 2026-12-20: Richard had the authenticator login removed
+// from Settings as 'not effective' — do NOT re-mount MfaSettings/
+// PayoutBankCard without his fresh approval.
 // Two-step login (authenticator app). Enrollment only takes effect
 // after the 6-digit code verifies; sign-in challenge is in SignIn.
 export function MfaSettings() {

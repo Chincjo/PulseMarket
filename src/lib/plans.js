@@ -130,7 +130,7 @@ export async function fetchMyPlans(userId) {
   const { data, error } = await supabase
     .from("seller_plans").select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false }).limit(20);
+    .order("created_at", { ascending: false }).limit(100); // 2026-12-19 night: 20 buried a live plan under cancelled rows
   if (error) return { rows: [], notOn: notOn(error), error: error.message };
   return { rows: data || [], notOn: false };
 }
@@ -194,6 +194,13 @@ export async function cancelPlanRequest(requestId) {
 
 // Cancel my own pending plan request (M72) — before this a
 // mistaken request blocked new ones until the team cancelled it.
+export async function cancelOwnBoostRequest(listingId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("cancel_own_boost_request", { p_listing_id: listingId });
+  if (error) throw new Error(notOn(error) ? "Cancelling a boost request is not switched on yet — message PulseMarket support." : error.message || "Could not cancel that boost request.");
+  return true;
+}
+
 export async function cancelOwnPlanRequest() {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { error } = await supabase.rpc("cancel_own_plan_request");

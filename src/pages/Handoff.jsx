@@ -254,7 +254,9 @@ export default function Handoff() {
     // re-render, so two taps in the same tick (or two different
     // buttons) both used to fire the same action twice.
     if (busyRef.current) return;
-    busyRef.current = action;
+    // 2026-12-20: generation token — finally must only clear OUR lock.
+    const token = `${action}:${Date.now()}:${Math.random()}`;
+    busyRef.current = token;
     setError("");
     setNotice("");
     setBusy(action);
@@ -275,8 +277,9 @@ export default function Handoff() {
         updated = await withTimeout(actionPromise);
       } catch (err) {
         if (String(err?.message || "").startsWith("Network timed out") || err?.message === "Timed out") {
-          busyRef.current = `${action}:pending`;
-          actionPromise.finally(() => { busyRef.current = ""; setBusy(""); });
+          const marker = `${action}:pending:${Date.now()}:${Math.random()}`;
+          busyRef.current = marker;
+          actionPromise.finally(() => { if (busyRef.current === marker) { busyRef.current = ""; setBusy(""); } });
           throw err;
         }
         throw err;
@@ -336,7 +339,7 @@ export default function Handoff() {
         setError(err?.message || "Something went wrong. Please try again.");
       }
     } finally {
-      if (!String(busyRef.current).endsWith(":pending")) {
+      if (busyRef.current === token) {
         busyRef.current = "";
         setBusy("");
       }
@@ -350,12 +353,13 @@ export default function Handoff() {
     // two files, one orphaned, last writer wins on the order row.
     // Use the synchronous busyRef guard, like run() below.
     if (busyRef.current) return;
-    busyRef.current = "photo";
+    const token = `photo:${Date.now()}:${Math.random()}`;
+    busyRef.current = token;
     // A multi-megabyte photo becomes a giant data URL and a giant
     // upload — refuse it plainly instead of hanging the save.
     if (file.size > 10 * 1024 * 1024) {
       setError("That photo is too big — keep handover photos under 10MB.");
-      busyRef.current = "";
+      if (busyRef.current === token) busyRef.current = "";
       return;
     }
     // Night deep check 2026-12-09: a renamed non-image (SVG/PDF)
@@ -363,7 +367,7 @@ export default function Handoff() {
     // with a broken preview. Refuse it before reading the file.
     if (!isImageFile(file)) {
       setError("That file is not a photo — choose an image file.");
-      busyRef.current = "";
+      if (busyRef.current === token) busyRef.current = "";
       return;
     }
     setError("");
@@ -389,8 +393,7 @@ export default function Handoff() {
     } catch (err) {
       setError(err?.message || "Could not save the photo. Try again.");
     } finally {
-      busyRef.current = "";
-      setBusy("");
+      if (busyRef.current === token) { busyRef.current = ""; setBusy(""); }
     }
   }
 

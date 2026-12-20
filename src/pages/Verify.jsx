@@ -537,6 +537,9 @@ export default function Verify({ onVerified, initialVerification }) {
   async function submitOrdinaryVerification() {
     if (submitting) return;
     setFormError("");
+    // Night deep check 2026-12-20: the ordinary/face path never
+    // checked the 16+ box (student path did) — same gate here.
+    if (!adult) { setFormError("PulseMarket is for people 16 or older — confirm your age first."); return; }
     const cleanName = fullName.trim();
     if (cleanName.length < 2 || cleanName.length > 100) {
       setFormError("Enter your full name (2–100 characters).");
@@ -1385,6 +1388,11 @@ export default function Verify({ onVerified, initialVerification }) {
           <PrimaryButton className="w-full" onClick={() => navigate("/")}>
             Continue to the app
           </PrimaryButton>
+          <button className="w-full text-center text-sm text-neutral-500 underline" disabled={checking} onClick={checkStatus}>
+            {checking ? "Checking…" : "Check again"}
+          </button>
+          {checkNote ? <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">{checkNote}</p> : null}
+          <button className="w-full text-center text-sm text-neutral-500 underline" onClick={handleSignOut}>Not {user.email}? Sign out</button>
         </div>
       );
     }

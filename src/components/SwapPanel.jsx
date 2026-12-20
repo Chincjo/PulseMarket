@@ -120,7 +120,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
   );
 }
 
-export default function SwapPanel({ listing, user, isOwner }) {
+export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
   const [nowMs] = useState(() => Date.now());
   const currency = listing.currency || "NGN";
   const [offers, setOffers] = useState([]);
@@ -189,7 +189,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
   async function act(offer, status) {
     if (busyRef.current) return;
     if (status === "accepted" && !window.confirm(
-      `Accept this swap offer${offer.top_up_amount ? ` with ${formatMoney(offer.top_up_amount, currency)} top-up held by PulseMarket` : ""}? Your item is reserved for this swap.`)) return;
+      `Accept this swap offer${offer.offer_type === "money" ? ` with ${formatMoney(offer.money_amount || 0, currency)} held by PulseMarket` : offer.top_up_amount ? ` with ${formatMoney(offer.top_up_amount, currency)} top-up held by PulseMarket` : ""}? Your item is reserved for this swap.`)) return;
     busyRef.current = true; setBusy(true); setError("");
     try {
       await setSwapOfferStatus(offer.id, status);
@@ -241,7 +241,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
       {error ? <p className="rounded-xl bg-red-50 p-3 text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
       {done ? <p className="rounded-xl bg-brown-soft p-3 text-brown-dark">{done}</p> : null}
 
-      {!isOwner && listing.status === "active" && user && !(listing.expires_at && new Date(listing.expires_at).getTime() <= nowMs) ? (
+      {!isOwner && listing.status === "active" && !user ? <p className="font-semibold">Sign in and verify to offer a swap.</p> : !isOwner && hiddenByState ? <p className="font-semibold">This swap is only open to people in the owner&apos;s state.</p> : !isOwner && listing.status === "active" && user && !hiddenByState && !(listing.expires_at && new Date(listing.expires_at).getTime() <= nowMs) ? (
         <div className="space-y-2">
           <div className="flex gap-2">
             {[["item", "Offer my item"], ["money", "Offer money"]].map(([v, l]) => (
@@ -317,7 +317,7 @@ export default function SwapPanel({ listing, user, isOwner }) {
                   {o.offer_type === "money"
                     ? `Money offer: ${formatMoney(o.money_amount || 0, currency)}`
                     : o.offer_title}
-                  {o.top_up_amount ? ` + ${formatMoney(o.top_up_amount, currency)} top-up` : ""}
+                  {o.top_up_amount && o.offer_type !== "money" ? ` + ${formatMoney(o.top_up_amount, currency)} top-up` : ""}
                   <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
                     {expired && o.status === "pending" ? "expired" : o.status}
                   </span>

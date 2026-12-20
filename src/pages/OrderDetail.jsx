@@ -824,7 +824,7 @@ export default function OrderDetail() {
               className="w-full py-3"
               busy={busy === "held"} busyLabel="Please wait — saving…"
               disabled={busy !== "" || order.frozen || !receivedAmount}
-              onClick={() => run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then(() => { setReceivedAmount(""); setTransferRef(""); })}
+              onClick={() => { if (!transferRef.trim() && !window.confirm("No transfer reference typed. Without it, the same transfer could be matched to two orders by mistake. Confirm receipt without a reference?")) return; run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then(() => { setReceivedAmount(""); setTransferRef(""); }); }}
             >
               Confirm receipt — money now held
             </PrimaryButton>

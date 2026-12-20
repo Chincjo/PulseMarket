@@ -32,7 +32,7 @@ export default function ListingComments({ listing, user }) {
       setFailed(res.failed);
       setNotOn(!!res.notOn);
       setLoadedFor(listing.id);
-    });
+    }).catch(() => { if (alive) { setFailed(true); setLoadedFor(listing.id); } });
     return () => { alive = false; };
   }, [listing.id]);
 

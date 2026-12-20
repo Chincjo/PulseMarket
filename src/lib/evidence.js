@@ -267,14 +267,12 @@ export function recordVideo({ onData, onTick, maxSeconds } = {}) {
       );
     }
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
     } catch {
-      throw new Error(
-        "Camera not available — allow camera access or use the photo option."
-      );
+      // 2026-12-19 night: mic denied/absent must not block video
+      // evidence — audio is not part of the rule. Retry video-only.
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); }
+      catch { throw new Error("Camera not available — allow camera access and try again."); }
     }
     if (stopRequested) {
       cleanup();
@@ -1029,7 +1027,10 @@ export async function evidenceSignedUrl(storedUrl) {
       .createSignedUrl(path, 3600);
     if (error) throw error;
     const url = data?.signedUrl || null;
-    if (url) signedUrlCache.set(path, { url, mintedAt: Date.now() });
+    if (url) {
+      if (signedUrlCache.size >= 200) signedUrlCache.delete(signedUrlCache.keys().next().value);
+      signedUrlCache.set(path, { url, mintedAt: Date.now() });
+    }
     return url || storedUrl;
   } catch (err) {
     dbError(err, "mint evidence signed URL");

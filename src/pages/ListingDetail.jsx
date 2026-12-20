@@ -737,7 +737,7 @@ export default function ListingDetail() {
       ) : null}
 
       {listing.listing_type === "swap" ? (
-        <SwapPanel listing={listing} user={user} isOwner={isOwner} />
+        <SwapPanel listing={listing} user={user} isOwner={isOwner} hiddenByState={hiddenByState} />
       ) : null}
 
       {!isOwner && isListingExpired(listing) ? (
@@ -915,7 +915,7 @@ export default function ListingDetail() {
           </div>
           ) : null}
 
-          {listing.status === "active" && !isListingExpired(listing) && (
+          {listing.status === "active" && listing.listing_type !== "swap" && !isListingExpired(listing) && (
           <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
             <p className="font-bold">Boost this listing — ₦500 · 7 days</p>
             {boosted ? (

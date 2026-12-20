@@ -72,7 +72,7 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
-import { adminCancelSwap, fetchAcceptedSwaps, fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
+import { adminCancelSwap, adminSetSwapTopup, fetchAcceptedSwaps, fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
 import {
   activatePlan, cancelPlanRequest, fetchExpiryEmailQueue,
   fetchPlanRequests, markExpiryEmailSent,
@@ -248,7 +248,7 @@ function AdminPanel() {
   const [bookingRef, setBookingRef] = useState("");
   const [partialAmount, setPartialAmount] = useState("");
   const [partialReason, setPartialReason] = useState("");
-  const [shippingFeeAmount, setShippingFeeAmount] = useState("");
+  const [shippingFeeAmounts, setShippingFeeAmounts] = useState({}); // per-order, 2026-12-19 night
   const [partialRemaining, setPartialRemaining] = useState(null);
   const [partialSent, setPartialSent] = useState(0);
   const [sellerFlagged, setSellerFlagged] = useState(null);
@@ -538,6 +538,25 @@ function AdminPanel() {
     }
   }
 
+  async function handleTopup(swap, status) {
+    if (actionRef.current) return;
+    const words = { held: "mark the top-up money as received and held", released: "release the held top-up to the listing owner", refunded: "mark the top-up as returned to the offerer" }[status];
+    if (!window.confirm(`For "${swap.listing_title}": ${words}? Only do this after the money really moved by hand.`)) return;
+    actionRef.current = `swap-topup-${swap.offer_id}`;
+    setBusyAction(actionRef.current);
+    try {
+      await withTimeout(adminSetSwapTopup(swap.offer_id, status));
+      setNotice(`Top-up for "${swap.listing_title}" marked ${status}.`);
+      setAcceptedSwapError("");
+      await load(true);
+    } catch (err) {
+      setAcceptedSwapError(err?.message || "Could not move that top-up.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
   async function openDispute(dispute) {
     // (2026-12-12 morning check) Never switch disputes while a
     // team action is running: its completion would write the
@@ -570,7 +589,7 @@ function AdminPanel() {
     // reset here — opening a second dispute kept the first one's
     // values in the boxes. Cleared on submit only is not enough.
     setBookingRef("");
-    setShippingFeeAmount("");
+    setShippingFeeAmounts({});
     setNotice("");
     setError("");
     setLoadingDispute(true);
@@ -831,6 +850,7 @@ function AdminPanel() {
       setError("Enter an amount over 0 to send to the seller.");
       return;
     }
+    if (!partialReason.trim()) { setError("Write the reason first — the server requires it."); return; }
     if (
       !window.confirm(
         `Send ${formatMoney(amount, selectedOrder.currency)} of the held money to the seller now? This cannot be undone — the money leaves the hold.`
@@ -861,6 +881,10 @@ function AdminPanel() {
         `Sent ${formatMoney(amount, selectedOrder.currency)} to the seller. The seller is still owed ${formatMoney(remaining, selectedOrder.currency)} on this order.`
       );
     } catch (err) {
+      // 2026-12-20: timeout may have landed — refresh sent total
+      // before any retry so the same amount is not sent twice.
+      const sent = await partialReleased(selectedOrder.id).catch(() => null);
+      if (sent !== null) setPartialSent(sent);
       if (!(await timedOut(err))) setError(err?.message || "Could not send part of the held money.");
     } finally {
       actionRef.current = "";
@@ -885,7 +909,7 @@ function AdminPanel() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
-    const fee = Math.floor(Number(shippingFeeAmount) || 0);
+    const fee = Math.floor(Number(shippingFeeAmounts[ord.id]) || 0);
     if (fee <= 0) {
       setError("Enter a shipping fee over 0.");
       return;
@@ -944,7 +968,7 @@ function AdminPanel() {
           orderId: ord.id,
         })
       ).catch(() => false);
-      setShippingFeeAmount("");
+      setShippingFeeAmounts((m) => ({ ...m, [ord.id]: "" })); await load(true).catch(() => {});
       const fresh = await withTimeout(fetchOrder(ord.id)).catch(() => null);
       if (fresh) if (!orderArg) setSelectedOrder(fresh);
       // (M56) M3: the notice used to be sent fire-and-forget and
@@ -1493,6 +1517,18 @@ function AdminPanel() {
     setError("");
     setNotice("");
     setBusyAction(`rejected-${rejectFor.user_id}`);
+    // 2026-12-19 night: mirror approve — re-read pending first so
+    // a replaced clear photo is not rejected off the stale row.
+    try {
+      const pending = await withTimeout(fetchPendingVerifications());
+      const fresh = (pending || []).find((p) => p.user_id === rejectFor.user_id) || null;
+      const photoReason = rejectReason !== "other" && rejectReason !== "name mismatch";
+      if (!fresh || (photoReason && (verificationPhotoPaths(fresh).front !== verificationPhotoPaths(rejectFor).front || verificationPhotoPaths(fresh).back !== verificationPhotoPaths(rejectFor).back || !photosAreCurrent(photoUrls[rejectFor.user_id], fresh)))) {
+        actionRef.current = ""; setBusyAction("");
+        setError(fresh ? "This student's photos changed since you opened them — open the new photos before rejecting." : "This verification is no longer pending — the list has been refreshed.");
+        await load(true).catch(() => {}); return;
+      }
+    } catch { actionRef.current = ""; setBusyAction(""); setError("Could not re-check this verification — try again."); return; }
     try {
       await withTimeout(
         reviewVerification(
@@ -1657,6 +1693,8 @@ function AdminPanel() {
   async function handleRecordRepayment(e) {
     e.preventDefault();
     if (actionRef.current) { setError("Another team action is still running — wait a moment, then try again."); return; }
+    if (!/^\d+$/.test(repayAmount.trim()) || Number(repayAmount) <= 0) { setError("Enter the repayment as a whole amount, no kobo."); return; }
+    if (!window.confirm(`Record repayment of ${repayAmount} for order ${repayOrderId.trim()}? Only record money the seller has actually paid back.`)) return;
     actionRef.current = "record-repayment"; setError(""); setNotice(""); setBusyAction("record-repayment");
     try {
       await withTimeout(recordSellerRepayment(repayOrderId.trim(), repayAmount));
@@ -2280,9 +2318,9 @@ function AdminPanel() {
                             <form onSubmit={handleSetShippingFee} className="mt-2 flex flex-wrap items-end gap-2">
                               <div>
                                 <label className="text-xs font-semibold text-neutral-500" htmlFor="shipping-fee-amount">Confirmed shipping fee</label>
-                                <input id="shipping-fee-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmount} onChange={(e) => setShippingFeeAmount(e.target.value)} placeholder="7500" />
+                                <input id="shipping-fee-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmounts[selectedOrder.id] || ""} onChange={(e) => setShippingFeeAmounts((m) => ({ ...m, [selectedOrder.id]: e.target.value }))} placeholder="7500" />
                               </div>
-                              <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmount}>Set shipping fee</PrimaryButton>
+                              <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmounts[selectedOrder.id]}>Set shipping fee</PrimaryButton>
                             </form>
                           </div>
                         )}
@@ -2499,9 +2537,9 @@ function AdminPanel() {
                       <form onSubmit={(e) => handleSetShippingFee(e, o)} className="mt-2 flex flex-wrap items-end gap-2">
                         <div>
                           <label className="text-xs font-semibold text-neutral-500" htmlFor={`ship-fee-${o.id}`}>Confirmed carrier fee (5% handling added)</label>
-                          <input id={`ship-fee-${o.id}`} type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmount} onChange={(e) => setShippingFeeAmount(e.target.value)} placeholder="7500" />
+                          <input id={`ship-fee-${o.id}`} type="number" min="1" className={`${inputCls} mt-1 w-32`} value={shippingFeeAmounts[o.id] || ""} onChange={(e) => setShippingFeeAmounts((m) => ({ ...m, [o.id]: e.target.value }))} placeholder="7500" />
                         </div>
-                        <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmount}>Set shipping fee</PrimaryButton>
+                        <PrimaryButton type="submit" disabled={busyAction !== "" || !shippingFeeAmounts[o.id]}>Set shipping fee</PrimaryButton>
                         <span className="text-xs text-neutral-500">Now: fee {formatMoney(o.shipping_fee || 0, o.currency)} · total {formatMoney(o.total || 0, o.currency)}</span>
                       </form>
                     ) : null}
@@ -2604,9 +2642,20 @@ function AdminPanel() {
                     <p className="text-neutral-500">
                       Offer: {s.offer_title || "money"}{s.top_up_amount ? ` · top-up ${formatMoney(s.top_up_amount, "NGN")} (${s.top_up_status || "due"})` : ""} · {timeAgo(s.created_at)}
                     </p>
-                    <GhostButton className="mt-2" disabled={busyAction !== ""} onClick={() => handleCancelSwap(s)}>
-                      {busyAction === `swap-cancel-${s.offer_id}` ? "Cancelling…" : "Cancel this swap"}
-                    </GhostButton>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {s.top_up_amount && (s.top_up_status || "due") === "due" ? (
+                        <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "held")}>Top-up received — mark held</GhostButton>
+                      ) : null}
+                      {s.top_up_amount && s.top_up_status === "held" ? (
+                        <>
+                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "released")}>Release top-up to owner</GhostButton>
+                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "refunded")}>Top-up returned — mark refunded</GhostButton>
+                        </>
+                      ) : null}
+                      <GhostButton disabled={busyAction !== ""} onClick={() => handleCancelSwap(s)}>
+                        {busyAction === `swap-cancel-${s.offer_id}` ? "Cancelling…" : "Cancel this swap"}
+                      </GhostButton>
+                    </div>
                   </li>
                 ))}
               </ul>

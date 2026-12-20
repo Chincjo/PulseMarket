@@ -1344,6 +1344,8 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     .from("listings")
     .select("*")
     .eq("status", "active")
+    .neq("listing_type", "swap")
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .gt("boosted_until", new Date().toISOString())
     .order("boosted_until", { ascending: false })
     .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
@@ -1819,6 +1821,20 @@ export async function updateListing(id, patch, opts = {}) {
       // to 'sold', cancel / refund flip back to 'active') — those
       // are the status moving with the order, not by hand. The
       // team stays exempt: they fix listings by hand.
+      // 2026-12-19 night: accepted swap has no order, so the
+      // open-order check below missed owner Mark sold / Back to
+      // active stranding a live swap (money held). Fail closed.
+      if (!isOwner && caller.id === listing.seller_id && !opts.system && ["sold", "reserved", "active"].includes(clean.status)) {
+        const { data: accSwap, error: accSwapError } = await supabase
+          .from("swap_offers").select("id, owner_received_at, offerer_received_at").eq("listing_id", id).eq("status", "accepted").limit(1);
+        if (accSwapError) throw new Error("Could not check this listing — try again.");
+        // 2026-12-20: accepted row stays 'accepted' forever; once
+        // BOTH sides received, Mark sold is the close-out (M77 allows
+        // it) — blocking it stranded the listing reserved for ever.
+        const swapRow = (accSwap || [])[0];
+        const swapDone = swapRow && swapRow.owner_received_at && swapRow.offerer_received_at;
+        if (swapRow && !(swapDone && clean.status === "sold")) throw new Error("This item has an accepted swap — it stays reserved until the swap finishes or the team cancels it.");
+      }
       if (
         !isOwner &&
         caller.id === listing.seller_id &&
@@ -1859,10 +1875,11 @@ export async function updateListing(id, patch, opts = {}) {
     if (keys.some((k) => dealKeys.includes(k))) {
       // 2026-12-19: accepted swap = reserved on purpose, never reactivate.
   const { data: accSwap, error: accSwapError } = await supabase
-    .from("swap_offers").select("id").eq("listing_id", id)
+    .from("swap_offers").select("id, owner_received_at, offerer_received_at").eq("listing_id", id)
     .eq("status", "accepted").limit(1);
   if (accSwapError) throw new Error("Could not check this listing — try again.");
-  if ((accSwap || []).length > 0) {
+  const swapRow = (accSwap || [])[0];
+  if (swapRow && !(swapRow.owner_received_at && swapRow.offerer_received_at)) {
     throw new Error("This item has an accepted swap — it stays reserved until the swap finishes or the team cancels it.");
   }
   if ((await fetchOpenOrderCount(id)) > 0) {
@@ -1982,8 +1999,11 @@ export async function deleteListing(id) {
       );
     }
   }
-  const { error } = await supabase.from("listings").delete().eq("id", id);
+  const { data: deleted, error } = await supabase.from("listings").delete().eq("id", id).select("id");
   if (error) throw error;
+  // Night deep check 2026-12-20: delete RLS is seller-only, so a
+  // team delete removed 0 rows and the UI still said done.
+  if (!deleted?.length) throw new Error("This listing could not be deleted — only the seller can delete it. Mark it sold instead.");
 }
 
 // Best-effort removal of just-uploaded listing media after a
@@ -2081,8 +2101,7 @@ export async function bumpViews(listing) {
   }
 }
 
-// Boost: records the tier and the expiry. No money moves yet — boost
-// payment is demo until real payments go live (Milestone 6).
+// Boost: team-confirmed manual payment (see M20 note below).
 //
 // Milestone 20 (M-2): a boost is no longer self-granted. The
 // purchase_boost RPC records a pending boost_purchases row (the team
@@ -2194,6 +2213,16 @@ export async function confirmBoostPurchase(row) {
     .select("id");
   if (paidError) throw paidError;
   const claimed = (markedPaid?.length || 0) > 0;
+  // 2026-12-20: !claimed also happens when the seller CANCELLED the
+  // pending request (new Dashboard button) while the team queue was
+  // open — falling through applied the boost free. Only a row that
+  // is really 'paid' (retry after failed apply) may continue.
+  if (!claimed) {
+    const { data: cur, error: curError } = await supabase
+      .from("boost_purchases").select("status").eq("id", row.id).maybeSingle();
+    if (curError || !cur) throw new Error("Could not check this boost request — try confirming again.");
+    if (cur.status !== "paid") throw new Error("This boost request was cancelled — do not confirm it. If the seller paid, refund them.");
+  }
   // A second confirm of the same request (double-tap, or two team
   // members at once) must not extend the boost: the row is already
   // 'paid', so the update above matched nothing — but the boost may

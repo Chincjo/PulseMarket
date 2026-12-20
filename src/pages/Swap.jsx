@@ -28,8 +28,8 @@ function downscale(file) {
         try {
           const scale = Math.min(1, 600 / Math.max(img.width, img.height));
           const canvas = document.createElement("canvas");
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
           canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL("image/jpeg", 0.75));
         } catch {
@@ -130,6 +130,12 @@ export default function Swap({ verification }) {
     if (!isSupabaseConfigured() || !user) {
       setError("Swap is not switched on yet — try again soon.");
       return;
+    }
+    if (verification?.status !== "approved" || (!isOrdinary && !university) || !country) {
+      setError("Finish verification first — swap listings need your verified university/country."); return;
+    }
+    if (video && (!/^video\//.test(video.type || "") || video.size > 50 * 1024 * 1024)) {
+      setError("Keep the condition video a video file under 50MB."); return;
     }
     postingRef.current = true;
     setPosting(true);
@@ -254,7 +260,7 @@ export default function Swap({ verification }) {
         </div>
         <label className="block rounded-2xl border border-dashed border-neutral-300 p-6 text-center text-sm dark:border-neutral-700">
           Add a condition video (optional, under 50MB) — turn the item slowly, show every side
-          <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files[0] || null)} className="mt-2 block w-full text-sm" />
+          <input type="file" accept="video/*" onChange={(e) => { const f = e.target.files[0] || null; if (f && (!/^video\//.test(f.type || "") || f.size > 50 * 1024 * 1024)) { setError("Keep the condition video a video file under 50MB."); e.target.value = ""; setVideo(null); return; } setError(""); setVideo(f); }} className="mt-2 block w-full text-sm" />
         </label>
         {video ? <p className="text-sm text-neutral-500">Video ready: {video.name}</p> : null}
       </div>

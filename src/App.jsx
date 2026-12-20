@@ -33,7 +33,6 @@ import { getSettings, getVerification, saveVerification } from "./lib/store";
 import { fetchVerificationRowChecked, saveVerificationRow } from "./lib/listings";
 import { fetchUnreadCount } from "./lib/notifications";
 import { runAutoReleaseCheck, runReservationExpirySweep } from "./lib/autoRelease";
-import { sweepExpiryWarnings } from "./lib/plans";
 import {
   clearGraceCache,
   clearGraceOfferCache,
@@ -563,9 +562,8 @@ function Shell() {
             autoReleaseRunning.current = false;
           });
       }
-      // Listing expiry warnings (7/3/1 days): once per threshold
-      // in the DB, so hourly calls cannot spam owners.
-      sweepExpiryWarnings().catch(() => {});
+      // Listing expiry warnings run server-side (pg_cron, M71);
+      // M71 revoked client execute, so no client sweep call here.
       if (!reservationSweepRunning.current) {
         reservationSweepRunning.current = true;
         runReservationExpirySweep(user)
@@ -726,7 +724,7 @@ function Shell() {
             <Route path="/signup" element={<SignUp />} />
             <Route path="/signin" element={<SignIn />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
-            <Route path="*" element={<Verify onVerified={setVerification} />} />
+            <Route path="*" element={<Verify key={user.id} onVerified={setVerification} initialVerification={verification} />} />
           </Routes></Suspense>
         </main>
       </div>
@@ -773,7 +771,7 @@ function Shell() {
           ) : location.pathname === "/forgot-password" ? (
             <ForgotPassword />
           ) : (
-            <Verify onVerified={setVerification} initialVerification={verification} />
+            <Verify key={user.id} onVerified={setVerification} initialVerification={verification} />
           )}
           </Suspense>
         </main>
@@ -838,7 +836,7 @@ function Shell() {
           <Route path="/wallet" element={<Wallet />} />
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
           <Route path="/plans" element={<Plans />} />
-          <Route path="/settings" element={<Settings applyAppearance={applyAppearance} />} />
+          <Route path="/settings" element={<Settings applyAppearance={applyAppearance} verification={verification} />} />
           <Route path="/verify" element={<Verify onVerified={setVerification} />} />
           <Route path="/signup" element={<SignUp />} />
           {/* (2026-12-12 morning check) A password-reset link

@@ -28,9 +28,9 @@ export async function fetchWelcomeBonus() {
   if (!supabase) return { status: "not-on" };
   try {
     const { data, error } = await withTimeout(supabase.rpc("welcome_bonus_status"));
-    if (error) return { status: notOn(error) ? "not-on" : "none" };
+    if (error) return { status: notOn(error) ? "not-on" : "error" };
     return { status: data || "none" };
-  } catch { return { status: "none" }; }
+  } catch { return { status: "error" }; }
 }
 
 // Spend the one free boost. Server checks verified + one-per-user

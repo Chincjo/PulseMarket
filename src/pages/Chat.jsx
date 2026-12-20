@@ -202,7 +202,7 @@ export default function Chat({ verification }) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
               }
               setUnverifiedSellerIds(bad);
-              setVerifiedIds((prev) => ({ ...prev, ...Object.fromEntries(sellerIds.filter((id) => verified[id] === true).map((id) => [id, true])) }));
+              setVerifiedIds((prev) => { const next = { ...prev }; for (const id of sellerIds) { if (verified[id] === true) next[id] = true; else delete next[id]; } return next; });
             }
           } catch {
             // Secondary check failed — leave the note off, keep chats.
@@ -225,7 +225,7 @@ export default function Chat({ verification }) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
               }
               setUnverifiedBuyerIds(bad);
-              setVerifiedIds((prev) => ({ ...prev, ...Object.fromEntries(buyerIds.filter((id) => verified[id] === true).map((id) => [id, true])) }));
+              setVerifiedIds((prev) => { const next = { ...prev }; for (const id of buyerIds) { if (verified[id] === true) next[id] = true; else delete next[id]; } return next; });
             }
           } catch {
             // Secondary check failed — leave the note off, keep chats.
@@ -336,8 +336,8 @@ export default function Chat({ verification }) {
       ) : (
         <>
           <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={query} maxLength={200}
+            onChange={(e) => setQuery(e.target.value.slice(0, 200))}
             placeholder="Search name or item…"
             aria-label="Search chats"
             className="min-h-12 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-base focus:border-brown dark:border-neutral-800 dark:bg-neutral-950 sm:text-sm"

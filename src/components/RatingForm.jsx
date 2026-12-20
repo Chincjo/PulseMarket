@@ -84,9 +84,9 @@ export default function RatingForm({ order, onSubmitted }) {
       <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
         <p className="text-sm font-bold">You rated this order</p>
         <p className="mt-1 text-2xl leading-none" aria-label={`${existing.stars} out of 5 stars`}>
-          <span className="text-brown">{"★".repeat(existing.stars)}</span>
+          <span className="text-brown">{"★".repeat(Math.max(0, Math.min(5, existing.stars || 0)))}</span>
           <span className="text-neutral-300 dark:text-neutral-700">
-            {"★".repeat(5 - existing.stars)}
+            {"★".repeat(5 - Math.max(0, Math.min(5, existing.stars || 0)))}
           </span>
         </p>
         {existing.comment && (

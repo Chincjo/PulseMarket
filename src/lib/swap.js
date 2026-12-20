@@ -72,7 +72,7 @@ export function swapEstimateFor(listing) {
 }
 
 const notOn = (err) =>
-  /relation .* does not exist|Could not find the table|column .* does not exist|schema cache/i.test(err?.message || "");
+  /relation .* does not exist|Could not find the (table|function)|column .* does not exist|schema cache/i.test(err?.message || "");
 
 // Condition video: same public bucket + own-folder rule as listing
 // photos, so the existing storage policies cover it.
@@ -236,6 +236,17 @@ export async function adminCancelSwap(offerId) {
   if (error) throw new Error(notOn(error)
     ? "Swap cancel is not switched on yet — milestone-72 has not run."
     : error.message || "Could not cancel that swap.");
+  return true;
+}
+
+// Team-only top-up moves (milestone-83): due->held when the money
+// lands, held->released after both received, ->refunded on cancel.
+export async function adminSetSwapTopup(offerId, status) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("admin_set_swap_topup", { p_offer_id: offerId, p_status: status });
+  if (error) throw new Error(notOn(error)
+    ? "Top-up buttons are not switched on yet — milestone-83 has not run."
+    : error.message || "Could not move that top-up.");
   return true;
 }
 

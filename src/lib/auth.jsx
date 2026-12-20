@@ -136,6 +136,7 @@ export function AuthProvider({ children }) {
       })
     );
     if (error) throw error;
+    try { sessionStorage.removeItem("pm-recovery"); } catch { /* ignore */ }
     return data;
   }
 
