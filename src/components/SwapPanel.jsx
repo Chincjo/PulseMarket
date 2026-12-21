@@ -48,8 +48,8 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
 // each confirms receipt; top-up releases after both confirm.
 function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
   const mine = isOwner
-    ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.owner_received_at }
-    : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.offerer_received_at };
+    ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.offerer_received_at }
+    : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.owner_received_at };
   const bothReceived = offer.owner_received_at && offer.offerer_received_at;
   const stepRef = useRef(false);
   const [stepBusy, setStepBusy] = useState(false);
@@ -88,12 +88,17 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
       ) : (
         <div className="flex flex-wrap gap-2">
           {!mine.shipped && !(offer.offer_type === "money" && !isOwner) && (
+            (offer.top_up_amount || offer.money_amount) && offer.top_up_status !== "held" ? (
+              // Deep check 2026-12-21: no "ship anyway" override —
+              // shipping before the team confirms the money is held
+              // puts the item outside PulseMarket protection.
+              <p className="font-semibold text-red-600">Do not ship yet — the money for this swap is not confirmed held. Wait until the team confirms it is held (status above), then ship.</p>
+            ) : (
             <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.shipKey]: new Date().toISOString() }, "Marked as shipped. Share your GIG receipt in chat.",
-              (offer.top_up_amount || offer.money_amount) && offer.top_up_status !== "held"
-                ? "The money for this swap is NOT confirmed held yet. Shipping now means trusting a promise — PulseMarket cannot protect money it does not hold. Ship anyway?"
-                : "Mark your item as shipped? This cannot be undone.")}>
+              "Mark your item as shipped? This cannot be undone.")}>
               I have shipped my item
             </PrimaryButton>
+            )
           )}
           {offer.offer_type === "money" && !isOwner && offer.owner_shipped_at && !offer.offerer_received_at && (
             <PrimaryButton disabled={stepBusy} onClick={() => step({ offerer_received_at: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the item and checked it? The held money is then released to the owner. This cannot be undone.")}>

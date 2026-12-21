@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { universityState } from "../lib/data";
 import { EmptyState, PrimaryButton, Reveal } from "../components/ui";
@@ -36,12 +36,17 @@ export default function Home({ user, verification }) {
     });
     return () => { cancelled = true; };
   }, [user]);
+  const saveBusyRef = useRef(new Set());
   const toggleSave = async (listing) => {
     if (!user) { navigate("/signin"); return; }
+    if (saveBusyRef.current.has(listing.id)) return;
+    saveBusyRef.current.add(listing.id);
     const next = !savedIds.has(listing.id);
     setSavedIds((prev) => { const s = new Set(prev); if (next) s.add(listing.id); else s.delete(listing.id); return s; });
-    const ok = await setWatchlisted(user.id, listing.id, next);
-    if (!ok) setSavedIds((prev) => { const s = new Set(prev); if (next) s.delete(listing.id); else s.add(listing.id); return s; });
+    try {
+      const ok = await setWatchlisted(user.id, listing.id, next);
+      if (!ok) setSavedIds((prev) => { const s = new Set(prev); if (next) s.delete(listing.id); else s.add(listing.id); return s; });
+    } finally { saveBusyRef.current.delete(listing.id); }
   };
   // Milestone 42 (B2): the new-user grace picker. `graceRow`
   // starts undefined (not loaded yet); null means "loaded, no

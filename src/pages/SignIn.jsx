@@ -284,7 +284,9 @@ export default function SignIn() {
     setBusy(true);
     try {
       await signInEmail(addr, password, captchaToken);
-      const mfa = await mfaState();
+      let mfa;
+      try { mfa = await mfaState(); }
+      catch (e) { await signOut().catch(() => {}); throw e; }
       const factor = mfa.factors?.find((f) => f.status === "verified");
       if (mfa.currentLevel === "aal1" && mfa.nextLevel === "aal2" && factor) {
         setMfaFactor(factor);

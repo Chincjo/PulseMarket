@@ -365,6 +365,7 @@ export default function ListingDetail() {
     // Night deep check 2026-11-30: the state-only guard above was
     // replaced with a synchronous ref — same one-tick hole as chat.
     if (boostRef.current) return;
+    if (!window.confirm(`Request a ₦${amount} boost for 7 days? You pay into the PulseMarket account and the team confirms it arrived before the boost starts.`)) return;
     boostRef.current = true;
     setBoosting(true);
     setError("");

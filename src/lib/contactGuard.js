@@ -19,6 +19,8 @@ export function hasContactDetails(text) {
   // 2026-12-20 honest phrases: follow-me-here, product words.
   v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b[^.]{0,30}/gi, " ");
   v = v.replace(/\b(snap button|facebook marketplace|handle is broken)\b/gi, " ");
+  // Deep check 2026-12-21 honest product phrases (were blocked):
+  v = v.replace(/\b(twitter (bird|logo)|telegram app|discord server|instagram (dress|shirt|shoes|bag|cap|hoodie|book)|tiktok (dress|shirt|shoes|bag|cap|hoodie|book|leggings))\b/gi, " ");
   // 2026-12-19: Cyrillic lookalikes ("whаtsapp richard") folded.
   v = v.replace(/[аеоірсхуАЕОІРСХУ]/g, (c) => "aeoipcxyAEOIPCXY"["аеоірсхуАЕОІРСХУ".indexOf(c)]);
   const lower = v.toLowerCase();
@@ -46,7 +48,7 @@ export function hasContactDetails(text) {
   // No regex lookbehind (old Safari <16.4 blanks the whole app).
   // Night deep check 2026-12-20: a letter split inside the number
   // ("0803a1234567") walked past — collapse digit-letter-digit too.
-  const digits = spelled.replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
+  const digits = spelled.replace(/(\d)o(?=\d)/g, "$10").replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
     .replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
     .replace(/\bo(?=[789][01]\d{8}\b)/g, "0");
   if (/(\+?234|0)[789][01]\d{8}/.test(digits)) return true;
@@ -61,11 +63,14 @@ export function hasContactDetails(text) {
   // Handle with no digit/colon ("my ig is richardopene") — product
   // words after the platform name pass ("instagram ring light").
   for (const handle of v.matchAll(/\b(?:my\s+)?(ig|instagram|insta|telegram|tiktok|snapchat|snap|whatsapp|whats app|tg|tt|wa|facebook|fb|twitter|discord)\s+(?:is\s+)?@?([\w.]{3,})/gi)) {
-    if (!/^(phone|case|cover|ring|light|themed|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here)$/i.test(handle[2])) return true;
+    if (!/^(phone|case|cover|ring|light|themed|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here|bird|logo|app|tutorial|server|hoodie|cap|book|leggings|top|skirt|gown|sneakers)$/i.test(handle[2])) return true;
   }
   if (/\bsnap me\s+@?[\w.]{3,}/i.test(v)) return true;
   if (/@[\w.]{3,}\s+on the gram\b/i.test(v)) return true;
-  if (/\b(dm|message|chat|reach|contact)( me)?( here)? on (whatsapp|telegram|instagram|insta|snapchat|tiktok)\b/i.test(v)) return true;
+  if (/\b(dm|message|chat|reach|contact|ping|text|call|add)( me)?( here)? on (whatsapp|whats app|whats-app|telegram|instagram|insta|snapchat|snap|tiktok|signal|imo)\b/i.test(v)) return true;
+  if (/\b(whats-?app|whats app) me\b/i.test(v)) return true;
+  if (/\b[\w.]{3,}\s+on the gram\b/i.test(v)) return true;
+  if (/\bmy (e-?mail|mail) is\s+[\w.+-]+\s+(at|@)\s*(gmail|yahoo|outlook|hotmail)\b/i.test(v)) return true;
   if (/\b(message|chat|dm|reach|contact) me outside\b/i.test(v)) return true;
   if (/\b(whatsapp me|dm me|message me on|chat me on)\b/i.test(v)) return true;
   // 2026-12-19 night: handle-before-platform / spoken forms.

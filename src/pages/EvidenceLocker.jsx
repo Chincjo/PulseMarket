@@ -153,7 +153,7 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
         </p>
         {item.verified ? (
           <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-brown-soft px-2 py-0.5 text-xs font-semibold text-brown-dark">
-            <span aria-hidden="true">✓</span> Verified
+            <span aria-hidden="true">✓</span> Format checked
           </p>
         ) : (
           <p className="mt-1 text-xs text-neutral-500">

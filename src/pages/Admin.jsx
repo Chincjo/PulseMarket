@@ -677,6 +677,10 @@ function AdminPanel() {
       setError("Wait for the order to load first, then resolve.");
       return;
     }
+    // Deep check 2026-12-21: resolving unfreezes the order and the
+    // outcome binds the money (M84) — one accidental tap must not
+    // decide it. Confirm naming the outcome.
+    if (!window.confirm(`Resolve this dispute as "${DISPUTE_OUTCOME_LABELS[resolutionOutcome] || resolutionOutcome}"? This unfreezes the order and the outcome decides where the held money can go.`)) return;
     actionRef.current = `resolve-${selectedId}`;
     // Milestone 20 (APP-16): a resolution note is required — the
     // team must say how a dispute was decided. The lib refuses a

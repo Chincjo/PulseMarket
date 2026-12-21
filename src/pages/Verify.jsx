@@ -16,7 +16,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { COUNTRIES, UNIVERSITY_NAMES, currencyForCountry } from "../lib/data";
 import { getVerification, saveVerification } from "../lib/store";
 import {
-  fetchVerificationRow,
   fetchVerificationRowChecked,
   removeVerificationIdPhotos,
   replaceFaceVerificationPhotos,
@@ -328,9 +327,14 @@ export default function Verify({ onVerified, initialVerification }) {
     // ever with no way to know the server row had changed. The
     // existing .catch below swallows the timeout, so the page keeps
     // working from the device copy like any other failed read.
-    withTimeout(fetchVerificationRow(user.id))
-      .then((row) => {
-        if (cancelled || !row) return;
+    withTimeout(fetchVerificationRowChecked(user.id))
+      .then(({ row, failed }) => {
+        if (cancelled) return;
+        // Deep check 2026-12-21: a confirmed "no server row" must
+        // clear the device copy — a revoked/deleted verification
+        // kept showing the approved screen from localStorage.
+        if (!row && !failed) { saveVerification(null); setSaved(null); return; }
+        if (!row) return;
         const rec = {
           userId: row.userId,
           email: user.email,

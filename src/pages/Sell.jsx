@@ -262,11 +262,13 @@ export default function Sell({ verification }) {
         return;
       }
       const files = [...e.target.files].slice(0, 4 - photos.length);
-      if (files[0]) { const f = smartFill(files[0].name, currency);
+      // Deep check 2026-12-21: smart fill must never satisfy the
+      // compulsory fields with invented condition/price/description
+      // ("works well" the seller never wrote). Title + category
+      // suggestion only; the seller writes the rest themselves.
+      if (files[0] && files[0].size <= 10 * 1024 * 1024) { const f = smartFill(files[0].name, currency);
         if (!name) setName(f.title); if (!category) setCategory(f.category);
-        if (!condition) setCondition(f.condition); if (!price && f.price) setPrice(String(f.price));
-        if (!description) setDescription(f.description);
-        setSmartNote(`Smart fill suggestion: ${f.title} · ${f.category} · ${formatMoney(f.price, currency)} — check and edit anything.`); }
+        setSmartNote(`Smart fill suggestion: ${f.title} · ${f.category} — check it, then add your own condition, price and description.`); }
       const urls = [];
       for (const f of files) {
         // Milestone 20 (APP-16): reject an oversized photo BEFORE

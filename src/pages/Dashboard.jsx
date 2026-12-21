@@ -118,11 +118,21 @@ export default function Dashboard() {
       // to their empty states and the catch below never fired. Each
       // list settles on its own: a failed list keeps what was already
       // on screen, and the loadError banner says so.
-      const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.all([
+      // Deep check 2026-12-21: race the fetchers themselves — the
+      // banner timer alone left reload()'s promise pending forever
+      // on a hung fetch, and every action awaits reload() before
+      // clearing its busy lock.
+      const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.race([
+        Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
         fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
         fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
+        ]),
+        new Promise((resolve) => setTimeout(() => resolve([
+          { rows: [], failed: true }, { rows: [], failed: true },
+          { rows: [], failed: true }, { status: "", failed: true },
+        ]), 15000)),
       ]);
       if (mounted.current) {
         setMyPlan(currentPlan(plansRes.rows));
@@ -330,6 +340,7 @@ export default function Dashboard() {
 
   async function duplicate(listing) {
     if (busyRef.current) return;
+    if (listing.status === "sold" && !window.confirm("This item is marked sold. Duplicate it only if you have another one to sell — continue?")) return;
     busyRef.current = listing.id;
     setError("");
     setBusyId(listing.id);
@@ -647,7 +658,7 @@ export default function Dashboard() {
                     </GhostButton>
                   )
                 ) : null}
-                {!isBoosted(d) ? (
+                {d.status === "active" && d.listing_type !== "swap" && !isBoosted(d) ? (
                   <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "cancel-boost")}>Cancel pending boost</GhostButton>
                 ) : null}
                 <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>

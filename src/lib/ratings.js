@@ -183,7 +183,7 @@ export async function fetchSellerRating(sellerId) {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("ratings")
-      .select("stars")
+      .select("stars, rater_id, created_at")
       .eq("rated_id", sellerId)
       // Night deep check 2026-12-03: offset paging with no order
       // at all — a rating landing mid-page could shift rows and
@@ -205,10 +205,16 @@ export async function fetchSellerRating(sellerId) {
     if (!data || data.length < PAGE) break;
   }
   if (rows.length === 0) return { average: 0, count: 0 };
-  const sum = rows.reduce((total, r) => total + (r.stars || 0), 0);
+  // Deep check 2026-12-21: count only each rater's latest rating —
+  // repeat cash deals from one alt account used to farm the star
+  // average. Rows arrive oldest-first, so later wins.
+  const latestByRater = new Map();
+  for (const r of rows) latestByRater.set(r.rater_id || r.created_at, r.stars || 0);
+  const counted = [...latestByRater.values()];
+  const sum = counted.reduce((total, s) => total + s, 0);
   return {
-    average: Math.round((sum / rows.length) * 10) / 10,
-    count: rows.length,
+    average: Math.round((sum / counted.length) * 10) / 10,
+    count: counted.length,
   };
 }
 

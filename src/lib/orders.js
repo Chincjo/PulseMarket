@@ -1198,6 +1198,13 @@ export async function confirmReceipt(orderId, user, opts = {}) {
       throw new Error(`This order is ${fresh.status} — there is no transfer to confirm.`);
     }
     order = fresh;
+    // Deep check 2026-12-21: international/estimate shipping starts
+    // at 0 and can only be priced while reserved/paid. Confirming
+    // the hold first stranded the shipping fee forever (advance 0,
+    // release item-only). Price the shipping first, then confirm.
+    if (fresh.delivery_method === "shipping" && !(Number(fresh.shipping_fee) > 0)) {
+      throw new Error("Shipping for this order is not priced yet — set the confirmed shipping fee first, then confirm the hold. Confirming now would lock shipping at 0.");
+    }
     // 2026-12-18: a shipping re-price between the first read and
     // this one changed the total — never book a larger hold than
     // the transfer that actually arrived.

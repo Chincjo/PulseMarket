@@ -83,7 +83,7 @@ export default function Swap({ verification }) {
       if (!live) return;
       setSwaps(rows);
       setSwapsState(failed ? (notOn ? "notOn" : "failed") : "ok");
-    });
+    }).catch(() => { if (live) setSwapsState("failed"); });
     return () => { live = false; };
   }, [published]);
 
@@ -214,7 +214,7 @@ export default function Swap({ verification }) {
       <SellSwapTabs active="swap" />
       <Link to="/plans" className="block rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
         <span className="font-bold">Plans &amp; Boost →</span>{" "}
-        Swap items live 30 days free. Boost for ₦500 (7 days), or get a plan from ₦1,500.
+        Swap items live 30 days free. Plans from ₦1,500 cover items you sell (swap items cannot be boosted).
       </Link>
       <div>
         <h1 className="text-2xl font-bold">Swap an item</h1>
