@@ -2644,16 +2644,16 @@ function AdminPanel() {
                   <li key={s.offer_id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
                     <p className="font-bold">{s.listing_title}</p>
                     <p className="text-neutral-500">
-                      Offer: {s.offer_title || "money"}{s.top_up_amount ? ` · top-up ${formatMoney(s.top_up_amount, "NGN")} (${s.top_up_status || "due"})` : ""} · {timeAgo(s.created_at)}
+                      Offer: {s.offer_title || "money"}{(s.money_amount ?? s.top_up_amount) ? ` · ${s.offer_type === "money" ? "money" : "top-up"} ${formatMoney(s.money_amount ?? s.top_up_amount, s.currency || "NGN")} (${s.top_up_status || "due"})` : ""} · {timeAgo(s.created_at)}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {s.top_up_amount && (s.top_up_status || "due") === "due" ? (
-                        <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "held")}>Top-up received — mark held</GhostButton>
+                      {(s.money_amount ?? s.top_up_amount) && (s.top_up_status || "due") === "due" ? (
+                        <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "held")}>Money received — mark held</GhostButton>
                       ) : null}
-                      {s.top_up_amount && s.top_up_status === "held" ? (
+                      {(s.money_amount ?? s.top_up_amount) && s.top_up_status === "held" ? (
                         <>
-                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "released")}>Release top-up to owner</GhostButton>
-                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "refunded")}>Top-up returned — mark refunded</GhostButton>
+                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "released")}>Release money to owner</GhostButton>
+                          <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "refunded")}>Money returned — mark refunded</GhostButton>
                         </>
                       ) : null}
                       <GhostButton disabled={busyAction !== ""} onClick={() => handleCancelSwap(s)}>

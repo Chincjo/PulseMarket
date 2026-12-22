@@ -27,7 +27,7 @@
 // so a plain client-side count would always read 0.
 import { supabase } from "./supabase";
 import { hasContactDetails } from "./contactGuard";
-import { displaySellerLabel, fetchVerificationRow } from "./listings";
+import { displaySellerLabel, fetchVerificationRow, hasFakeTrustMark } from "./listings";
 import { notifyUser } from "./notifications";
 
 // Invite codes: 'PM-' + 6 uppercase letters/digits (no I, O, 0 or 1).
@@ -99,6 +99,8 @@ export async function submitRating(orderId, { stars, comment } = {}) {
   const text = String(comment || "").trim();
   if (hasContactDetails(text))
     throw new Error("Do not put phone numbers or links in a rating — chat inside PulseMarket instead.");
+  if (hasFakeTrustMark(text))
+    throw new Error("Do not put verified ticks or seller badges in a rating — PulseMarket shows the real badge itself.");
   if (text.length > MAX_COMMENT_LENGTH) {
     throw new Error(`Keep your comment under ${MAX_COMMENT_LENGTH} characters.`);
   }

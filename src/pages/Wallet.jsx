@@ -147,11 +147,15 @@ export default function Wallet() {
       }
       // The cursor is `<=` (see lib/wallet.js), so the last row of
       // the previous page comes back again — dedupe by id.
+      const seen = new Set(ledger.map((r) => r.id));
+      const fresh = (rows || []).filter((r) => !seen.has(r.id));
       setLedger((prev) => {
-        const seen = new Set(prev.map((r) => r.id));
-        return [...prev, ...(rows || []).filter((r) => !seen.has(r.id))];
+        const s = new Set(prev.map((r) => r.id));
+        return [...prev, ...(rows || []).filter((r) => !s.has(r.id))];
       });
-      setLedgerHasMore(rows.hasMore === true);
+      // Morning deep check 2026-12-22: timestamp-only cursor —
+      // a page adding 0 new rows would loop Load More forever.
+      setLedgerHasMore(rows.hasMore === true && fresh.length > 0);
     } catch {
       // Night deep check 2026-11-30: a failed page read used to
       // throw an unhandled rejection from this button handler.

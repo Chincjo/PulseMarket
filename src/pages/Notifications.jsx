@@ -539,8 +539,10 @@ export default function Notifications() {
                     team flag would be needed to label those exactly. */}
                     {item.sender_id === user?.id
                       ? "From you"
-                      : !item.sender_id || item.kind === "system"
+                      : item.kind === "system"
                         ? "From PulseMarket"
+                        : !item.sender_id
+                          ? "Sender not shown"
                         : "From the other party"}
                     {" · "}
                     {timeAgo(item.created_at)}

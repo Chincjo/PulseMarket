@@ -88,7 +88,7 @@ export const GRACE_BOXES = [
     id: "week",
     days: 7,
     title: "1 week free",
-    blurb: "Place an order over the amount below within 7 days — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.",
+    blurb: "Place and pay for an order over the amount below within 24 hours — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.",
     minOrderNgn: 15000,
   },
 ];

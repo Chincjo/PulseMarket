@@ -48,8 +48,8 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
 // each confirms receipt; top-up releases after both confirm.
 function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
   const mine = isOwner
-    ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", otherReceived: offer.offerer_received_at }
-    : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", otherReceived: offer.owner_received_at };
+    ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", received: offer.owner_received_at, otherReceived: offer.offerer_received_at }
+    : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", received: offer.offerer_received_at, otherReceived: offer.owner_received_at };
   const bothReceived = offer.owner_received_at && offer.offerer_received_at;
   const stepRef = useRef(false);
   const [stepBusy, setStepBusy] = useState(false);
@@ -79,12 +79,12 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
         ) : null}
         <li>{mark(offer.owner_shipped_at && offer.offerer_shipped_at)}
           {offer.top_up_amount || offer.money_amount ? "3" : "2"}. {offer.offer_type === "money" ? "Owner drops the parcel at GIG only after the team confirms the money is held, and shares the receipt." : "Both sides drop their parcel at GIG and share the receipt."} Follow the checkpoints — interstate is checkpoint stops, not live tracking.</li>
-        <li>{mark(bothReceived)}{offer.top_up_amount || offer.money_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount ? " and the top-up is released" : ""}.</li>
+        <li>{mark(bothReceived)}{offer.top_up_amount || offer.money_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount || offer.money_amount ? " and PulseMarket then releases the held money" : ""}.</li>
       </ol>
       {offer.exchange_status === "disputed" ? (
         <p className="font-semibold text-red-600">Dispute opened — the PulseMarket team will resolve this with both sides. Do not send anything more until the team says so.</p>
       ) : bothReceived ? (
-        <p className="font-semibold">Both sides confirmed receipt — swap complete. 🎉</p>
+        <p className="font-semibold">Both sides confirmed receipt — swap complete. 🎉{(offer.top_up_amount || offer.money_amount) && offer.top_up_status === "held" ? " PulseMarket will release the held money next — it is not released yet." : ""}</p>
       ) : (
         <div className="flex flex-wrap gap-2">
           {!mine.shipped && !(offer.offer_type === "money" && !isOwner) && (
@@ -110,7 +110,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
               Buyer received it — complete swap
             </PrimaryButton>
           )}
-          {offer.offer_type !== "money" && mine.shipped && mine.otherShipped && !mine.otherReceived && (
+          {offer.offer_type !== "money" && mine.shipped && mine.otherShipped && !mine.received && (
             <PrimaryButton disabled={stepBusy} onClick={() => step({ [mine.recvKey]: new Date().toISOString() }, "Receipt confirmed. Thank you.", "Confirm you received the other item and checked it? When both sides confirm, any held top-up is released. This cannot be undone.")}>
               I received the other item
             </PrimaryButton>
@@ -161,7 +161,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
     if (type === "money" && (!/^\d+$/.test(money.trim()) || Number(money) <= 0)) {
       setError("Put the money you are offering (whole numbers only)."); return;
     }
-    if (type === "item" && myEstimate > 0 && topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) { // hidden top-up must not block Send
+    if (type === "item" && topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) {
       setError("Top-up must be whole numbers, or leave it empty."); return;
     }
     busyRef.current = true; setBusy(true); setError("");
@@ -179,7 +179,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
         title: type === "item" ? title.trim() : null,
         description: desc.trim() || null, photos,
         moneyAmount: type === "money" ? Number(money) : null,
-        topUpAmount: type === "item" && myEstimate > 0 ? Number(topUp) || 0 : 0,
+        topUpAmount: type === "item" ? Number(topUp) || 0 : 0,
         offerEstimate: type === "item" ? myEstimate : 0,
       });
       setDone("Your offer was sent — the owner has been notified. It expires in 48 hours if they do not respond.");

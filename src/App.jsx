@@ -380,7 +380,7 @@ function Shell() {
             // Only clear the copy when the save SUCCEEDED and the
             // re-read is still empty; a failed save keeps the copy
             // as the fallback and the next re-check retries.
-            const saved = await saveVerificationRow(user.id, local).catch(() => false);
+            await saveVerificationRow(user.id, local).catch(() => false);
             // Night deep check 2026-12-02: the re-read used to be
             // the unchecked fetch, which collapses a FAILED read
             // and "no row" into null — so a failed re-read after a
@@ -395,7 +395,15 @@ function Shell() {
               setVerification(rec);
               saveVerification(rec);
               setVerifyTimedOut(false);
-            } else if (!cancelled && !fresh.row && !fresh.failed && navigator.onLine !== false && saved) {
+            } else if (!cancelled && !fresh.row && !fresh.failed && navigator.onLine !== false) {
+              // Morning deep check 2026-12-22: the device copy is
+              // minimal (userId/status/accountType only, M70), so it
+              // can never pass saveVerificationRow — `saved` was
+              // always false and a forged {status:"approved",
+              // accountType:"ordinary"} copy opened the full app
+              // forever. A successful re-read with no row while
+              // online is proof enough: clear it. (A legit copy's
+              // server row is found above; offline keeps fallback.)
               // Night deep check 2026-12-01 (MAJOR-2): the push-up
               // did not leave a server row behind — the save
               // succeeded but the re-read found nothing — while the
@@ -824,16 +832,16 @@ function Shell() {
               component stayed mounted and only the effect re-ran. */}
           <Route path="/chat/:id" element={<ChatThread key={location.pathname} verification={verification} />} />
           <Route path="/checkout/:listingId" element={<Checkout key={location.pathname} />} />
-          <Route path="/order/:id" element={<OrderDetail key={location.pathname} />} />
-          <Route path="/handoff/:orderId" element={<Handoff key={location.pathname} />} />
-          <Route path="/tracking/:orderId" element={<Tracking key={location.pathname} />} />
+          <Route path="/order/:id" element={<OrderDetail key={`${location.pathname}:${user?.id || ""}`} />} />
+          <Route path="/handoff/:orderId" element={<Handoff key={`${location.pathname}:${user?.id || ""}`} />} />
+          <Route path="/tracking/:orderId" element={<Tracking key={`${location.pathname}:${user?.id || ""}`} />} />
           <Route path="/evidence" element={<EvidenceLocker />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/invite" element={<Invite />} />
-          <Route path="/dispute/:orderId" element={<Dispute key={location.pathname} />} />
+          <Route path="/dispute/:orderId" element={<Dispute key={`${location.pathname}:${user?.id || ""}`} />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/wallet" element={<Wallet />} />
+          <Route path="/wallet" element={<Wallet key={user?.id || ""} />} />
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
           <Route path="/plans" element={<Plans />} />
           <Route path="/settings" element={<Settings applyAppearance={applyAppearance} verification={verification} />} />

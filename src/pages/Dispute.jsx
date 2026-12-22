@@ -344,14 +344,20 @@ export default function Dispute() {
       // the report may have been filed, so say so and do not
       // invite a duplicate filing — the team can confirm the
       // ticket by email.
-      const { ticketId } = await withTimeout(
-        fileDispute(orderId, {
-          category,
-          explanation,
-          email,
-          agreed: true,
-        })
+      // Night deep check 2026-12-21: on timeout the filing keeps
+      // running — keep the guard until it really settles, or a
+      // re-tap races the first filing.
+      const filing = fileDispute(orderId, {
+        category,
+        explanation,
+        email,
+        agreed: true,
+      });
+      filing.then(
+        ({ ticketId }) => { busyRef.current = ""; setSubmitting(false); setSentTicket(ticketId); },
+        () => { busyRef.current = ""; setSubmitting(false); }
       );
+      const { ticketId } = await withTimeout(filing);
       setSentTicket(ticketId);
     } catch (err) {
       setError(
@@ -359,9 +365,7 @@ export default function Dispute() {
           ? "The connection timed out — your report may have been sent. Check with the PulseMarket team before sending it again."
           : err?.message || "Could not send this report. Try again."
       );
-    } finally {
-      busyRef.current = "";
-      setSubmitting(false);
+      // Guard released by filing.then above when it settles.
     }
   }
 

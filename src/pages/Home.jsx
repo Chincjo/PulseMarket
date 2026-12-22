@@ -224,6 +224,17 @@ export default function Home({ user, verification }) {
   const forYou = sortListings(visible);
   const boostedFeed = sortListings(visible.filter((l) => isBoosted(l)));
   const verified = verification?.status === "approved";
+  // Pulse Window (Gemini idea, Richard approved 2026-12-21): fresh
+  // listings from the last 24 hours only. Hidden when none are
+  // truly fresh, so "Fresh today" is never a false label.
+  const [nowMs] = useState(() => Date.now());
+  const pulseWindow = visible
+    .filter((l) => {
+      const t = new Date(l.created_at).getTime();
+      return Number.isFinite(t) && nowMs - t >= 0 && nowMs - t < 24 * 60 * 60 * 1000;
+    })
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .slice(0, 10);
 
   return (
     <div className="space-y-8">
@@ -277,6 +288,31 @@ export default function Home({ user, verification }) {
         ))}
       </nav>
       </Reveal>
+
+      {!loadingListings && !loadFailed && pulseWindow.length > 0 ? (
+        <section aria-label="Pulse Window, fresh today">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-lg font-extrabold">Pulse Window</h2>
+            <span className="text-xs font-semibold text-brown-dark dark:text-brown-soft">Fresh today · updates daily</span>
+          </div>
+          <div className="mt-3 flex gap-4 overflow-x-auto pb-2">
+            {pulseWindow.map((l, i) => {
+              const ageMs = nowMs - new Date(l.created_at).getTime();
+              const hoursLeft = Math.max(1, Math.ceil(24 - ageMs / 3600000));
+              const pct = Math.max(4, Math.min(100, ((24 * 3600000 - ageMs) / (24 * 3600000)) * 100));
+              return (
+                <div key={`pulse-${l.id}`} className="w-44 shrink-0">
+                  <ListingCard index={i} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800" aria-hidden="true">
+                    <div className="h-full rounded-full bg-brown" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="mt-1 text-xs text-neutral-500">{hoursLeft}h left in today's window</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       <div>
         <div className="flex gap-5 overflow-x-auto font-bold" role="tablist" aria-label="Home feed">

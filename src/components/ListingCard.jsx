@@ -74,6 +74,9 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
           <p key={pop} className={`mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft ${pop ? "fx-pop" : ""}`}>
             {formatMoney(listing.price, currency)}
           </p>
+          <p className="mt-1 text-xs leading-snug text-neutral-500">
+            <span className="font-bold text-brown-dark dark:text-brown-soft">Buyer fee 6%</span>, cash free, held till confirm
+          </p>
           {listing.seller_verified === true && trustTier(listing.seller_sales || 0) ? (
             <span className="mt-1.5 mr-1.5 inline-block rounded-full bg-brown-soft px-2 py-0.5 text-xs font-bold text-brown-dark">
               {trustTier(listing.seller_sales).icon} {trustTier(listing.seller_sales).label}

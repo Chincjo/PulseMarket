@@ -1810,9 +1810,16 @@ export async function rejectReturn(orderId) {
     .in("kind", ["refund", "release"]).limit(1);
   if (legsError) throw new Error("Could not check this order's money — check your connection and try again.");
   if (movedLegs?.length) throw new Error("Money already moved on this return — finish Resolve return instead of rejecting it.");
-  const updated = await updateOrder(orderId, {
-    return_status: "rejected",
-  });
+  // Night deep check 2026-12-21: CAS on still-opened — a resolve
+  // landing between the leg check and this write stranded a paid
+  // refund (rejected is terminal). SQL mirror in draft M86.
+  const { data: updated, error: rejectError } = await supabase
+    .from("orders")
+    .update({ return_status: "rejected", updated_at: new Date().toISOString() })
+    .eq("id", orderId).eq("return_status", "opened")
+    .select().maybeSingle();
+  if (rejectError) throw rejectError;
+  if (!updated) throw new Error("This return just changed — refresh and check its state before rejecting.");
   notifyUser(order.buyer_id, {
     kind: "dispute",
     title: "Return rejected",

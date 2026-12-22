@@ -1090,6 +1090,15 @@ export async function confirmReceipt(orderId, user, opts = {}) {
   // dropped). Throwing "already confirmed" then would leave the
   // order stuck in 'paid' for ever, so finish the move instead.
   async function finishHeld() {
+    // Night deep check 2026-12-21: two team devices confirming at
+    // once — the loser decided from its stale 'paid' copy and wrote
+    // held->held with a fresh held_at, which the trigger refused,
+    // so a correct hold reported failure. Judge the fresh row.
+    const { order: fresh } = await readOrderChecked(orderId);
+    if (fresh && fresh.status !== order.status) {
+      if (["held", "shipped", "delivered", "released"].includes(fresh.status)) return fresh;
+      order = fresh;
+    }
     if (order.status === "held") return order;
     // The money was held and the order has since moved on
     // (shipped / delivered / released) — a retry of the confirm
@@ -3088,6 +3097,19 @@ export async function cancelOrder(orderId, user, opts = {}) {
           // Another device already wrote the reversal — carry on.
         }
       }
+    }
+  }
+  // Morning deep check 2026-12-22: re-read the status right
+  // before reversing — confirmReceipt may have flipped the order
+  // to held since this cancel started, and reversing a held
+  // order's hold strands it. (M86 §8 refuses that leg in the DB;
+  // this gives the plain words first.)
+  {
+    const { data: freshRow, error: freshErr } = await supabase
+      .from("orders").select("status").eq("id", orderId).maybeSingle();
+    if (freshErr) throw new Error("Could not check this order — try again.");
+    if (freshRow && !allowedStatuses.includes(freshRow.status)) {
+      throw new Error(`This order is now ${freshRow.status} — it can no longer be cancelled here.`);
     }
   }
   await reverseHeldIfAny();

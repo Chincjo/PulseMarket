@@ -40,9 +40,38 @@ export function hasContactDetails(text) {
   if (/\b[\w-]+\.(com|net|org|ng|io|co|me|ly|xyz|shop|store|site|online|app|dev|ai|ee|link|page|bio|social|chat|info|biz)\b/i.test(v)) return true;
   if (/\b[\w-]+\s*\.\s*(com|net|org|ng)\b/i.test(v)) return true;
   if (/\b[\w-]+\.[a-z]{2,}\/\S+/i.test(v)) return true;
+  // Night deep check 2026-12-21: spaced/misspelled platforms, Signal/
+  // IMO, bio pointers, brace-obfuscated email, bank details in public.
+  const squashed = lower.replace(/\b(w\s*h\s*a\s*t\s*s\s*a\s*p\s*p|t\s*e\s*l\s*e\s*g\s*r\s*a\s*m)\b/g,
+    (m) => m.replace(/\s+/g, ""));
+  if (/\b(whatsapp|telegram|whatsappp|watsapp|wh4tsapp|whatsap|tele\s*gram|signal|imo)\s*[:@-]\s*@?[\w.]{2,}/i.test(squashed)) return true;
+  if (/\b(whatsapp|telegram|whatsappp|watsapp|wh4tsapp|signal|imo)\s+(me\s+)?@?[\w.]*\d[\w.]*/i.test(squashed)) return true;
+  if (/\b(signal|imo) me\b/i.test(squashed)) return true;
+  if (/\b[\w.]{3,}\s+on\s+(signal|imo)\b/i.test(squashed)) return true;
+  if (/\b(number|phone|contact|details)\s+(is\s+)?in\s+(my\s+)?(bio|profile)\b/i.test(lower)) return true;
+  if (/\bcheck\s+(my\s+)?(bio|profile)\s+for\s+(my\s+)?(number|phone|contact)\b/i.test(lower)) return true;
+  if (/\b(move|continue|meet|talk|chat)\s+(to|on|outside)\s+(whatsapp|telegram|instagram|the app|this app|app)\b/i.test(lower)
+      && !/\b(move|continue|meet|talk|chat)\s+(to|on)\s+(pulsemarket|this app|the app)\b/i.test(lower)) return true;
+  if (/[\w.+-]+\s*\{at\}\s*[\w-]+\s*\{dot\}\s*[a-z]{2,}/i.test(v)) return true;
+  if (/\b(account number|bank transfer|pay (to|into) my account|transfer to my account)\b[^.]{0,25}\d[\d\s-]{7,}\d/i.test(lower)) return true;
+  // Morning deep check 2026-12-22: bank details / email / bio
+  // pointers that walked past ("bank: 0123456789", "link in bio",
+  // "richard @ gmail com", "@ richardopene", "richard(dot)com").
+  if (/\b(bank|acct|account|transfer to|pay into)\b[^.]{0,20}\d[\d\s-]{8,}\d/i.test(lower)) return true;
+  if (/\b\d[\d\s-]{8,}\d\s+(first bank|gtbank|gtb|access bank|opay|palmpay|moniepoint|uba|zenith|kuda)\b/i.test(lower)) return true;
+  if (/[\w.+-]+\s*@\s*(gmail|yahoo|outlook|hotmail)\s+(com|net|org)\b/i.test(v)) return true;
+  if (/\b[\w.+-]+\s+at\s+(gmail|yahoo|outlook|hotmail)\b/i.test(v)) return true;
+  if (/\b(my\s+)?(e-?mail|mail)\s+(is\s+)?[\w.+-]+\s+(gmail|yahoo|outlook|hotmail)\b/i.test(v)) return true;
+  if (/\b(link|links)\s+in\s+(my\s+)?bio\b/i.test(lower)) return true;
+  if (/\bcheck\s+(my\s+)?bio\b/i.test(lower)) return true;
+  if (/@\s+[\w.]{3,}/.test(v)) return true;
+  if (/[\w-]+\s*(\(dot\)|\[dot\])\s*(com|net|org|ng)\b/i.test(v)) return true;
   // Phone: fold spelled digits, collapse any separator between digit
   // groups, then Nigerian + international (+country) shapes.
-  const spelled = lower.replace(/\b(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
+  const spelled = lower.replace(/(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)(?=\d)/g,
+    (w) => WORD_DIGITS[w]).replace(/(\d)(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
+    (m, d, w) => d + WORD_DIGITS[w])
+    .replace(/\b(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
     (w) => WORD_DIGITS[w])
     .replace(/(\d)\s*[li]\s*(\d)/g, "$11$2").replace(/(\d)\s*[li]\s*(\d)/g, "$11$2"); // 0803 l23…
   // No regex lookbehind (old Safari <16.4 blanks the whole app).

@@ -1871,7 +1871,7 @@ export async function updateListing(id, patch, opts = {}) {
     // decision (L7): the dispute team reads the listing as it
     // stands. Status-only patches are system transitions and are
     // not affected (they take the isStatusOnly path above).
-    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to", "photos", "title"];
+    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to", "photos", "title", "category"];
     if (keys.some((k) => dealKeys.includes(k))) {
       // 2026-12-19: accepted swap = reserved on purpose, never reactivate.
   const { data: accSwap, error: accSwapError } = await supabase
@@ -1894,6 +1894,20 @@ export async function updateListing(id, patch, opts = {}) {
       if (listing.status === "sold" && !isOwner) {
         throw new Error("This item is sold — its price, photos, title and delivery details can no longer be changed.");
       }
+    }
+  }
+  // Morning deep check 2026-12-22: a partial patch could leave an
+  // undeliverable listing (meetup with no spot / shipping with no
+  // transport) — create checks the pair, update never did. Judge
+  // the merged row, like create does.
+  if (!isStatusOnly) {
+    const merged = { ...listing, ...clean };
+    const methods = Array.isArray(merged.delivery_methods) ? merged.delivery_methods : [];
+    if (methods.includes("meetup") && !merged.meetup_spot) {
+      throw new Error("Choose a safe meetup spot.");
+    }
+    if (methods.includes("shipping") && !String(merged.courier || "").trim()) {
+      throw new Error("Type the name of the transport you will send it with.");
     }
   }
   let query = supabase.from("listings").update(clean).eq("id", id);
@@ -1993,7 +2007,8 @@ export async function deleteListing(id) {
     const { count: n, error: e } = await supabase
       .from(table).select("id", { count: "exact", head: true })
       .eq("listing_id", id);
-    if (!e && (n || 0) > 0) {
+    if (e) throw new Error("Could not check this listing — try again.");
+    if ((n || 0) > 0) {
       throw new Error(
         "This listing has chats or swap offers on it — mark it sold instead of deleting it, so the history stays."
       );

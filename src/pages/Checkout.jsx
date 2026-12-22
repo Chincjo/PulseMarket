@@ -658,6 +658,15 @@ export default function Checkout() {
         if (freshListing.price !== listing.price) setListing(freshListing);
         throw new Error("The agreed deal changed — check the delivery options and total, then try again.");
       }
+      // Morning deep check 2026-12-22: price was re-checked but
+      // state/country/currency/courier/methods were not — a seller
+      // edit while checkout sat open could reserve at a higher
+      // total than shown. Any terms change refreshes + refuses.
+      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.delivery_methods, l.ships_to, l.status]);
+      if (termsOf(freshListing) !== termsOf(listing)) {
+        setListing(freshListing);
+        throw new Error("The listing details changed — check the delivery options and total, then try again.");
+      }
       if (freshListing.price !== listing.price) {
         setListing(freshListing);
         if (!freshLive) {

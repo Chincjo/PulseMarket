@@ -687,7 +687,7 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   // path, and the second failed with upsert: false ("already
   // exists"). Date.now() stays for sortability; the random tail
   // makes the path unique.
-  const sessionTag = sessionId ? `-s${sessionId}` : "";
+  const sessionTag = /^[0-9a-f-]{36}$/i.test(String(sessionId || "")) ? `-s${sessionId}` : "";
   const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${sessionTag}.${ext}`;
   const { error: uploadError } = await supabase.storage
     .from(EVIDENCE_BUCKET)

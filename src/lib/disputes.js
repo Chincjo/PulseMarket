@@ -820,6 +820,9 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
     // the gap. A recorded outcome is never rewritten here. Best
     // effort: a failed fill must not break a resolve that already
     // stands.
+    if (current.resolution_outcome && outcome && current.resolution_outcome !== outcome) {
+      throw new Error(`This dispute was already resolved as "${current.resolution_outcome}" — your "${outcome}" was not recorded. Refresh and follow the recorded outcome.`);
+    }
     if (!current.resolution_outcome) {
       try {
         await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
@@ -922,6 +925,9 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
         // Milestone 51: same as the already-resolved branch above
         // — a retry with an outcome fills a missing one, never
         // rewrites a recorded one. Best effort, same as above.
+        if (again.resolution_outcome && outcome && again.resolution_outcome !== outcome) {
+          throw new Error(`This dispute was already resolved as "${again.resolution_outcome}" — your "${outcome}" was not recorded. Refresh and follow the recorded outcome.`);
+        }
         if (!again.resolution_outcome) {
           try {
             await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);

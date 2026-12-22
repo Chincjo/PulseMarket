@@ -156,6 +156,19 @@ export async function expireOverdueSwapOffers(offers) {
 // when both sides confirm receipt — the team confirms first.
 export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount, topUpAmount, offerEstimate }) {
   if (!supabase) throw new Error("Supabase is not configured.");
+  // Night deep check 2026-12-21: type-specific fields were trusted.
+  if (!["item", "money"].includes(offerType)) throw new Error("That offer type is not allowed.");
+  if (offerType === "money" && (!Number.isInteger(Number(moneyAmount)) || Number(moneyAmount) <= 0))
+    throw new Error("Put the money you are offering (whole numbers only).");
+  if (offerType === "item" && !String(title || "").trim())
+    throw new Error("Name the item you are offering.");
+  // Offer photos must be own-folder listing-bucket URLs, like listing
+  // photos — another seller's photo made a fake offer look real.
+  for (const ph of photos || []) {
+    const s = String(ph);
+    if (!s.startsWith(`${supabase.supabaseUrl || ""}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/${offererId}/`) || s.includes(".."))
+      throw new Error("That photo link is not allowed.");
+  }
   // 2026-12-15: %-encoded paths bypass the media delete guard.
   if ((photos || []).some((ph) => /[%\\]/.test(String(ph)))) throw new Error("That photo link is not allowed.");
   // 2026-12-18: offer text had NO guard — contact details and fake
@@ -193,7 +206,15 @@ export async function fetchSwapOffers(listingId) {
     .eq("listing_id", listingId)
     .order("created_at", { ascending: false }).limit(100);
   if (error) { if (notOn(error)) return []; throw new Error("Could not load swap offers."); }
-  return data || [];
+  const rows = data || [];
+  // Night deep check 2026-12-21: 100 newer offers could bury the
+  // accepted one and its exchange steps. Fetch it separately.
+  if (!rows.some((o) => o.status === "accepted")) {
+    const { data: acc } = await supabase.from("swap_offers").select("*")
+      .eq("listing_id", listingId).eq("status", "accepted").limit(1);
+    if (acc?.length) rows.unshift(acc[0]);
+  }
+  return rows;
 }
 
 // /admin queue: swap items still waiting for the team estimate,
@@ -280,6 +301,11 @@ export async function updateSwapExchange(offerId, patch) {
   const clean = Object.fromEntries(
     Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
   if (!Object.keys(clean).length) throw new Error("Nothing to update.");
+  // Night deep check 2026-12-21: one step at a time, real values only
+  // (a patch could stamp both sides shipped+received at once).
+  if (Object.keys(clean).length > 1) throw new Error("One swap step at a time — refresh and try again.");
+  if (clean.exchange_status !== undefined && clean.exchange_status !== "disputed")
+    throw new Error("That swap change is not allowed.");
   // 2026-12-15: predicate on current state — a stale tab could
   // confirm receipt after a dispute opened, or dispute after both
   // confirmed. Only accepted, undisputed swaps move.
