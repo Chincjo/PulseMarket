@@ -24,6 +24,7 @@ import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/
 import { fetchEvidenceForOrderChecked, useSignedEvidenceUrls } from "../lib/evidence";
 import { GigBuyerPanel, GigSellerPanel } from "../components/GigDropoffPanel";
 import { WeightBreakdown } from "../components/ParcelWeightField";
+import MoneyJourney from "../components/MoneyJourney";
 import {
   CHECKPOINT_LABELS,
   CHECKPOINT_STATUSES,
@@ -592,6 +593,8 @@ export default function Tracking() {
         </p>
         {order.delivery_method==="shipping"&&listing?<WeightBreakdown listing={listing} className="mt-1 text-sm text-neutral-500"/>:null}
       </div>
+
+      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} />
 
       {/* Night deep check 2026-12-09: a frozen order used to show a
           quiet page — every action (proof, checkpoints, rider, PIN,

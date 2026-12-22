@@ -49,7 +49,6 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
     <div ref={ref} onPointerMove={tilt} onPointerDown={tilt} onPointerLeave={untilt} onPointerUp={untilt}
       style={{ animationDelay: `${Math.min(index, 8) * 70}ms` }}
       className="fx-card relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white shadow-[0_10px_28px_rgb(0_0_0/0.10)] dark:border-neutral-800 dark:bg-neutral-950">
-      <span className="fx-shine" aria-hidden="true" />
       <Link to={`/listing/${listing.id}`} className="pressable block">
         {listing.photos?.[0] && showPhoto ? (
           <img
@@ -72,6 +71,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
         <div className="p-3.5">
           <p className="truncate text-sm font-semibold">{listing.title}</p>
           <p className="mt-1 truncate text-[13px] text-neutral-500">{desc}</p>
+          {[listing.category, listing.condition].filter(Boolean).length ? <p className="mix-spec mt-0.5">{[listing.category, listing.condition, listing.state || country].filter(Boolean).join(" · ")}</p> : null}
           <p key={pop} className={`mt-2.5 font-extrabold text-brown-dark dark:text-brown-soft ${pop ? "fx-pop" : ""}`}>
             {formatMoney(listing.price, currency)}
           </p>

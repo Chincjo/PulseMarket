@@ -1,0 +1,66 @@
+// Money Journey: display-only mapping from real order status.
+// Never moves money, never settles a dispute. Richard + Rio handle
+// disputes outside the app; this only summarises where things stand.
+const at = (order, ...keys) => keys.map((k) => order?.[k]).find(Boolean) || null;
+
+export function moneyJourney(order, role = "buyer") {
+  if (!order) return { mode: "empty", steps: [], current: -1, action: null };
+  const cash = order.payment_method === "cash";
+  const meetup = order.delivery_method === "meetup";
+  const ended = ["cancelled", "refunded"].includes(order.status);
+  const paused = Boolean(order.frozen || order.return_status === "opened");
+
+  let steps, current;
+  if (cash) {
+    steps = [
+      { key: "meet", label: "Meet the seller", note: "Agree a safe public place.", time: at(order, "created_at") },
+      { key: "inspect", label: "Inspect the item", note: "Check it well before you pay.", time: null },
+      { key: "pay", label: "Pay cash face to face", note: "No fee. PulseMarket holds no money.", time: at(order, "delivered_at") },
+    ];
+    current = order.status === "delivered" ? 3 : 0;
+  } else if (meetup) {
+    steps = [
+      { key: "held", label: "Money held", note: "PulseMarket holds it until you confirm.", time: at(order, "held_at", "paid_at") },
+      { key: "meet", label: "Meet and inspect", note: "Scan the seller code, check the item.", time: null },
+      { key: "confirm", label: "Buyer confirms", note: "Only confirm when the item is right.", time: at(order, "delivered_at") },
+      { key: "paid", label: "Seller paid", note: "Held money is released to the seller.", time: at(order, "released_at") },
+    ];
+    current = { reserved: 0, paid: 0, held: 1, shipped: 1, delivered: 3, released: 4 }[order.status] ?? 0;
+  } else {
+    steps = [
+      { key: "held", label: "Money held", note: "PulseMarket holds it until you confirm.", time: at(order, "held_at", "paid_at") },
+      { key: "drop", label: "Seller drops parcel", note: "Seller drops it at the assigned park.", time: at(order, "shipping_proof_at") },
+      { key: "moving", label: "Parcel moving", note: "Follow checkpoint stops on Tracking.", time: at(order, "shipped_at", "shipping_proof_at") },
+      { key: "confirm", label: "Buyer checks & confirms", note: "Inspect first. Do not confirm early.", time: at(order, "delivered_at") },
+      { key: "paid", label: "Seller paid", note: "Held money is released to the seller.", time: at(order, "released_at") },
+    ];
+    current = { reserved: 0, paid: 0, held: 1, shipped: 2, delivered: 4, released: 5 }[order.status] ?? 0;
+  }
+  if (ended) current = -1;
+
+  const who = {
+    reserved: cash ? "Buyer and seller: agree where to meet." : role === "buyer" ? "Next: you pay through the app." : "Next: buyer pays through the app.",
+    paid: "Next: PulseMarket team confirms the transfer arrived.",
+    held: meetup ? "Next: buyer and seller meet and inspect." : role === "seller" ? "Next: you drop the parcel at the assigned park." : "Next: seller drops the parcel at the assigned park.",
+    shipped: "Next: parcel moves. Buyer checks it on arrival.",
+    delivered: cash ? "Done. Cash was settled face to face." : "Next: seller is paid. If the buyer does nothing, held money auto-releases 48 hours after delivery.",
+    released: "Done. Seller has been paid.",
+    cancelled: "This order was cancelled.",
+    refunded: "This order was refunded.",
+  }[order.status] || "Next step will show here.";
+
+  return {
+    mode: cash ? "Cash · face to face" : meetup ? "Held money · meetup" : "Held money · shipping",
+    steps: steps.map((s, i) => ({ ...s, state: ended ? "todo" : i < current ? "done" : i === current ? "current" : "todo" })),
+    current, ended, paused,
+    pauseNote: order.frozen
+      ? "Paused: a dispute is open, so the money stays frozen. Richard and the team review it — summary only here, nothing is settled automatically."
+      : order.return_status === "opened"
+        ? "Paused: a return is open, so release waits until the PulseMarket team resolves it."
+        : null,
+    action: paused ? "Wait for the PulseMarket team. Do not confirm or release anything." : who,
+    autoReleaseNote: !cash && order.status === "delivered" && !paused
+      ? "48-hour auto-release: if the buyer does not report a problem, held money releases to the seller 48 hours after delivery."
+      : null,
+  };
+}

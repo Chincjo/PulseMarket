@@ -616,6 +616,9 @@ export default function ListingDetail() {
         <p className="mt-1 text-sm text-neutral-500">
           {listing.condition} · {listing.category} · {listing.views || 0} views
         </p>
+        <table className="mix-spec-table mt-3"><tbody>
+          {[["Condition",listing.condition],["Category",listing.category],["Location",[listing.state,listingCountry].filter(Boolean).join(", ")],["Views",listing.views||0]].filter(([,v])=>v!==undefined&&v!=="").map(([k,v])=>(<tr key={k}><td>{k}</td><td>{v}</td></tr>))}
+        </tbody></table>
         {listing.status !== "active" || isListingExpired(listing) ? (
           <p className="mt-2 inline-block rounded-full bg-neutral-100 px-3 py-1 text-xs font-bold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
             {isListingExpired(listing) ? "Expired" : listing.status === "sold" ? "Sold" : "Reserved"}

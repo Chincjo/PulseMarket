@@ -28,22 +28,9 @@ import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import RatingForm from "../components/RatingForm";
 import DealRoom from "../components/DealRoom";
+import MoneyJourney from "../components/MoneyJourney";
 import { WeightBreakdown } from "../components/ParcelWeightField";
 
-const HELD_STEPS = ["reserved", "paid", "held", "shipped", "delivered", "released"];
-// Meet-in-person held orders never ship: their status goes held ->
-// delivered directly, so showing a "Shipped" step left the progress
-// sitting on a step that could never happen.
-const MEETUP_STEPS = ["reserved", "paid", "held", "delivered", "released"];
-const STEP_LABELS = {
-  reserved: "Reserved",
-  paid: "Paid — transfer sent",
-  held: "Held by PulseMarket",
-  shipped: "Shipped",
-  delivered: "Delivered",
-  released: "Released to seller",
-};
-const CASH_STEPS = ["reserved", "delivered"];
 
 function copyText(text, done) {
   if (navigator.clipboard?.writeText) {
@@ -369,13 +356,6 @@ export default function OrderDetail() {
     );
   }
 
-  const steps =
-    order.payment_method === "cash"
-      ? CASH_STEPS
-      : order.delivery_method === "meetup"
-        ? MEETUP_STEPS
-        : HELD_STEPS;
-  const stepIndex = steps.indexOf(order.status);
   // Night deep check 2026-12-02: 'disputed' is a dead order status
   // (milestone-32.sql drops it from the CHECK; nothing can put an
   // order there), so it does not belong in the ended-states list.
@@ -515,40 +495,7 @@ export default function OrderDetail() {
         </p>
       )}
 
-      <section>
-        <h2 className="text-lg font-bold">Progress</h2>
-        {ended ? (
-          <p className="mt-2 rounded-xl bg-neutral-100 px-3 py-2 text-sm font-semibold capitalize dark:bg-neutral-900">
-            This order is {order.status}.
-          </p>
-        ) : (
-          <ol className="mt-2 space-y-2">
-            {steps.map((step, i) => (
-              <li key={step} className="flex items-center gap-2 text-sm">
-                <span
-                  className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                    i < stepIndex
-                      ? "bg-brown text-white"
-                      : i === stepIndex
-                        ? "border-2 border-brown text-brown"
-                        : "border border-neutral-300 text-neutral-400 dark:border-neutral-700"
-                  }`}
-                >
-                  {i + 1}
-                </span>
-                <span className={i <= stepIndex ? "font-semibold" : "text-neutral-500"}>
-                  {STEP_LABELS[step]}
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-        {order.payment_method === "cash" && (
-          <p className="mt-2 text-xs text-neutral-500">
-            Cash orders are settled face to face — no money is held by PulseMarket.
-          </p>
-        )}
-      </section>
+      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} />
 
       {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

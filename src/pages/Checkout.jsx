@@ -870,7 +870,6 @@ export default function Checkout() {
           }}
           onPointerLeave={(e) => { e.currentTarget.style.transform = ""; }}
         >
-          <span className="fx-shine" aria-hidden="true" />
           {listing.photos?.[0] ? (
             <img src={listing.photos[0]} alt={listing.title} className="fx-photo mx-auto h-28 w-28 rounded-3xl object-cover" />
           ) : (
@@ -967,7 +966,7 @@ export default function Checkout() {
                 </select>
               </label>
             )}
-            <div className="space-y-2 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
+            <div className="mix-trust space-y-2 p-4">
               <p className="text-sm font-bold">Where should GIG bring it?</p>
               <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them. We use your area to find your nearest GIG park.</p>
               {[["city","City","e.g. Port Harcourt"],["area","Area","e.g. Choba"],["address","Delivery address","House / street / landmark"],["phone","Phone for GIG","e.g. 0803 000 0000"]].map(([k,label,ph]) => (

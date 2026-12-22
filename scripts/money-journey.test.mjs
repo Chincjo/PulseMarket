@@ -1,0 +1,14 @@
+import assert from "node:assert";
+import { moneyJourney } from "../src/lib/moneyJourney.js";
+const ship = (status, extra={}) => moneyJourney({payment_method:"held",delivery_method:"shipping",status,...extra},"buyer");
+assert.equal(ship("reserved").steps.length,5); assert.equal(ship("reserved").current,0);
+assert.equal(ship("held").current,1); assert.equal(ship("shipped").current,2);
+assert.equal(ship("delivered").current,4); assert.match(ship("delivered").autoReleaseNote,/48-hour/);
+assert.equal(ship("released").steps.every(s=>s.state==="done"),true);
+assert.match(ship("held",{frozen:true}).pauseNote,/summary only/);
+assert.match(moneyJourney({payment_method:"held",delivery_method:"shipping",status:"held"},"seller").action,/you drop/);
+const cash=moneyJourney({payment_method:"cash",delivery_method:"meetup",status:"reserved"},"buyer");
+assert.equal(cash.steps.length,3); assert.match(cash.steps[2].note,/No fee/);
+assert.equal(moneyJourney(null).mode,"empty");
+assert.equal(ship("cancelled").ended,true);
+console.log("money-journey tests pass");

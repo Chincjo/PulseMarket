@@ -289,6 +289,12 @@ export default function Home({ user, verification }) {
       </nav>
       </Reveal>
 
+      {(() => { const sellers=[...new Map(listings.filter(l=>l.seller_handle||l.seller_label).map(l=>[(l.seller_handle||l.seller_label),l])).values()].slice(0,10); return sellers.length ? (
+        <section aria-label="Sellers"><h2 className="text-lg font-extrabold">Sellers</h2>
+        <div className="mix-sellers mt-2">{sellers.map(l=>{const name=l.seller_handle?`@${l.seller_handle}`:l.seller_label; return (
+          <button key={name} type="button" className="mix-seller pressable" onClick={()=>navigate(`/search?q=${encodeURIComponent(name)}`)}>
+            <i aria-hidden="true">{name.replace('@','')[0]?.toUpperCase()}</i><span>{name}</span></button>);})}</div></section>) : null; })()}
+
       {!loadingListings && !loadFailed && pulseWindow.length > 0 ? (
         <section aria-label="Pulse Window, fresh today">
           <div className="flex items-baseline justify-between gap-3">
