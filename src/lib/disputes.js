@@ -50,7 +50,7 @@ export const DISPUTE_AGREEMENT = [
   "Receive and check within 48 hours. You must receive the goods and check them within 48 hours of delivery — whether the item is like what you asked for, damaged, or not.",
   "Evidence from both sides. You send videos and pictures showing what is wrong with the parcel. The seller also sends videos and pictures of what they sent. This is for safety, so nobody can lie about the parcel.",
   "A refund means the parcel goes back. If the order is refunded, the same parcel is sent back to the seller.",
-  "Return shipping is split equally. The cost of sending the parcel back is split between you and the seller. If PulseMarket gets a discount from GIG, a small amount is taken off first, then the rest is split equally.",
+  "Return shipping is split equally. The cost of sending the parcel back is split between you and the seller.",
   "The split money goes to a PulseMarket account. You and the seller send your share into an account PulseMarket gives you. PulseMarket then books the return shipment with that money.",
   "If the buyer does not cooperate, the team can act. Within the 48 hours, if the buyer does not cooperate or misbehaves, the team has the right to hold the funds and send part of it to the seller.",
   "The same goes for the seller. The seller must also cooperate well with you and with the team: send their own videos and pictures, answer the team within the 48 hours, and accept the return when it comes back. If the seller does not cooperate or misbehaves, the team can withhold the seller's money and pause the seller's account until the matter is settled.",

@@ -3,11 +3,17 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-brown: #7d5027;
-  --color-brown-dark: #4a2e15;
-  --color-brown-soft: #f5ebe0;
-  --color-brown-mid: #a06a35;
-  --color-ink: #111111;
+  --color-navy: #0B3C6D;
+  --color-navy-dark: #072A4D;
+  --color-navy-soft: #E8EFF7;
+  --color-navy-mid: #FF6B4A;
+  --color-ink: #17233B;
+  --color-brown: #0B3C6D;
+  --color-brown-dark: #072A4D;
+  --color-brown-soft: #E8EFF7;
+  --color-brown-mid: #FF6B4A;
+  --color-coral: #FF6B4A;
+  --color-base: #F4F6F9;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;
 }
@@ -19,12 +25,12 @@ html {
 body {
   overflow-x: clip;
   font-family: var(--font-sans);
-  background: #ffffff;
-  color: #111111;
+  background: #F4F6F9;
+  color: #17233B;
 }
 
 .dark body {
-  background: #000000;
+  background: #0F172A;
   color: #f5f5f5;
 }
 
@@ -35,7 +41,7 @@ html:not(.dark) .bg-neutral-100 {
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.04);
 }
 html:not(.dark) .border-neutral-200 {
-  border-color: #eeeeee;
+  border-color: #D9E0E8;
 }
 
 input,
@@ -81,13 +87,13 @@ html {
   padding-bottom: 0.5rem;
 }
 .app-header.scrolled {
-  background: rgb(255 255 255 / 0.82);
+  background: rgb(244 246 249 / 0.9);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  box-shadow: 0 1px 12px rgb(74 46 21 / 0.10);
+  box-shadow: 0 1px 12px rgb(11 60 109 / 0.10);
 }
 .dark .app-header.scrolled {
-  background: rgb(0 0 0 / 0.82);
+  background: rgb(15 23 42 / 0.9);
 }
 
 /* 3. Press / hover feedback for buttons and listing cards —
@@ -97,7 +103,7 @@ html {
 }
 .pressable:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgb(74 46 21 / 0.18);
+  box-shadow: 0 4px 14px rgb(11 60 109 / 0.18);
 }
 .pressable:active {
   transform: scale(0.97);
@@ -116,11 +122,11 @@ html {
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
-  background: #7d5027;
-  color: #fff;
+  background: #FF6B4A;
+  color: #23120D;
   font-size: 1.25rem;
   line-height: 1;
-  box-shadow: 0 4px 14px rgb(74 46 21 / 0.35);
+  box-shadow: 0 4px 14px rgb(11 60 109 / 0.35);
   opacity: 0;
   transform: translateY(8px);
   pointer-events: none;
@@ -140,25 +146,25 @@ select {
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 select:focus {
-  box-shadow: 0 0 0 3px rgb(125 80 39 / 0.15);
+  box-shadow: 0 0 0 3px rgb(11 60 109 / 0.15);
 }
 
-/* Design polish (Richard, 2026-12-13): visible brown focus ring
-   everywhere (never remove it), eased brown gradient for the one
-   highlighted card, brown-tinted selection. */
+/* Design polish (Richard, 2026-12-13): visible navy focus ring
+   everywhere (never remove it), eased navy gradient for the one
+   highlighted card, navy-tinted selection. */
 :focus-visible {
-  outline: 3px solid rgb(125 80 39 / 0.55);
+  outline: 3px solid rgb(255 107 74 / 0.65);
   outline-offset: 2px;
 }
-.brown-fade {
-  background: linear-gradient(160deg, #f5ebe0 0%, #eeddc8 45%, #e3c9a8 100%);
+.navy-fade {
+  background: linear-gradient(160deg, #E8EFF7 0%, #FFE7DF 45%, #FFD2C4 100%);
 }
-.dark .brown-fade {
-  background: linear-gradient(160deg, #2a1c0e 0%, #3a2812 55%, #4a2e15 100%);
+.dark .navy-fade {
+  background: linear-gradient(160deg, #13263F 0%, #13263F 55%, #072A4D 100%);
 }
 ::selection {
-  background: #e3c9a8;
-  color: #4a2e15;
+  background: #FFD2C4;
+  color: #072A4D;
 }
 
 /* Reduced motion: everything instant, nothing stays hidden. */
@@ -219,23 +225,23 @@ button:disabled{cursor:not-allowed}
 .low-data .fx-card,.low-data .fx-page,.low-data .fx-bubble{animation:none!important}
 .low-data .fx-shine{display:none}
 
-/* Login (Richard, 2026-12-15): white background, warm-brown
+/* Login (Richard, 2026-12-15): white background, navy
    primary, clean premium card, very gentle 3D tilt (max ~2deg,
    rests straight), subtle shine, float-in. Login stays light in
    both themes. Reduced-motion + Low-Data kill motion below. */
-.pm-login-scene{perspective:1600px;color-scheme:light;background:#ffffff}
-.pm-login-input{background:#fff!important;color:#17120e!important;border-color:#e7d8c8!important}
-.pm-login-input::placeholder{color:#a89a8d}
-.pm-login-input:focus{border-color:#7d5027!important;box-shadow:0 0 0 3px rgb(125 80 39/.18)!important;outline:none}
-.pm-login-ghost{background:#fff!important;color:#17120e!important;border-color:#e7d8c8!important}
-.pm-login-ghost:not(:disabled):hover{border-color:#7d5027!important;color:#7d5027!important}
+.pm-login-scene{perspective:1600px;color-scheme:light;background:#F4F6F9}
+.pm-login-input{background:#fff!important;color:#17233B!important;border-color:#D9E0E8!important}
+.pm-login-input::placeholder{color:#667085}
+.pm-login-input:focus{border-color:#0B3C6D!important;box-shadow:0 0 0 3px rgb(11 60 109/.18)!important;outline:none}
+.pm-login-ghost{background:#fff!important;color:#17233B!important;border-color:#D9E0E8!important}
+.pm-login-ghost:not(:disabled):hover{border-color:#0B3C6D!important;color:#0B3C6D!important}
 .pm-login-card{animation:fx-rise .45s both;transform-style:preserve-3d;transition:transform .35s ease,box-shadow .35s ease;will-change:transform}
-.pm-login-card::after{content:"";position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(90deg,transparent,rgb(125 80 39/.08),rgb(255 255 255/.16),transparent);transform:translateX(-150%) skewX(-12deg);animation:fx-shine 1.1s .4s both;pointer-events:none;z-index:2}
+.pm-login-card::after{content:"";position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(90deg,transparent,rgb(11 60 109/.08),rgb(255 255 255/.16),transparent);transform:translateX(-150%) skewX(-12deg);animation:fx-shine 1.1s .4s both;pointer-events:none;z-index:2}
 .pm-login-logo{transform:translateZ(8px)}
 .pm-login-step{animation:fx-slide .34s both}
-.pm-login-captcha{transform:translateZ(6px);box-shadow:inset 0 1px 0 rgb(255 255 255/.65),0 6px 16px rgb(0 0 0/.06),0 3px 10px rgb(125 80 39/.08)}
-.pm-login-btn{background:linear-gradient(135deg,#96683a,#7d5027 55%,#5f3c1d)!important;box-shadow:0 12px 26px rgb(125 80 39/.34),inset 0 1px 0 rgb(255 255 255/.28)!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
-.pm-login-btn:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 16px 32px rgb(125 80 39/.40),inset 0 1px 0 rgb(255 255 255/.30)!important}
+.pm-login-captcha{transform:translateZ(6px);box-shadow:inset 0 1px 0 rgb(255 255 255/.65),0 6px 16px rgb(0 0 0/.06),0 3px 10px rgb(11 60 109/.08)}
+.pm-login-btn{background:linear-gradient(135deg,#FF6B4A,#FF6B4A 55%,#F05232)!important;color:#23120D!important;box-shadow:0 12px 26px rgb(11 60 109/.34),inset 0 1px 0 rgb(255 255 255/.28)!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+.pm-login-btn:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 16px 32px rgb(11 60 109/.40),inset 0 1px 0 rgb(255 255 255/.30)!important}
 .pm-login-btn:not(:disabled):active{transform:translateY(1px) scale(.98)}
 @media (prefers-reduced-motion: reduce){
   .pm-login-card,.pm-login-step{animation:none!important;transform:none!important}

@@ -1730,7 +1730,7 @@ export default function Verify({ onVerified, initialVerification }) {
                 className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
             </span>
             <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>
-            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#5f3c1d]">{sellerIdNote}</span> : null}
+            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#072A4D]">{sellerIdNote}</span> : null}
           </label>
           <label className="block text-sm font-semibold">
             Country
@@ -1814,7 +1814,7 @@ export default function Verify({ onVerified, initialVerification }) {
             </p>
           ) : null}
                     <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+            <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#0B3C6D]" />
             <span>I am 16 or older and I agree to the Terms and Privacy Policy.</span>
           </label>
 <PrimaryButton
@@ -1885,7 +1885,7 @@ export default function Verify({ onVerified, initialVerification }) {
               className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
           </span>
           <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>
-          {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#5f3c1d]">{sellerIdNote}</span> : null}
+          {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#072A4D]">{sellerIdNote}</span> : null}
         </label>
         <label className="block text-sm font-semibold">
           University
@@ -1932,7 +1932,7 @@ export default function Verify({ onVerified, initialVerification }) {
         ) : null}
 
                 <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#0B3C6D]" />
           <span>I am 16 or older and I agree to the Terms and Privacy Policy.</span>
         </label>
 <PrimaryButton
@@ -2002,7 +2002,7 @@ export default function Verify({ onVerified, initialVerification }) {
         </label>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)}
-            className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
+            className="mt-0.5 h-5 w-5 shrink-0 accent-[#0B3C6D]" />
           <span>I am 16 or older and I agree to the{" "}
             <Link to="/terms" className="font-semibold text-brown underline">Terms of Use</Link>{" "}
             and <Link to="/privacy" className="font-semibold text-brown underline">Privacy Policy</Link>.

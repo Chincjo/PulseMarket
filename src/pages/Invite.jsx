@@ -185,7 +185,7 @@ export default function Invite() {
         </p>
       </div>
 
-      <section className="rounded-2xl border border-neutral-200 bg-white p-5 text-center dark:border-neutral-800 dark:bg-black">
+      <section className="rounded-2xl border border-neutral-200 bg-white p-5 text-center dark:border-neutral-800 dark:bg-[#0F172A]">
         <p className="text-sm text-neutral-500">Your invite code</p>
         <p className="mt-2 text-4xl font-bold tracking-widest text-brown">
           {code}
@@ -212,7 +212,7 @@ export default function Invite() {
         </p>
       </section>
 
-      <section className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-black">
+      <section className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#0F172A]">
         <p className="text-sm font-bold">Students who joined with your code</p>
         {countFailed ? (
           <p className="mt-1 text-sm text-neutral-500">

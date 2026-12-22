@@ -15,7 +15,7 @@ import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 
 const LEVELS = ["100 level", "200 level", "300 level", "400 level", "500 level", "600 level", "Postgraduate", "Other"];
 const shell = "pm-login-scene -mx-4 -mt-6 min-h-[calc(100svh-8rem)] bg-white px-4 pb-20 pt-8 text-neutral-950 sm:pt-12";
-const card = "pm-login-card relative mx-auto w-full max-w-md space-y-5 overflow-hidden rounded-[28px] border border-[#eadbc9] bg-white p-5 text-neutral-950 shadow-[0_18px_42px_rgb(125_80_39/0.16),0_4px_14px_rgb(0_0_0/0.06)] sm:p-6";
+const card = "pm-login-card relative mx-auto w-full max-w-md space-y-5 overflow-hidden rounded-[28px] border border-[#D9E0E8] bg-white p-5 text-neutral-950 shadow-[0_18px_42px_rgb(255_107_74/0.16),0_4px_14px_rgb(0_0_0/0.06)] sm:p-6";
 const inp = `${inputCls} pm-login-input mt-1 min-h-12 rounded-2xl text-base`;
 const icon = (d) => (
   <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
@@ -39,7 +39,7 @@ function BonusCards({ status }) {
       <div className="grid grid-cols-2 gap-2 text-left">
         {[["M12 3v18M7 7c0-2 10-2 10 0s-10 3-10 6 10 4 10 2", "No service fee", "Pick grace days within 24 hours after verification."],
           ["M5 19 19 5M9 5h10v10", "Free 7-day boost", "Boost your first listing free."]].map(([d, t, b]) => (
-          <div key={t} className="rounded-2xl border border-[#eadbc9] bg-[#fff7ee] p-3 text-[#5f3c1d]">
+          <div key={t} className="rounded-2xl border border-[#D9E0E8] bg-[#FFF1EC] p-3 text-[#072A4D]">
             {icon(d)}<p className="mt-1 text-sm font-black">{t}</p><p className="text-xs leading-5">{b}</p>
           </div>
         ))}
@@ -232,30 +232,30 @@ export default function SignUp() {
   return (
     <div className={shell}><div className={card} {...tilt}>
       <div className="text-center">
-        <div aria-hidden="true" className="pm-login-logo mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#96683a] to-[#7d5027] text-2xl font-black text-white ring-2 ring-[#eadbc9]">P</div>
+        <div aria-hidden="true" className="pm-login-logo mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#FF6B4A] to-[#0B3C6D] text-2xl font-black text-white ring-2 ring-[#D9E0E8]">P</div>
         <h1 className="mt-3 text-3xl font-black tracking-tight">{titles[page - 1]}</h1>
         <p className="mt-1 text-sm font-semibold text-neutral-500">{subs[page - 1]}</p>
-        <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#f0e4d7]"><div className="h-full rounded-full bg-[#7d5027] transition-all" style={{ width: `${page * 33.333}%` }} /></div>
+        <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#D9E0E8]"><div className="h-full rounded-full bg-[#0B3C6D] transition-all" style={{ width: `${page * 33.333}%` }} /></div>
       </div>
       <form onSubmit={(e) => { if (page < 3) { e.preventDefault(); next(); } else submit(e); }} className="space-y-3">
         {page === 1 && <>
           {field("Full name", <input value={f.fullName} onChange={set("fullName")} maxLength={100} autoComplete="name" placeholder="e.g. Obinna Richard" className={inp} />)}
           {field("Email", <input value={f.email} onChange={set("email")} type="email" autoComplete="email" placeholder="you@example.com" className={inp} />)}
           {field("Seller ID", <>
-            <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 focus-within:border-[#7d5027]">
+            <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 focus-within:border-[#0B3C6D]">
               <span className="font-bold text-neutral-500">@</span>
               <input value={f.sellerId} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
                 onChange={(e) => { setF((p) => ({ ...p, sellerId: normalizeSellerHandle(e.target.value) })); setSellerIdNote(""); setSellerIdTaken(""); setSellerIdChecked(""); }}
                 className="min-h-12 w-full bg-transparent px-1 text-base outline-none" />
               <button type="button" disabled={sellerIdBusy || !f.sellerId} onClick={checkSellerId}
-                className="min-h-11 shrink-0 px-2 text-sm font-bold text-[#7d5027] disabled:opacity-40">{sellerIdBusy ? "Checking…" : "Check"}</button>
+                className="min-h-11 shrink-0 px-2 text-sm font-bold text-[#0B3C6D] disabled:opacity-40">{sellerIdBusy ? "Checking…" : "Check"}</button>
             </span>
             <span className="mt-1 block text-xs font-semibold leading-5 text-neutral-500">Choose your public shop ID, like @richardshop. Same ID in PulseHub. It stays pending and becomes active only after verification approval.</span>
-            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold leading-5 text-[#5f3c1d]">{sellerIdNote}</span> : null}
+            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold leading-5 text-[#072A4D]">{sellerIdNote}</span> : null}
           </>)}
           {field("Password", <span className="relative block">
             <input value={f.password} onChange={set("password")} type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="Create password" className={`${inp} pr-16`} />
-            <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 px-2 text-sm font-bold text-[#7d5027]">{showPw ? "Hide" : "Show"}</button></span>)}
+            <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 px-2 text-sm font-bold text-[#0B3C6D]">{showPw ? "Hide" : "Show"}</button></span>)}
           {field("Confirm password", <input value={f.confirm} onChange={set("confirm")} type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="Repeat your password" className={inp} />)}
           <p className="text-center text-xs font-semibold text-neutral-500">Bonus after verification: no-service-fee grace + free boost</p>
         </>}
@@ -277,8 +277,8 @@ export default function SignUp() {
         {page === 3 && <>
           <BonusCards status="pending" />
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#7d5027]" />
-            <span>I am 16 or older and I agree to the <Link to="/terms" className="font-bold text-[#7d5027] underline">Terms</Link> and <Link to="/privacy" className="font-bold text-[#7d5027] underline">Privacy Policy</Link>.</span>
+            <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#0B3C6D]" />
+            <span>I am 16 or older and I agree to the <Link to="/terms" className="font-bold text-[#0B3C6D] underline">Terms</Link> and <Link to="/privacy" className="font-bold text-[#0B3C6D] underline">Privacy Policy</Link>.</span>
           </label>
           <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
           <p className="text-center text-xs font-semibold text-neutral-500">Next: verify student ID/selfie. Team approves, bonus unlocks.</p>
@@ -293,7 +293,7 @@ export default function SignUp() {
       </form>
       {page === 3 && <><GhostButton className="pm-login-ghost min-h-12 w-full" onClick={google} disabled={busy}>Continue with Google</GhostButton>
       <p className="text-center text-xs font-semibold text-neutral-500">Use the same email you typed ({f.email || "page 1"}) for Google, so your student details and bonus stay attached.</p></>}
-      <p className="text-center text-sm text-neutral-500">Already have an account? <Link to="/signin" className="font-bold text-[#7d5027] underline">Sign in</Link></p>
+      <p className="text-center text-sm text-neutral-500">Already have an account? <Link to="/signin" className="font-bold text-[#0B3C6D] underline">Sign in</Link></p>
     </div></div>
   );
 }

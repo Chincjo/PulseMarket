@@ -28,6 +28,7 @@ import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import RatingForm from "../components/RatingForm";
 import DealRoom from "../components/DealRoom";
+import { WeightBreakdown } from "../components/ParcelWeightField";
 
 const HELD_STEPS = ["reserved", "paid", "held", "shipped", "delivered", "released"];
 // Meet-in-person held orders never ship: their status goes held ->
@@ -410,6 +411,7 @@ export default function OrderDetail() {
         <p className="text-sm text-neutral-500">
           Seller: {displaySellerLabel(listing?.seller_label)} · {listing?.state || ""}
         </p>
+        {order.delivery_method==="shipping"&&listing?<WeightBreakdown listing={listing} className="mt-1 text-sm text-neutral-500"/>:null}
         <p className="text-sm text-neutral-500">
           {isBuyer ? "You are the buyer." : isSeller ? "You are the seller." : isOwner ? "You are the PulseMarket team." : ""}
         </p>

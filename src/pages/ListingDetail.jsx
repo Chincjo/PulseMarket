@@ -4,7 +4,8 @@
 // chat, once it opens.
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { SHIPPING_ZONES, ngnRateFor, universityState } from "../lib/data";
+import { ngnRateFor, universityState } from "../lib/data";
+import { gigCarrierRateNgn, validParcelWeightKg } from "../lib/gigRates";
 import { feeBreakdown, formatMoney, serviceFeeLabel } from "../lib/fees";
 import {
   BOOST_TIERS,
@@ -26,6 +27,7 @@ import {
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { BoostedBadge } from "../components/ListingCard";
 import ListingEditForm from "../components/ListingEditForm";
+import { WeightBreakdown } from "../components/ParcelWeightField";
 import SwapPanel from "../components/SwapPanel.jsx";
 import { fetchParticipantsVerified, startConversation } from "../lib/chat";
 import { fetchSellerRating } from "../lib/ratings";
@@ -552,20 +554,11 @@ export default function ListingDetail() {
   // estimates — convert them into the listing's currency (same
   // static rate the fee breakdown uses); the "Far state" range
   // converts both ends.
-  const shippingEstimate = SHIPPING_ZONES.map((z) => {
-    // Morning deep check 2026-12-14: include the 5% handling
-    // checkout charges, so the estimate never understates it.
-    const fmt = (n) =>
-      formatMoney(Math.max(1, Math.round((n + Math.round(n * 0.05)) / ngnRateFor(listingCurrency))), listingCurrency);
-    if (typeof z.fee === "number") return `${z.label} ${fmt(z.fee)}`;
-    const [lo, hi] = String(z.fee)
-      .split("–")
-      .map((s) => Number(s.replace(/[^0-9]/g, "")));
-    if (Number.isFinite(lo) && Number.isFinite(hi)) {
-      return `${z.label} ${fmt(lo)}–${fmt(hi)}`;
-    }
-    return `${z.label} ${z.fee}`;
-  }).join(" · ");
+  const parcelWeight = validParcelWeightKg(listing.parcel_weight_kg);
+  const shippingEstimate = parcelWeight && parcelWeight <= 50
+    ? (() => { const totals = [1, 2, 3, 4].map((z) => { const c = Math.max(1, Math.round(gigCarrierRateNgn(z, parcelWeight) / ngnRateFor(listingCurrency))); return c + Math.round(c * 0.05); });
+        return `${formatMoney(Math.min(...totals), listingCurrency)}–${formatMoney(Math.max(...totals), listingCurrency)} depending on distance`; })()
+    : null;
   const listingCountry = listing.country || "Nigeria";
   const cash = feeBreakdown(listing.price, "cash", listingCurrency);
   // (M56) pages L2: the held box used to read the VIEWER's grace —
@@ -690,11 +683,14 @@ export default function ListingDetail() {
               : `within ${listing.state} only`}
           </p>
         ) : null}
+        {ships ? <WeightBreakdown listing={listing} className="mt-2 text-neutral-500"/> : null}
         {ships ? (
           <p className="mt-2 text-neutral-500">
-            Rough shipping estimate (including 5% handling): {shippingEstimate}. The real price
-            depends on weight and distance — the team confirms the exact
-            shipping before you pay.
+            {shippingEstimate
+              ? <>Shipping for this {parcelWeight}kg total parcel (includes handling): {shippingEstimate}. Exact shipping is shown at checkout.</>
+              : parcelWeight
+                ? <>This parcel is over 50kg — the team confirms shipping before any money is held.</>
+                : <>The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced until they edit the listing and add it.</>}
           </p>
         ) : null}
       </div>
@@ -731,7 +727,7 @@ export default function ListingDetail() {
         <p className="mt-1 text-neutral-500">
           The seller keeps the full {formatMoney(listing.price, listingCurrency)}. Held money
           releases after the buyer confirms the item, or automatically 48 hours after
-          delivery (shipping may advance half the carrier cost after proof). If the buyer is in their free
+          delivery. If the buyer is in their free
           days, the service fee is waived at checkout and the held total is lower.
         </p>
         </div>

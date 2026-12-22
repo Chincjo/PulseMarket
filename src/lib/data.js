@@ -72,14 +72,14 @@ export const SAFE_MEETUP_SPOTS = [
   "Hostel common area (daytime)",
 ];
 
-// Shipping zone estimates (from the PulseMarket plan). ROUGH ONLY —
-// the real GIG price is far higher (2kg PH → Lagos quoted
-// ₦7,435.50), so the listing page labels these a rough estimate
-// and the team confirms the exact fee before the buyer pays.
+// GIG Basic carrier rates, lightest parcel (0–2kg, VAT included).
+// Real checkout price depends on parcel weight + station zone
+// (src/lib/gigRates.js); +5% handling on top, shown openly.
 export const SHIPPING_ZONES = [
-  { label: "Same state", fee: 1500 },
-  { label: "Neighbouring state", fee: 2500 },
-  { label: "Far state", fee: "3,500–4,500" },
+  { label: "Shipping (0–2kg)", fee: 4959 },
+  { label: "Shipping (0–2kg)", fee: 5803 },
+  { label: "Shipping (0–2kg)", fee: 6436 },
+  { label: "Shipping (0–2kg)", fee: 7596 },
 ];
 
 // Milestone 25 — every country, its currency and a STATIC reference

@@ -47,7 +47,7 @@ function Group({ title, children }) {
       <h2 className="mb-2 px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-500">
         {title}
       </h2>
-      <div className="overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#161616]">
+      <div className="overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#13263F]">
         {children}
       </div>
     </section>
@@ -148,7 +148,7 @@ export default function Profile({ user, verification }) {
         <p className="mt-3 break-all text-lg font-bold">{user?.email || "Guest"}</p>
         {detail ? <p className="mt-0.5 text-sm text-neutral-500">{detail}</p> : null}
         <p className="mt-2.5">
-          <span className="inline-block rounded-full border border-brown bg-brown-soft px-3.5 py-1 text-[13px] font-semibold text-brown-dark dark:bg-[#2a1c0e] dark:text-[#e8b07d]">
+          <span className="inline-block rounded-full border border-brown bg-brown-soft px-3.5 py-1 text-[13px] font-semibold text-brown-dark dark:bg-[#13263F] dark:text-[#FFB59F]">
             {approved
               ? `✓ ${verification?.accountType === "ordinary" ? "Verified seller" : "Verified student"}`
               : verification
@@ -159,7 +159,7 @@ export default function Profile({ user, verification }) {
         {!approved ? (
           <Link
             to="/verify"
-            className="pressable mt-4 flex min-h-12 items-center justify-center rounded-[14px] bg-brown px-5 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)]"
+            className="pressable mt-4 flex min-h-12 items-center justify-center rounded-[14px] bg-brown px-5 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(11_60_109/0.25)]"
           >
             Get verified
           </Link>
@@ -172,7 +172,7 @@ export default function Profile({ user, verification }) {
             Pick one public ID like <b>@richardshop</b>. Buyers can search it, and you use the same ID in PulseHub. No phone or email inside it.
           </p>
           {savedSellerId ? <p className="text-sm font-bold text-brown">Your Seller ID: @{savedSellerId}</p> : null}
-          <div className="flex items-center rounded-[14px] border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-black">
+          <div className="flex items-center rounded-[14px] border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-[#0F172A]">
             <span className="font-bold text-neutral-500">@</span>
             <input value={sellerId} maxLength={24} autoCapitalize="none" autoCorrect="off"
               onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
@@ -228,7 +228,7 @@ export default function Profile({ user, verification }) {
             type="button"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="flex min-h-14 w-full items-center rounded-[18px] border border-neutral-200 bg-neutral-50 px-[18px] text-[15px] font-semibold text-red-600 disabled:opacity-50 dark:border-neutral-800 dark:bg-[#161616] dark:text-red-400"
+            className="flex min-h-14 w-full items-center rounded-[18px] border border-neutral-200 bg-neutral-50 px-[18px] text-[15px] font-semibold text-red-600 disabled:opacity-50 dark:border-neutral-800 dark:bg-[#13263F] dark:text-red-400"
           >
             {signingOut ? "Signing out…" : "Sign out"}
           </button>

@@ -385,7 +385,7 @@ export default function Notifications() {
             return (
               <div
                 key={order.id}
-                className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
+                className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-[#0F172A]"
               >
                 <p className="text-sm font-bold">
                   Order {order.code} —{" "}
@@ -410,7 +410,7 @@ export default function Notifications() {
           {frozenOrders.map((order) => (
             <div
               key={`frozen-${order.id}`}
-              className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
+              className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-[#0F172A]"
             >
               <p className="text-sm font-bold">Dispute open — order {order.code}</p>
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
@@ -429,7 +429,7 @@ export default function Notifications() {
           {openReturns.map((order) => (
             <div
               key={`return-${order.id}`}
-              className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
+              className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-[#0F172A]"
             >
               <p className="text-sm font-bold">Return open — order {order.code}</p>
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
@@ -456,7 +456,7 @@ export default function Notifications() {
             return (
               <div
                 key={`boost-${listing.id}`}
-                className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-black"
+                className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-[#0F172A]"
               >
                 <p className="text-sm font-bold">Boost ending soon — {listing.title}</p>
                 <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
@@ -497,7 +497,7 @@ export default function Notifications() {
               <button
                 type="button"
                 onClick={() => openItem(item)}
-                className="flex w-full items-start gap-3 rounded-2xl border border-neutral-200 bg-white p-4 text-left dark:border-neutral-800 dark:bg-black"
+                className="flex w-full items-start gap-3 rounded-2xl border border-neutral-200 bg-white p-4 text-left dark:border-neutral-800 dark:bg-[#0F172A]"
               >
                 <span
                   aria-hidden="true"

@@ -131,7 +131,7 @@ export default function Plans() {
       <div className="space-y-3">
         {PLANS.map((plan) => (
           <div key={plan.months}
-            className={`flex items-center gap-3 rounded-2xl border p-4 ${plan.months === 6 ? "brown-fade border-brown shadow-[0_6px_20px_rgb(74_46_21/0.22)] dark:text-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
+            className={`flex items-center gap-3 rounded-2xl border p-4 ${plan.months === 6 ? "brown-fade border-brown shadow-[0_6px_20px_rgb(11_60_109/0.22)] dark:text-neutral-100" : "border-neutral-200 dark:border-neutral-800"}`}>
             <div className="flex-1">
               <p className="font-bold">
                 {plan.label} — {formatMoney(plan.amount, "NGN")}

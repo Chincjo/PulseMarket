@@ -1,5 +1,5 @@
 // Milestone 6 — Payments in MANUAL-ESCROW MODE.
-import { ngnRateFor } from "./data";
+import { gigQuote } from "./gigRates";
 //
 // There is no payment provider wired into the app. PulseMarket holds the
 // buyer's money itself: the buyer transfers to PulseMarket's bank account,
@@ -83,156 +83,18 @@ export function bankDetailsFor(currency) {
 }
 
 // ---------------------------------------------------------------------------
-// Shipping zones (estimates). Same state ₦1,500, neighbouring state
-// ₦2,500, far state ₦3,500 (the low end of the "₦3,500–4,500" range in
-// SHIPPING_ZONES, labelled an estimate at checkout). The exact shipping
-// fee is confirmed by the team when the parcel is booked.
+// Shipping: real GIG Basic tariff by parcel weight + station zone
+// (src/lib/gigRates.js, server twin SQL88 pm_gig_rate). Unknown
+// zone pair / unmapped state / >50kg / international = fee 0,
+// teamConfirmed: the team sets the exact carrier fee before money
+// is held. Missing parcel weight (old listing) = blocked: shipping
+// checkout cannot proceed until the seller adds the weight — the
+// fee is never guessed.
 // ---------------------------------------------------------------------------
-
-// Neighbouring states — the full Nigerian map: all 36 states plus
-// the FCT ("FCT - Abuja", the exact string in NIGERIAN_STATES).
-// Morning deep check 2026-12-04: only the 17 university states were
-// mapped, so any lane touching an unlisted state (Benue, Ebonyi,
-// Akwa Ibom, Taraba, Cross River's real neighbours and the rest)
-// priced as "far" ₦3,500 instead of neighbouring ₦2,500 — up to
-// ₦1,000 overcharged, and checkout to all 36 states + FCT has been
-// possible since the night of 2026-12-03, so real buyers hit it.
-// The list is symmetric (every pair appears in both states' lists)
-// and matches the database copy in pm_shipping_fee (milestone-36
-// carries the same list) — the app and the server must agree on the
-// fee. Two old entries were wrong and are removed: Oyo–Ondo and
-// Osun–Edo share no border; Cross River was listed with no
-// neighbours at all. States outside this list are treated as far.
-// (Real Nigerian geography; the FCT key is "FCT - Abuja".)
-const NEIGHBOURING_STATES = {
-  Abia: ["Anambra", "Imo", "Rivers", "Akwa Ibom", "Ebonyi", "Cross River", "Enugu"],
-  Adamawa: ["Taraba", "Gombe", "Borno"],
-  "Akwa Ibom": ["Abia", "Cross River", "Rivers"],
-  Anambra: ["Enugu", "Imo", "Abia", "Delta", "Kogi", "Edo"],
-  Bauchi: ["Kano", "Jigawa", "Yobe", "Gombe", "Taraba", "Plateau", "Kaduna"],
-  Bayelsa: ["Rivers", "Delta"],
-  Benue: ["Nasarawa", "Taraba", "Cross River", "Ebonyi", "Enugu", "Kogi"],
-  Borno: ["Yobe", "Gombe", "Adamawa"],
-  "Cross River": ["Benue", "Ebonyi", "Abia", "Akwa Ibom"],
-  Delta: ["Edo", "Ondo", "Anambra", "Imo", "Rivers", "Bayelsa"],
-  Ebonyi: ["Enugu", "Abia", "Cross River", "Benue"],
-  Edo: ["Delta", "Ondo", "Kogi", "Anambra"],
-  Ekiti: ["Ondo", "Osun", "Kwara", "Kogi"],
-  Enugu: ["Anambra", "Ebonyi", "Benue", "Kogi", "Abia"],
-  "FCT - Abuja": ["Niger", "Kaduna", "Nasarawa", "Kogi"],
-  Gombe: ["Bauchi", "Yobe", "Borno", "Adamawa", "Taraba"],
-  Imo: ["Anambra", "Rivers", "Abia", "Delta"],
-  Jigawa: ["Kano", "Bauchi", "Yobe", "Katsina"],
-  Kaduna: ["Niger", "Katsina", "Kano", "Plateau", "Nasarawa", "FCT - Abuja", "Zamfara", "Bauchi"],
-  Kano: ["Kaduna", "Katsina", "Jigawa", "Bauchi", "Plateau"],
-  Katsina: ["Kaduna", "Kano", "Jigawa", "Zamfara"],
-  Kebbi: ["Sokoto", "Zamfara", "Niger"],
-  Kogi: ["Niger", "Kwara", "Ekiti", "Ondo", "Edo", "Anambra", "Enugu", "Benue", "Nasarawa", "FCT - Abuja"],
-  Kwara: ["Niger", "Kogi", "Ekiti", "Osun", "Oyo"],
-  Lagos: ["Ogun"],
-  Nasarawa: ["Kaduna", "Plateau", "Taraba", "Benue", "Kogi", "FCT - Abuja", "Niger"],
-  Niger: ["Kwara", "Kogi", "FCT - Abuja", "Kaduna", "Zamfara", "Kebbi", "Nasarawa", "Plateau"],
-  Ogun: ["Lagos", "Oyo", "Osun", "Ondo"],
-  Ondo: ["Edo", "Delta", "Ogun", "Osun", "Ekiti", "Kogi"],
-  Osun: ["Oyo", "Kwara", "Ekiti", "Ondo", "Ogun"],
-  Oyo: ["Kwara", "Osun", "Ogun"],
-  Plateau: ["Kaduna", "Kano", "Bauchi", "Taraba", "Nasarawa", "Niger"],
-  Rivers: ["Imo", "Abia", "Akwa Ibom", "Delta", "Bayelsa"],
-  Sokoto: ["Zamfara", "Kebbi"],
-  Taraba: ["Adamawa", "Gombe", "Bauchi", "Plateau", "Nasarawa", "Benue"],
-  Yobe: ["Bauchi", "Gombe", "Borno", "Jigawa"],
-  Zamfara: ["Sokoto", "Katsina", "Kaduna", "Niger", "Kebbi"],
-};
-
-// Milestone 26 (H3) — shipping is priced in the ORDER's currency,
-// exactly matching the database's 5-arg pm_shipping_fee
-// (milestone-26 §3a). International (ship-to country differs from
-// the seller's) is 0: the team confirms the real price. Domestic
-// shipping in ANY country is the NGN zone fee converted into the
-// order currency — greatest(1, round(ngnFee / rate)). The old code
-// returned 0 for every non-Nigeria domestic shipment (so the
-// database refused the order) and charged the raw NGN number as
-// foreign currency on Nigeria shipments (a $3,500 shipping fee on a
-// USD order). The zone itself still comes from the Nigeria state
-// map: outside Nigeria there is no neighbour data, so a
-// different-state domestic shipment prices as "far".
-export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", sellerCountry = "Nigeria", currency = "NGN") {
-  // Night deep check 2026-11-29: an UNKNOWN buyer country (an
-  // explicit "" — e.g. the verification read failed at checkout)
-  // used to fall through to "Nigeria" and price a domestic zone.
-  // Unknown is treated like international: the team confirms the
-  // fee, instead of charging a Nigerian fee to a buyer who may be
-  // anywhere. Callers that pass nothing still get "Nigeria" via
-  // the default above.
-  if (buyerCountry === "") {
-    return {
-      key: "international",
-      label: "International",
-      fee: 0,
-      isEstimate: true,
-      teamConfirmed: true,
-    };
-  }
-  // Morning deep check 2026-12-14: normalise like the server
-  // (M71) — "nigeria" vs "Nigeria" priced international ₦0 in the
-  // app while the server derived the domestic fee and refused.
-  const normCountry = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const buyerC = normCountry(buyerCountry) || "nigeria";
-  const sellerC = normCountry(sellerCountry) || "nigeria";
-  if (buyerC !== sellerC) {
-    return {
-      key: "international",
-      label: "International",
-      fee: 0,
-      isEstimate: true,
-      teamConfirmed: true,
-    };
-  }
-  let ngnFee;
-  let key;
-  let label;
-  let isEstimate;
-  // Night deep check 2026-12-04: states are free text outside the
-  // Nigerian list — the seller's region is typed at Sell time and
-  // the buyer types the ship-to state at checkout — so "Greater
-  // Accra" vs "greater accra" (or a trailing space) used to price
-  // as "far" instead of same-state, and "ogun" vs "Ogun" missed
-  // the neighbour list entirely. Compare trimmed and lowercased on
-  // both sides, and find the seller's map key the same way (the
-  // map keys are exact-case Nigerian names). The database copy in
-  // pm_shipping_fee (milestone-37 §2) normalises the same way, so
-  // the app and the server still agree on the fee.
-  const normState = (s) => String(s || "").trim().toLowerCase();
-  if (!normState(buyerState) || !normState(sellerState) || normState(buyerState) === normState(sellerState)) {
-    ngnFee = 1500;
-    key = "same";
-    label = "Same state";
-    isEstimate = false;
-  } else {
-    const sellerKey = Object.keys(NEIGHBOURING_STATES).find(
-      (k) => k.toLowerCase() === normState(sellerState)
-    );
-    const neighbours = (sellerKey ? NEIGHBOURING_STATES[sellerKey] : []).map((n) => n.toLowerCase());
-    if (neighbours.includes(normState(buyerState))) {
-      ngnFee = 2500;
-      key = "neighbouring";
-      label = "Neighbouring state";
-      isEstimate = false;
-    } else {
-      ngnFee = 3500;
-      key = "far";
-      label = "Far state";
-      isEstimate = true;
-    }
-  }
-  // Convert the NGN zone fee into the order currency. NGN orders are
-  // unchanged (rate 1). The fee charged is this converted number —
-  // the database enforces exactly it — so the estimate flag stays
-  // the zone's own (only "far" is an estimate, as before).
-  const fee = Math.max(1, Math.round(ngnFee / ngnRateFor(currency || "NGN")));
-  return { key, label, fee, isEstimate, teamConfirmed: false };
+export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", sellerCountry = "Nigeria", currency = "NGN", weightKg = null) {
+  return gigQuote({ sellerState, buyerState, weightKg, sellerCountry, buyerCountry, currency });
 }
 
-export function shippingFeeForStates(buyerState, sellerState) {
-  return shippingZone(buyerState, sellerState).fee;
+export function shippingFeeForStates(buyerState, sellerState, weightKg = null) {
+  return shippingZone(buyerState, sellerState, "Nigeria", "Nigeria", "NGN", weightKg).fee;
 }

@@ -266,7 +266,7 @@ export default function Home({ user, verification }) {
           maxLength={200}
           placeholder="Search PulseMarket"
           aria-label="Search PulseMarket"
-          className="min-h-12 w-full rounded-full border border-neutral-200 bg-neutral-50 px-5 py-3 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-800 dark:bg-neutral-950 sm:text-sm"
+          className="min-h-12 w-full rounded-full border border-neutral-200 bg-neutral-50 px-5 py-3 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(255_107_74/0.18)] dark:border-neutral-800 dark:bg-neutral-950 sm:text-sm"
         />
       </form>
       </Reveal>
@@ -337,7 +337,7 @@ export default function Home({ user, verification }) {
               <PrimaryButton onClick={() => { setLoadFailed(false); setLoadingListings(true); setRetryTick((t) => t + 1); }}>Try again</PrimaryButton>
             </div>
           ) : tab === "near" && !verified ? (
-            <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#2a1c0e]">
+            <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#13263F]">
               <p className="font-bold">Get verified to see listings near you</p>
               <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300">Verification shows your area, then nearby items appear here.</p>
               <Link to="/verify" className="mt-4 inline-block"><PrimaryButton>Get verified</PrimaryButton></Link>

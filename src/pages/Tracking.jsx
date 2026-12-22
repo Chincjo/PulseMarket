@@ -22,6 +22,8 @@ import { OWNER_EMAIL, isOwnerEmail } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import { fetchEvidenceForOrderChecked, useSignedEvidenceUrls } from "../lib/evidence";
+import { GigBuyerPanel, GigSellerPanel } from "../components/GigDropoffPanel";
+import { WeightBreakdown } from "../components/ParcelWeightField";
 import {
   CHECKPOINT_LABELS,
   CHECKPOINT_STATUSES,
@@ -330,7 +332,7 @@ export default function Tracking() {
   const ACTION_NOTICES = {
     pin: "Delivery confirmed — the money usually releases to the seller within 48 hours unless a return is opened first.",
     proof: "Shipping proof submitted.",
-    advance: "Shipping advance released — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) is in your available balance.",
+    advance: "Shipping advance released to your available balance.",
     checkpoint: "Stop added.",
     rider: "Rider details saved.",
     return: "Return opened — the PulseMarket team will review it.",
@@ -588,6 +590,7 @@ export default function Tracking() {
             ? ` · Shipping to ${order.ship_to_state || "—"} · Sent with ${order.courier || "transport to be agreed"}${order.transport_ref ? ` · Plate / flight: ${order.transport_ref}` : ""}`
             : " · Meet in person"}
         </p>
+        {order.delivery_method==="shipping"&&listing?<WeightBreakdown listing={listing} className="mt-1 text-sm text-neutral-500"/>:null}
       </div>
 
       {/* Night deep check 2026-12-09: a frozen order used to show a
@@ -928,8 +931,8 @@ export default function Tracking() {
                 <p className="text-xs text-neutral-500">
                   {timeAgo(c.created_at)} ·{" "}
                   {c.source === "team" ? "Team update"
-                    : c.source === "carrier" ? "Carrier update"
-                    : "Seller-reported update — not carrier-confirmed"}
+                    : c.source === "carrier" ? "Delivery update"
+                    : "Seller update"}
                 </p>
                 {c.note && <p className="mt-1 text-sm">{c.note}</p>}
                 {c.photo && (safePhotoHref(signedPhotoUrls.get(c.photo), c.photo) ? (
@@ -943,6 +946,8 @@ export default function Tracking() {
         )}
       </section>
 
+      {isBuyer && <GigBuyerPanel order={order} />}
+      {isSeller && <GigSellerPanel order={order} />}
       {/* ---- Seller: shipping proof (Waybill Snap) ---- */}
       {isSeller && order.delivery_method === "shipping" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
@@ -1094,10 +1099,10 @@ export default function Tracking() {
                 {order.shipping_advance_released
                   ? "The 50% shipping advance was released to your available balance."
                   : order.shipping_proof_approved_at
-                    ? "Your proof was approved — tap Retry shipping advance below to release the 50% carrier advance."
+                    ? "Your proof was approved — tap Retry shipping advance below."
                     : order.waybill_number && order.receipt_photo
                     ? "Your proof is waiting for the PulseMarket team to check it — the 50% advance releases after they approve it."
-                    : "No shipping advance was released for this proof — the carrier shipping cost is released when the buyer confirms delivery (the 5% handling stays with PulseMarket)."}
+                    : "No shipping advance was released for this proof — shipping is settled when the buyer confirms delivery."}
               </p>
               {["shipped", "delivered"].includes(order.status) &&
                 !order.shipping_advance_released &&
@@ -1370,7 +1375,7 @@ export default function Tracking() {
                       `Resolve order ${order.code} as buyer fault? The buyer gets the item price only (${formatMoney(
                         order.item_price,
                         order.currency
-                      )}). The partial release only reduces the refund once it and the shipping advance together are more than the shipping fee — otherwise the buyer still gets the full item price. The seller keeps the shipping advance and the rest of the shipping fee, and the buyer pays the return shipping. Only the service fee and the 5% shipping handling stay with PulseMarket. This cannot be undone.`
+                      )}). The partial release only reduces the refund once it and the shipping advance together are more than the shipping fee — otherwise the buyer still gets the full item price. The seller keeps the shipping advance and the rest of the shipping fee, and the buyer pays the return shipping. Fees already shown at checkout stay with PulseMarket. This cannot be undone.`
                     )
                   ) {
                     return;

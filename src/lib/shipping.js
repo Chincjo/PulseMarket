@@ -547,7 +547,7 @@ export async function submitShippingProof(
   // A bus-park style proof (driver phone only, no receipt) and a
   // missing receipt photo earn no advance — the order still ships.
   const proofComplete = Boolean(waybill) && Boolean(receiptUrl);
-  const advanceAmount = Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2);
+  const advanceAmount = order.gig_direct_pay ? 0 : Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2); // M88 GIG: carrier pot stays PulseMarket
 
   // STEP 1 — save the proof and ship the order FIRST. The database
   // (supabase/milestone-15.sql) only pays a shipping advance once
@@ -690,7 +690,7 @@ export async function submitShippingProof(
           },
         ]);
         advanceReleased = true;
-        reason = `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+        reason = `Proof complete — shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
       } catch (err) {
         if (err?.code === "23505") {
           // Another device paid the advance a moment ago — but a
@@ -712,7 +712,7 @@ export async function submitShippingProof(
           }
           if (!advancePending && rechecked) {
             advanceReleased = true;
-            reason = `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
+            reason = `Proof complete — shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`;
           } else if (!advancePending) {
             advancePending = true;
             reason =
@@ -730,8 +730,9 @@ export async function submitShippingProof(
       ? "Proof recorded and the order is now shipped — but this proof has only a driver phone and no receipt photo, so no shipping advance was released. The full shipping fee is released when the buyer confirms delivery."
       : "Proof recorded and the order is now shipped — but there is no receipt photo, so no shipping advance was released. The full shipping fee is released when the buyer confirms delivery.";
   } else {
-    reason =
-      "Proof recorded and the order is now shipped. The shipping fee is released when the buyer confirms delivery.";
+    reason = order.gig_direct_pay
+      ? "Proof recorded and the order is now shipped. PulseMarket paid GIG directly, so no shipping advance goes to the seller — item money releases after buyer confirms."
+      : "Proof recorded and the order is now shipped. The shipping fee is released when the buyer confirms delivery.";
   }
 
   // STEP 3 — record that the advance moved. Best effort: on the old
@@ -808,6 +809,7 @@ export async function retryShippingAdvance(orderId) {
   }
   // Audit run-2 (M69): proof alone pays nothing — the team checks
   // the waybill/receipt first, so an invented waybill earns no advance.
+  if (order.gig_direct_pay) throw new Error("PulseMarket paid GIG directly on this order — no shipping advance goes to the seller.");
   if (!order.shipping_proof_approved_at) {
     throw new Error("Your proof is waiting for the PulseMarket team to check it — the 50% advance releases after they approve it.");
   }
@@ -861,7 +863,7 @@ export async function retryShippingAdvance(orderId) {
   return {
     order: withoutDeliveryPin((await readOrder(orderId)) || order),
     advanceReleased: true,
-    reason: `Proof complete — 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
+    reason: `Proof complete — shipping advance (${formatMoney(advanceAmount, order.currency || "NGN")}) has been released to your available balance. The rest is released when the buyer confirms delivery.`,
   };
 }
 

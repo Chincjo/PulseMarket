@@ -25,6 +25,9 @@ import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../component
 import { useAuth } from "../lib/auth";
 import { smartFill } from "../lib/ideas";
 import { ListingCoach } from "../components/RioUpgrades";
+import ParcelWeightField from "../components/ParcelWeightField";
+import { ListingAiPanel } from "../components/ShadowAiPanel";
+import { validParcelWeightKg, weightFields } from "../lib/gigRates";
 
 const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "Meet-up & safety"];
 
@@ -97,6 +100,7 @@ export default function Sell({ verification }) {
   const [price, setPrice] = useState("");
   const [delivery, setDelivery] = useState("");
   const [courier, setCourier] = useState("");
+  const [parcelWeight, setParcelWeight] = useState({normal:"",packaging:"",total:"",totalOnly:false});
   const [shipsTo, setShipsTo] = useState("");
   const [photos, setPhotos] = useState([]);
   const [description, setDescription] = useState("");
@@ -182,6 +186,7 @@ export default function Sell({ verification }) {
           missing.push("Delivery choice (Meet in person or Ship it)");
         } else if (delivery === "shipping") {
           if (!courier.trim()) missing.push("Transport");
+          if (!validParcelWeightKg(weightFields(parcelWeight).parcel_weight_kg)) missing.push("Parcel weight in kg (weigh it with packaging)");
           if (!shipsTo) missing.push("Who can buy this (same state or anywhere)");
         }
         return missing;
@@ -362,6 +367,7 @@ export default function Sell({ verification }) {
         ships_to: delivery === "shipping" ? shipsTo : "same_state",
         delivery_methods: delivery === "shipping" ? ["shipping"] : ["meetup"],
         courier: delivery === "shipping" ? courier.trim() : null,
+        ...(delivery==="shipping"?weightFields(parcelWeight):{parcel_weight_kg:null,item_weight_kg:null,packaging_weight_kg:null}),
         meetup_spot: delivery === "meetup" ? spot : null,
         photos: photoUrls,
         status: "active",
@@ -445,6 +451,8 @@ export default function Sell({ verification }) {
 
       {step === 0 && (
         <div className="space-y-3">
+          <ListingAiPanel title={name} description={description} condition={condition} photos={photos}
+            onApply={({ title, category: c }) => { setName(title); if (CATEGORIES.includes(c)) setCategory(c); }} />
           <div className="rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
             <p className="font-bold">📸 Snap-to-list — Smart fill</p>
             <p className="mt-1">Add a photo first and we suggest title, category, description and price. You edit everything — it is a suggestion, not AI.</p>
@@ -531,6 +539,7 @@ export default function Sell({ verification }) {
                   className={`${inputCls} mt-1`}
                 />
               </label>
+              <ParcelWeightField value={parcelWeight} onChange={setParcelWeight} />
               <div>
                 <p className="text-sm font-semibold">Who can buy this?</p>
                 <div className="mt-1 flex gap-2">
@@ -555,7 +564,7 @@ export default function Sell({ verification }) {
             {delivery === "meetup"
               ? "Face-to-face: the buyer scans your seller code at handoff before any money moves."
               : delivery === "shipping"
-                ? "Shipping: you send it with the transport you named above — a courier, a bus company or an airline. You get 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery."
+                ? "Shipping: buyer sees one shipping amount at checkout (includes handling). PulseMarket pays GIG — you only drop the parcel at the nearest GIG park, you do not pay at the park."
                 : "Choose one to continue."}
           </p>
         </div>
@@ -650,7 +659,7 @@ export default function Sell({ verification }) {
           ) : (
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">Shipping chosen</p>
-              <p className="mt-1 text-neutral-500">Shipping is added on top at checkout — the buyer pays it through the app, not to the transport. You get 50% of the carrier shipping cost (the 5% handling stays with PulseMarket) after shipping proof — a waybill number and receipt photo — the rest is released when the buyer confirms delivery.</p>
+              <p className="mt-1 text-neutral-500">Shipping is added at checkout for your {weightFields(parcelWeight).parcel_weight_kg}kg total parcel (includes handling). PulseMarket pays GIG; you only drop the parcel at the nearest GIG park.</p>
             </div>
           )}
           {missingAll().length > 0 && (
@@ -671,7 +680,7 @@ export default function Sell({ verification }) {
           The nav is fixed bottom-0 z-20 on desktop too, so dropping this bar
           to bottom-0 on desktop (sm:bottom-0) put it underneath the nav and
           the Publish button could not be seen or clicked. */}
-      <div className="fixed inset-x-0 bottom-16 z-30 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
+      <div className="fixed inset-x-0 bottom-16 z-30 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-neutral-800 dark:bg-[#0F172A]/95">
         <div className="mx-auto flex max-w-2xl gap-2">
           {step > 0 && <GhostButton onClick={() => { setError(""); setStep(step - 1); }}>Back</GhostButton>}
           {step < STEPS.length - 1 ? (

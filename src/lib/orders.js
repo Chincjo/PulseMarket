@@ -32,6 +32,7 @@ import { isListingExpired } from "./plans";
 import { universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
+import { saveGigDelivery, validBuyerDelivery } from "./gigDropoff";
 import {
   OWNER_EMAIL,
   PAYMENTS_MODE,
@@ -383,6 +384,7 @@ export async function createOrder({
   shipToCountry,
   agreedPrice,
   conversationId,
+  buyerDelivery,
 }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!listing || !buyerId) throw new Error("Missing listing or buyer.");
@@ -421,6 +423,9 @@ export async function createOrder({
   }
   if (deliveryMethod === "shipping" && !shipToState) {
     throw new Error("Choose the state to ship to.");
+  }
+  if (deliveryMethod === "shipping" && !validBuyerDelivery(buyerDelivery)) {
+    throw new Error("Add your delivery city, area, address and phone, and choose GIG park pickup or home delivery.");
   }
   // A shipping order needs a transport name — free text the seller
   // typed (a courier, bus company, airline or cargo company). There
@@ -638,14 +643,22 @@ export async function createOrder({
           listing.state,
           shipToCountry || checkedBuyerCountry,
           sellerCountry,
-          listing.currency || "NGN"
+          listing.currency || "NGN",
+          listing.parcel_weight_kg
         )
       : null;
-  // Shipping = carrier/zone fee + 5% handling (Richard locked
-  // 2026-12-13; server twin pm_shipping_fee, milestone-62). The
-  // handling split is stamped server-side into handling_fee and
-  // kept by PulseMarket at release.
-  const shippingFee = zone ? zone.fee + Math.round(zone.fee * 0.05) : 0;
+  // Old listing with no parcel weight: never guess a GIG price.
+  // Shipping is blocked until the seller adds the weight (edit
+  // listing); meetup/cash on the same listing still work.
+  if (zone?.blocked) {
+    throw new Error("The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced. Ask the seller to edit the listing and add the weight, or meet in person.");
+  }
+  // Shipping = real GIG carrier rate (weight + station zone) + 5%
+  // handling, shown openly. Unknown zone pair / international:
+  // zone.fee is 0 and teamConfirmed — the team sets the exact
+  // carrier fee (setConfirmedShippingFee) before money can be
+  // held. Handling split is stamped server-side (SQL88).
+  const shippingFee = zone ? zone.shippingTotal : 0;
   const total = fees.total + shippingFee;
 
   const orderRow = {
@@ -820,6 +833,12 @@ export async function createOrder({
   // the transfer / ship / meetup could sit waiting. Tell them now.
   // notifyUser never throws, so a failed notice cannot undo the
   // order that was just placed.
+  // Private buyer location goes to gig_deliveries (buyer+team RLS),
+  // never orders. Pre-SQL88 it safe-fails; buyer re-adds on tracking.
+  if (deliveryMethod === "shipping") {
+    try { await saveGigDelivery(data.id, buyerDelivery); }
+    catch { data = { ...data, buyerDeliveryPending: true }; }
+  }
   notifyUser(listing.seller_id, {
     kind: "order",
     title: "New order",
@@ -1868,10 +1887,7 @@ async function legacyReleaseOrder(order, user) {
   const advance = await advanceAlreadyReleased(order.id);
   const partial = await partialAlreadyReleased(order.id);
   const heldAmount = -Math.max(0, order.total - advance - partial);
-  const availableAmount = Math.max(
-    0,
-    order.item_price + ((order.shipping_fee || 0) - (order.handling_fee || 0) - advance - partial)
-  );
+  const availableAmount = Math.max(0, order.item_price + ((order.gig_direct_pay ? 0 : (order.shipping_fee || 0) - (order.handling_fee || 0)) - advance - partial)); // M88 GIG seller gets item only
   // The double-release check comes before the status / frozen /
   // handoff gates on purpose: a retry after a completed release
   // (money moved, order already 'released') must finish quietly —

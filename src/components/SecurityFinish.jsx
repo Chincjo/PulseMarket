@@ -7,7 +7,7 @@ import {
   savePayoutBank, setAdminPin, unenrollMfa, verifyAdminPin, verifyMfa,
 } from "../lib/securityFinish";
 
-const card = "rounded-[18px] border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-[#161616]";
+const card = "rounded-[18px] border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-[#13263F]";
 
 // Owner PIN gate. PIN is never stored in the browser: the server
 // keeps only a bcrypt hash, wrong tries lock, unlock lives 15 min
@@ -104,7 +104,7 @@ export function AdminPinGate({ children }) {
     return <p className="mx-auto max-w-3xl px-4 py-6 text-sm text-neutral-500">Checking admin lock…</p>;
   if (state === "notOn")
     return (<>
-      <p className="mx-auto max-w-3xl px-4 pt-6 text-sm text-brown-dark dark:text-[#d8b48f]">
+      <p className="mx-auto max-w-3xl px-4 pt-6 text-sm text-brown-dark dark:text-[#FFB59F]">
         Admin PIN lock is built but not switched on yet — it starts after the security SQL is approved and run.
       </p>{children}</>);
   if (state === "open") return children;
@@ -185,7 +185,7 @@ export function MfaSettings() {
           Set up two-step login
         </PrimaryButton>
       )}
-      {msg ? <p className="font-semibold text-brown-dark dark:text-[#d8b48f]">{msg}</p> : null}
+      {msg ? <p className="font-semibold text-brown-dark dark:text-[#FFB59F]">{msg}</p> : null}
     </div>
   );
 }
@@ -235,7 +235,7 @@ export function PayoutBankCard() {
         <input value={number} onChange={(e) => setNumber(e.target.value.replace(/\D/g, ""))}
           inputMode="numeric" maxLength={10} placeholder="10-digit account number" className={inputCls} />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Exact account name" className={inputCls} />
-        {msg ? <p className="text-sm font-semibold text-brown-dark dark:text-[#d8b48f]">{msg}</p> : null}
+        {msg ? <p className="text-sm font-semibold text-brown-dark dark:text-[#FFB59F]">{msg}</p> : null}
         <PrimaryButton type="submit" disabled={busy}>{busy ? "Saving…" : "Save for team check"}</PrimaryButton>
       </form>
     </section>

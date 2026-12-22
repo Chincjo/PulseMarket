@@ -9,6 +9,7 @@ import { EmptyState, PrimaryButton, inputCls } from "../components/ui";
 import { ListingCard } from "../components/ListingCard";
 import { fetchActiveListingsChecked, fetchBoostedListingsChecked, sortListings, visibleTo } from "../lib/listings";
 import { findSellerIdByHandle, normalizeSellerHandle } from "../lib/sellerHandle";
+import { matchesSearch } from "../lib/shadowAi";
 
 // A search must never cost more than an offer can — the same
 // ₦50,000,000 ceiling as MAX_OFFER_NAIRA in src/lib/chat.js.
@@ -156,7 +157,8 @@ export default function Search({ verification }) {
     if (q.trim().startsWith("@")) {
       const h = normalizeSellerHandle(q);
       list = list.filter((d) => d.seller_handle === h || (handleLookup?.handle === h && handleLookup.id !== "none" && d.seller_id === handleLookup.id));
-    } else if (q) list = list.filter((d) => `${d.title} ${d.description || ""} ${d.seller_handle ? "@" + d.seller_handle : ""}`.toLowerCase().includes(q.toLowerCase()));
+    } else if (q) list = list.filter((d) => matchesSearch(d, q)
+      || (d.seller_handle && `@${d.seller_handle}`.includes(q.toLowerCase())));
     if (category) list = list.filter((d) => d.category === category);
     if (condition) list = list.filter((d) => d.condition === condition);
     if (university) list = list.filter((d) => d.university === university);
@@ -183,7 +185,7 @@ export default function Search({ verification }) {
         onChange={(e) => setQ(e.target.value.slice(0, 200))}
         placeholder="Search items or @sellerid"
         maxLength={200}
-        className="min-h-11 w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
+        className="min-h-11 w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(255_107_74/0.18)] dark:border-neutral-700 dark:bg-[#0F172A] sm:text-sm"
       />
       <div className="flex flex-wrap gap-2">
         <button

@@ -88,7 +88,7 @@ function applyAppearance(s) {
   // in index.html, so in light mode the browser chrome stayed
   // near-black while the page was white. Match it to the mode.
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", dark ? "#111111" : "#ffffff");
+  if (meta) meta.setAttribute("content", dark ? "#0F172A" : "#F4F6F9");
 }
 
 // Night deep check 2026-11-29: an unknown URL used to silently
@@ -615,7 +615,7 @@ function Shell() {
   const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname.replace(/\/+$/, "") || "/"];
   if (legalKind) {
     return (
-      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-6">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading…</p>}>
             <Legal kind={legalKind} />
@@ -630,7 +630,7 @@ function Shell() {
   // of approval (see the verifying note above).
   if (loading || (user && verifying) || (user && verifyCheckedFor !== user.id && !verifyTimedOut)) {
     return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
         <Logo size={56} />
         <p className="text-sm text-neutral-500">Loading PulseMarket…</p>
       </div>
@@ -648,7 +648,7 @@ function Shell() {
     // it if the server disagrees.
     const deviceCopy = getVerification();
     return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-[#0F172A] dark:text-neutral-100">
         <Logo size={56} />
         <p className="text-sm font-semibold">Could not check your verification</p>
         <p className="max-w-sm text-sm text-neutral-500">
@@ -699,7 +699,7 @@ function Shell() {
   // sign-in pages, still with no bottom nav.
   if (!user) {
     return (
-      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes>
             <Route path="/signup" element={<SignUp />} />
@@ -726,7 +726,7 @@ function Shell() {
   const isOwner = isOwnerEmail(user?.email);
   if (!isOwner && (!verification || verification.status === "rejected")) {
     return (
-      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading… weak network, please wait.</p>}><Routes key={user.id}>
             <Route path="/signup" element={<SignUp />} />
@@ -755,7 +755,7 @@ function Shell() {
   if (!isOwner && verification.status !== "approved") {
     if (verification.status !== "pending review") {
       return (
-        <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+        <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
           <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
             <h1 className="text-xl font-bold">Your account is suspended</h1>
             <p className="mt-2 text-sm text-neutral-500">
@@ -769,7 +769,7 @@ function Shell() {
       );
     }
     return (
-      <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
+      <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-4">
           <Suspense fallback={<p className="py-10 text-center text-sm text-neutral-500">Loading…</p>}>
           {location.pathname === "/signup" ? (
@@ -789,15 +789,15 @@ function Shell() {
 
   // 3) Verified student: the full app.
   return (
-    <div className="min-h-svh bg-white text-neutral-900 dark:bg-black dark:text-neutral-100">
-      <header className={`app-header sticky top-0 z-20 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95${scrolled ? " scrolled" : ""}`}>
+    <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">
+      <header className={`app-header sticky top-0 z-20 border-b border-neutral-200 bg-[#F4F6F9]/95 backdrop-blur dark:border-neutral-800 dark:bg-[#0F172A]/95${scrolled ? " scrolled" : ""}`}>
         <div className="header-inner mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
           <Link to="/" className="flex items-center gap-2">
             <Logo size={32} />
             <span className="text-lg font-bold">PulseMarket</span>
           </Link>
           <div className="flex-1" />
-          <Link to="/notifications" aria-label="Notifications" className={`relative flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/notifications" ? "bg-brown-soft text-brown dark:bg-[#2a1c0e]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
+          <Link to="/notifications" aria-label="Notifications" className={`relative flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/notifications" ? "bg-brown-soft text-brown dark:bg-[#13263F]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
             <Icon name="bell" size={28} />
             {unreadCount > 0 && (
               <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brown px-1 text-[11px] font-bold text-white">
@@ -807,11 +807,11 @@ function Shell() {
           </Link>
           <button
             onClick={() => navigate("/profile")}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-brown text-base font-bold text-white shadow-[0_6px_16px_rgb(125_80_39/0.35)] transition active:scale-95"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-brown text-base font-bold text-white shadow-[0_6px_16px_rgb(255_107_74/0.35)] transition active:scale-95"
           >
             {(user.email?.[0] || "P").toUpperCase()}
           </button>
-          <Link to="/settings" aria-label="Settings" className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/settings" ? "bg-brown-soft text-brown dark:bg-[#2a1c0e]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
+          <Link to="/settings" aria-label="Settings" className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${location.pathname === "/settings" ? "bg-brown-soft text-brown dark:bg-[#13263F]" : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900"}`}>
             <Icon name="settings" size={28} />
           </Link>
         </div>
@@ -904,7 +904,7 @@ function Shell() {
         <Icon name="up" size={28} strokeWidth={2.6} />
       </button>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-[#F4F6F9]/95 backdrop-blur dark:border-neutral-800 dark:bg-[#0F172A]/95">
         <div className="mx-auto grid max-w-2xl grid-cols-5 px-2">
           {TABS.map((t) => (
             <NavLink
@@ -917,7 +917,7 @@ function Shell() {
             >
               {({ isActive }) => (
                 <>
-                  <span className={`flex items-center justify-center rounded-full ${t.label === "Sell" ? "fx-nav-sell -mt-7 h-14 w-14 bg-brown text-white shadow-[0_8px_20px_rgb(125_80_39/0.45)] ring-4 ring-white dark:ring-black" : `h-11 w-11 ${isActive ? "bg-brown-soft dark:bg-[#2a1c0e]" : ""}`}`}>
+                  <span className={`flex items-center justify-center rounded-full ${t.label === "Sell" ? "fx-nav-sell -mt-7 h-14 w-14 bg-[#FF6B4A] text-[#23120D] shadow-[0_8px_20px_rgb(255_107_74/0.45)] ring-4 ring-[#F4F6F9] dark:ring-[#0F172A]" : `h-11 w-11 ${isActive ? "bg-brown-soft dark:bg-[#13263F]" : ""}`}`}>
                     <Icon name={t.icon} size={t.label === "Sell" ? 32 : 30} strokeWidth={t.label === "Sell" ? 2.6 : 2.2} />
                   </span>
                   {t.label}
@@ -961,7 +961,7 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-black dark:text-neutral-100">
+        <div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-white px-4 text-center text-neutral-900 dark:bg-[#0F172A] dark:text-neutral-100">
           <Logo size={56} />
           <p className="text-sm font-semibold">Something went wrong</p>
           <p className="max-w-sm text-sm text-neutral-500">

@@ -116,7 +116,7 @@ export async function makeStatusCard(listing, tier = null) {
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d");
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, "#2a1c0e"); grad.addColorStop(0.55, "#120b05");
+  grad.addColorStop(0, "#13263F"); grad.addColorStop(0.55, "#0F172A");
   grad.addColorStop(1, "#000000");
   ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
 
@@ -134,7 +134,7 @@ export async function makeStatusCard(listing, tier = null) {
   const bw = ctx.measureText(badge).width + 56;
   ctx.fillStyle = "rgba(255,255,255,.14)";
   roundRect(ctx, W - 64 - bw, 108, bw, 68, 34); ctx.fill();
-  ctx.fillStyle = "#e8b07d"; ctx.textAlign = "center";
+  ctx.fillStyle = "#FFB59F"; ctx.textAlign = "center";
   ctx.fillText(badge, W - 64 - bw / 2, 154);
 
   // Real listing photo, cover-cropped in a rounded frame.
@@ -148,7 +148,7 @@ export async function makeStatusCard(listing, tier = null) {
   } else {
     // CORS-blocked or no photo: gradient + category emoji fallback.
     const g2 = ctx.createLinearGradient(px, py, px + pw, py + ph);
-    g2.addColorStop(0, "#a06a35"); g2.addColorStop(1, "#2a1c0e");
+    g2.addColorStop(0, "#FF6B4A"); g2.addColorStop(1, "#13263F");
     ctx.fillStyle = g2; ctx.fillRect(px, py, pw, ph);
     const emoji = CATEGORY_EMOJI.find(([re]) => re.test(listing.category || ""))?.[1] || "🛍";
     ctx.font = "340px system-ui, sans-serif"; ctx.textAlign = "center";
@@ -159,7 +159,7 @@ export async function makeStatusCard(listing, tier = null) {
   // Item details
   let y = py + ph + 96;
   ctx.textAlign = "left";
-  ctx.fillStyle = "#e8b07d";
+  ctx.fillStyle = "#FFB59F";
   ctx.font = "800 38px system-ui, sans-serif";
   ctx.fillText(listing.listing_type === "swap" ? "F O R   S W A P" : "F O R   S A L E", 64, y); y += 92;
   ctx.fillStyle = "#ffffff";
@@ -171,7 +171,7 @@ export async function makeStatusCard(listing, tier = null) {
     listing.seller_label ? `${displaySellerLabel(listing.seller_label)}${verified ? " ✓" : ""}` : verified ? "Verified seller ✓" : "Seller"]
     .filter(Boolean).join(" · ");
   ctx.fillText(meta.slice(0, 44), 64, y); y += 104;
-  ctx.fillStyle = "#e8b07d";
+  ctx.fillStyle = "#FFB59F";
   ctx.font = "800 96px system-ui, sans-serif";
   ctx.fillText(formatMoney(listing.price, listing.currency || "NGN"), 64, y); y += 72;
   ctx.fillStyle = "#bbbbbb";

@@ -5,17 +5,17 @@
 // does the home page and the rest of the app unlock.
 //
 // Layout refresh (2026-12-20, Dola's layout ideas, Richard's colours):
-// hero badge + warm-brown gradient wash, bold gradient headline, the 3
+// hero badge + navy-coral gradient wash, bold gradient headline, the 3
 // escrow steps as one connected flow, a trust strip, cleaner CTA
 // hierarchy. Presentational only — every word, link and the
 // "accounts switching on" notice below are unchanged. Theme stays
-// black/white/grey + warm brown #7d5027. No green, no campus framing.
+// black/white/grey + warm brown #0B3C6D. No green, no campus framing.
 import { Link } from "react-router-dom";
 import { CopySupportEmail, GhostButton, Logo, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 
 const SAFETY = [
-  { title: "Money on hold", body: "The buyer pays into hold. For shipping, half the carrier cost can advance after proof; the rest releases after the buyer confirms, or automatically after 48 hours." },
+  { title: "Money on hold", body: "The buyer pays into hold. It releases after the buyer confirms, or automatically 48 hours after delivery." },
   { title: "Meet + inspect", body: "Meet at a safe spot, scan the seller code, check the item with photo and video." },
   { title: "Released", body: "Money releases to the seller after approval — or automatically after 48 hours." },
 ];
@@ -26,24 +26,24 @@ export default function Welcome() {
   const { configured } = useAuth();
   return (
     <div className="relative flex min-h-svh flex-col items-center overflow-hidden px-6 py-10 text-center">
-      {/* Warm-brown gradient wash behind the hero (light + dark). */}
+      {/* Navy-coral gradient wash behind the hero (light + dark). */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[linear-gradient(180deg,#f5ebe0_0%,#fbf5ec_55%,transparent_100%)] dark:bg-[linear-gradient(180deg,#2a1c0e_0%,#171009_55%,transparent_100%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[linear-gradient(180deg,#E8EFF7_0%,#F4F6F9_55%,transparent_100%)] dark:bg-[linear-gradient(180deg,#13263F_0%,#0F172A_55%,transparent_100%)]"
       />
 
       <div className="relative flex w-full max-w-sm flex-col items-center">
         <Logo size={72} />
 
         {/* Hero badge */}
-        <p className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#e7d8c8] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-brown-dark shadow-[0_2px_10px_rgb(74_46_21/0.08)] dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-[#e3c9a8]">
+        <p className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#D9E0E8] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-brown-dark shadow-[0_2px_10px_rgb(11_60_109/0.08)] dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-[#FFD2C4]">
           <span aria-hidden="true" className="h-2 w-2 rounded-full bg-brown" />
           Money held until you confirm
         </p>
 
         <h1 className="mt-4 text-4xl font-extrabold tracking-tight">
           Pulse
-          <span className="bg-[linear-gradient(120deg,#a06a35,#7d5027_55%,#4a2e15)] bg-clip-text text-transparent dark:bg-[linear-gradient(120deg,#e3c9a8,#c99a5f_55%,#a06a35)]">
+          <span className="bg-[linear-gradient(120deg,#FF6B4A,#0B3C6D_55%,#072A4D)] bg-clip-text text-transparent dark:bg-[linear-gradient(120deg,#FFD2C4,#FF6B4A_55%,#FF6B4A)]">
             Market
           </span>
         </h1>
@@ -56,16 +56,16 @@ export default function Welcome() {
         <ol className="relative mt-9 w-full space-y-3 text-left">
           <span
             aria-hidden="true"
-            className="absolute bottom-6 left-[27px] top-6 w-px bg-[linear-gradient(180deg,#e3c9a8,#7d5027,#e3c9a8)] dark:bg-[linear-gradient(180deg,#3a2812,#a06a35,#3a2812)]"
+            className="absolute bottom-6 left-[27px] top-6 w-px bg-[linear-gradient(180deg,#FFD2C4,#0B3C6D,#FFD2C4)] dark:bg-[linear-gradient(180deg,#13263F,#FF6B4A,#13263F)]"
           />
           {SAFETY.map((s, i) => (
             <li
               key={s.title}
-              className="relative flex gap-4 rounded-2xl border border-neutral-200 bg-white p-4 shadow-[0_2px_10px_rgb(74_46_21/0.05)] dark:border-neutral-800 dark:bg-neutral-950"
+              className="relative flex gap-4 rounded-2xl border border-neutral-200 bg-white p-4 shadow-[0_2px_10px_rgb(11_60_109/0.05)] dark:border-neutral-800 dark:bg-neutral-950"
             >
               <span
                 aria-hidden="true"
-                className="z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brown text-xs font-bold text-white shadow-[0_2px_8px_rgb(74_46_21/0.35)]"
+                className="z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brown text-xs font-bold text-white shadow-[0_2px_8px_rgb(11_60_109/0.35)]"
               >
                 {i + 1}
               </span>

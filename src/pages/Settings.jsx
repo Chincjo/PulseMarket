@@ -43,7 +43,7 @@ function Row({ icon, title, desc, open, onToggle, last, children }) {
         aria-expanded={open}
         className="flex min-h-14 w-full items-center gap-4 px-1 py-4 text-left"
       >
-        <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-brown-soft text-brown dark:bg-[#2a1c0e] dark:text-[#e8b07d]">
+        <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-brown-soft text-brown dark:bg-[#13263F] dark:text-[#FFB59F]">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d={ICONS[icon]} />
@@ -281,14 +281,14 @@ export default function Settings({ applyAppearance, verification: serverVerifica
 
       <Link
         to="/profile"
-        className="flex items-center gap-4 rounded-[22px] bg-gradient-to-br from-brown to-brown-dark p-5 text-white shadow-[0_4px_16px_rgb(74_46_21/0.3)]"
+        className="flex items-center gap-4 rounded-[22px] bg-gradient-to-br from-brown to-brown-dark p-5 text-white shadow-[0_4px_16px_rgb(11_60_109/0.3)]"
       >
         <span className="flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full bg-white text-[22px] font-extrabold text-brown">
           {(name[0] || "P").toUpperCase()}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-lg font-bold">{name}</span>
-          <span className="mt-0.5 block truncate text-sm text-[#f0d7bd]">{statusLine}</span>
+          <span className="mt-0.5 block truncate text-sm text-[#FFD2C4]">{statusLine}</span>
         </span>
         <span aria-hidden="true" className="text-[22px]">›</span>
       </Link>
@@ -302,7 +302,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
                 key={id}
                 onClick={() => update({ theme: id })}
                 aria-pressed={settings.theme === id}
-                className={`min-h-11 flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${settings.theme === id ? "border-brown bg-brown text-white" : "border-neutral-300 bg-white dark:border-neutral-700 dark:bg-black"}`}
+                className={`min-h-11 flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${settings.theme === id ? "border-brown bg-brown text-white" : "border-neutral-300 bg-white dark:border-neutral-700 dark:bg-[#0F172A]"}`}
               >
                 {label}
               </button>
@@ -317,7 +317,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
             <span>Save data: listing photos load only when tapped, heavy effects off.</span>
             <input type="checkbox" checked={settings.lowData === true}
               onChange={() => update({ lowData: settings.lowData !== true })}
-              className="h-5 w-5 accent-[#7d5027]" />
+              className="h-5 w-5 accent-[#0B3C6D]" />
           </label>
         </Row>
 
@@ -343,7 +343,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
                 checked={kind === "dispute" || kind === "system" ? true : serverPrefValue(kind)}
                 onChange={() => toggleServerPref(kind)}
                 disabled={kind === "dispute" || kind === "system" || prefsBusy}
-                className="h-5 w-5 accent-[#7d5027] disabled:opacity-40"
+                className="h-5 w-5 accent-[#0B3C6D] disabled:opacity-40"
               />
             </label>
           ))}
@@ -370,7 +370,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
               checked={settings.notifications?.priceDrops === true}
               onChange={() => toggleNotif("priceDrops")}
               disabled
-              className="h-5 w-5 accent-[#7d5027] disabled:opacity-40"
+              className="h-5 w-5 accent-[#0B3C6D] disabled:opacity-40"
             />
           </label>
           {prefsNote ? <p className="text-sm text-neutral-500">{prefsNote}</p> : null}
@@ -476,7 +476,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
             type="button"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="min-h-14 w-full rounded-full border border-neutral-200 bg-neutral-50 text-[15px] font-bold text-red-600 disabled:opacity-50 dark:border-neutral-800 dark:bg-[#161616] dark:text-red-400"
+            className="min-h-14 w-full rounded-full border border-neutral-200 bg-neutral-50 text-[15px] font-bold text-red-600 disabled:opacity-50 dark:border-neutral-800 dark:bg-[#13263F] dark:text-red-400"
           >
             {signingOut ? "Signing out…" : "Sign out"}
           </button>

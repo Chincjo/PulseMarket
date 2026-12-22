@@ -21,6 +21,7 @@ import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
 import { fetchSellerHandles } from "./sellerHandle";
 import { isListingExpired } from "./plans";
+import { validParcelWeightKg, weightFields } from "./gigRates";
 
 export const LISTING_PHOTOS_BUCKET = "listing-photos";
 
@@ -183,6 +184,13 @@ function checkListingValues(patch, currency = "NGN", ownerId = null) {
     ) {
       throw new Error("Choose how the buyer gets it: meet in person or shipping.");
     }
+  }
+  if (["parcel_weight_kg","item_weight_kg","packaging_weight_kg"].some(k=>clean[k]!==undefined)) {
+    const f=weightFields({normal:clean.item_weight_kg,packaging:clean.packaging_weight_kg,
+      total:clean.parcel_weight_kg,totalOnly:clean.item_weight_kg==null});
+    if ((clean.parcel_weight_kg!=null||clean.item_weight_kg!=null)&&!f.parcel_weight_kg)
+      throw new Error("Enter normal item weight + packaging weight in kg, or the total weight (above 0, up to 200).");
+    Object.assign(clean,f);
   }
   if (clean.courier !== undefined && clean.courier !== null) {
     const c = String(clean.courier).trim();
@@ -1555,6 +1563,7 @@ export async function createListingRow(row) {
       "ships_to",
       "delivery_methods",
       "courier",
+      "parcel_weight_kg","item_weight_kg","packaging_weight_kg",
       "meetup_spot",
       "photos",
       "status",
@@ -1664,6 +1673,10 @@ export async function createListingRow(row) {
   ) {
     throw new Error("Type the name of the transport you will send it with.");
   }
+  if (clean.delivery_methods[0] === "shipping" && !validParcelWeightKg(clean.parcel_weight_kg)) {
+    throw new Error("Enter the parcel weight in kg — GIG shipping is priced by weight. Weigh the item with its packaging.");
+  }
+  if (clean.delivery_methods[0] !== "shipping") clean.parcel_weight_kg = clean.parcel_weight_kg ?? null;
   const { data, error } = await supabase
     .from("listings")
     .insert(clean)
@@ -1746,6 +1759,7 @@ export async function updateListing(id, patch, opts = {}) {
     "ships_to",
     "delivery_methods",
     "courier",
+    "parcel_weight_kg","item_weight_kg","packaging_weight_kg",
     "meetup_spot",
     "photos",
     "status",
@@ -1877,7 +1891,7 @@ export async function updateListing(id, patch, opts = {}) {
     // decision (L7): the dispute team reads the listing as it
     // stands. Status-only patches are system transitions and are
     // not affected (they take the isStatusOnly path above).
-    const dealKeys = ["price", "delivery_methods", "courier", "meetup_spot", "ships_to", "photos", "title", "category"];
+    const dealKeys = ["price", "delivery_methods", "courier", "parcel_weight_kg","item_weight_kg","packaging_weight_kg", "meetup_spot", "ships_to", "photos", "title", "category"];
     if (keys.some((k) => dealKeys.includes(k))) {
       // 2026-12-19: accepted swap = reserved on purpose, never reactivate.
   const { data: accSwap, error: accSwapError } = await supabase
@@ -1914,6 +1928,9 @@ export async function updateListing(id, patch, opts = {}) {
     }
     if (methods.includes("shipping") && !String(merged.courier || "").trim()) {
       throw new Error("Type the name of the transport you will send it with.");
+    }
+    if (methods.includes("shipping") && !opts.allowBoost && !validParcelWeightKg(merged.parcel_weight_kg)) {
+      throw new Error("Enter the parcel weight in kg — GIG shipping is priced by weight. Weigh the item with its packaging.");
     }
   }
   let query = supabase.from("listings").update(clean).eq("id", id);
@@ -2086,6 +2103,7 @@ export async function duplicateListing(listing) {
     ships_to: listing.ships_to,
     delivery_methods: listing.delivery_methods,
     courier: listing.courier,
+    parcel_weight_kg: listing.parcel_weight_kg ?? null, item_weight_kg: listing.item_weight_kg ?? null, packaging_weight_kg: listing.packaging_weight_kg ?? null,
     meetup_spot: listing.meetup_spot,
     photos: listing.photos,
     // 2026-12-15: a duplicated swap listing silently became a sell

@@ -1244,7 +1244,7 @@ export default function ChatThread({ verification }) {
       <ScamShield text={messages.filter((m) => m.sender_id !== user.id).slice(-5).map((m) => m.body).join(" \n ")} />
       <form onSubmit={handleSend} className="flex items-center gap-2.5">
         <input
-          className="min-h-12 flex-1 rounded-full border border-neutral-300 bg-white px-5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
+          className="min-h-12 flex-1 rounded-full border border-neutral-300 bg-white px-5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(255_107_74/0.18)] dark:border-neutral-700 dark:bg-[#0F172A] sm:text-sm"
           value={draft}
           onChange={(e) => setDraft(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
           placeholder="Message…"
@@ -1260,7 +1260,7 @@ export default function ChatThread({ verification }) {
           type="submit"
           aria-label="Send message"
           disabled={sending || !draft.trim() || !verification || isBlocked || (otherNoLongerVerified && !hasOpenOrder)}
-          className="pressable flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brown text-lg text-white shadow-[0_2px_10px_rgb(74_46_21/0.3)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="pressable flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brown text-lg text-white shadow-[0_2px_10px_rgb(11_60_109/0.3)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           ➤
         </button>

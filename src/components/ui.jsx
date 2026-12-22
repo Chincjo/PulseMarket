@@ -69,7 +69,7 @@ export function LegalLinks({ className = "" }) {
 export function Logo({ size = 36 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-label="PulseMarket logo">
-      <rect width="64" height="64" rx="14" fill="#111111" />
+      <rect width="64" height="64" rx="14" fill="#0B3C6D" />
       <path
         d="M10 34h10l5-12 8 22 6-14 3 4h12"
         fill="none"
@@ -78,7 +78,7 @@ export function Logo({ size = 36 }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="52" cy="18" r="4" fill="#7d5027" />
+      <circle cx="52" cy="18" r="4" fill="#FF6B4A" />
     </svg>
   );
 }
@@ -112,7 +112,7 @@ export function PrimaryButton({ children, className = "", busy, busyLabel = "Ple
       disabled={disabled || busy}
       aria-busy={!!busy}
       onPointerDown={(e) => { if (!disabled && !busy) ripple(e); onPointerDown?.(e); }}
-      className={`pressable fx-ripple inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`pressable fx-ripple inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgb(11_60_109/0.25)] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     >
       {busy ? <><Spinner />{busyLabel}</> : children}
@@ -136,12 +136,12 @@ export function GhostButton({ children, className = "", busy, busyLabel = "Pleas
 }
 
 export const inputCls =
-  "w-full min-h-11 rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm";
+  "w-full min-h-11 rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(255_107_74/0.18)] dark:border-neutral-700 dark:bg-[#0F172A] sm:text-sm";
 
 // Sell | Swap tabs at the top of both pages (Richard, 2026-12-13).
 export function SellSwapTabs({ active }) {
   const cls = (on) =>
-    `flex min-h-11 flex-1 items-center justify-center rounded-full px-4 py-2 text-center text-sm font-bold ${on ? "bg-brown text-white shadow-[0_2px_10px_rgb(74_46_21/0.3)]" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"}`;
+    `flex min-h-11 flex-1 items-center justify-center rounded-full px-4 py-2 text-center text-sm font-bold ${on ? "bg-brown text-white shadow-[0_2px_10px_rgb(11_60_109/0.3)]" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"}`;
   return (
     <div className="flex gap-2">
       <Link to="/sell" className={cls(active === "sell")}>Sell</Link>

@@ -4,12 +4,16 @@ import { useRef, useState } from "react";
 import { CONDITIONS, currencySymbol } from "../lib/data";
 import { maxPriceFor } from "../lib/listings";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
+import ParcelWeightField from "./ParcelWeightField";
+import { validParcelWeightKg, weightFields } from "../lib/gigRates";
 
 export default function ListingEditForm({ listing, onSave, onCancel }) {
   const [title, setTitle] = useState(listing.title);
   const [price, setPrice] = useState(String(listing.price));
   const [condition, setCondition] = useState(listing.condition);
   const [description, setDescription] = useState(listing.description || "");
+  const ships = (listing.delivery_methods || []).includes("shipping");
+  const [parcelWeight, setParcelWeight] = useState({normal:listing.item_weight_kg??"",packaging:listing.packaging_weight_kg??"",total:listing.parcel_weight_kg??"",totalOnly:listing.item_weight_kg==null});
   const [busy, setBusy] = useState(false);
   // Night deep check 2026-12-01: synchronous ref guard — the `busy`
   // state only disables the button after a re-render, so two taps in
@@ -67,6 +71,10 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       setError("Choose a condition from the list.");
       return;
     }
+    if (ships && !validParcelWeightKg(weightFields(parcelWeight).parcel_weight_kg)) {
+      setError("Enter the parcel weight in kg — GIG shipping is priced by weight. Weigh the item with its packaging.");
+      return;
+    }
     const cleanDescription = description.trim();
     if (cleanDescription.length < 20) {
       setError("Describe the item in at least 20 characters.");
@@ -86,6 +94,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
       if (n !== listing.price) patch.price = n;
       if (condition !== listing.condition) patch.condition = condition;
       if (cleanDescription !== listing.description) patch.description = cleanDescription;
+      if (ships) { const wf=weightFields(parcelWeight); if (JSON.stringify(wf)!==JSON.stringify({item_weight_kg:listing.item_weight_kg??null,packaging_weight_kg:listing.packaging_weight_kg??null,parcel_weight_kg:listing.parcel_weight_kg??null})) Object.assign(patch,wf); }
       if (Object.keys(patch).length === 0) { setError("Nothing changed."); return; }
       await onSave(patch);
     } catch (err) {
@@ -117,6 +126,7 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
           </select>
         </label>
       </div>
+      {ships ? <ParcelWeightField value={parcelWeight} onChange={setParcelWeight} disabled={busy} /> : null}
       <label className="block text-sm font-semibold">
         Description
         <textarea value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={2000} className={`${inputCls} mt-1`} />

@@ -11,7 +11,7 @@ import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 import { mfaState, verifyMfa } from "../lib/securityFinish";
 
 const shellCls = "pm-login-scene -mx-4 -mt-6 min-h-[calc(100svh-8rem)] bg-white px-4 pb-20 pt-8 text-neutral-950 sm:pt-12";
-const cardCls = "pm-login-card relative mx-auto w-full max-w-sm space-y-5 overflow-hidden rounded-[28px] border border-[#eadbc9] bg-white p-5 text-neutral-950 shadow-[0_18px_42px_rgb(125_80_39/0.16),0_4px_14px_rgb(0_0_0/0.06)] sm:p-6";
+const cardCls = "pm-login-card relative mx-auto w-full max-w-sm space-y-5 overflow-hidden rounded-[28px] border border-[#D9E0E8] bg-white p-5 text-neutral-950 shadow-[0_18px_42px_rgb(255_107_74/0.16),0_4px_14px_rgb(0_0_0/0.06)] sm:p-6";
 const loginInputCls = `${inputCls} pm-login-input mt-1 rounded-2xl`;
 const errorCls = "rounded-2xl border border-red-100 bg-red-50 p-3 text-sm text-red-700";
 
@@ -34,10 +34,10 @@ function Brand({ title, sub }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
-        <div aria-hidden="true" className="pm-login-logo grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#96683a] to-[#7d5027] text-2xl font-black text-white ring-2 ring-[#eadbc9] shadow-[0_10px_22px_rgb(125_80_39/0.30)]">P</div>
+        <div aria-hidden="true" className="pm-login-logo grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#FF6B4A] to-[#0B3C6D] text-2xl font-black text-white ring-2 ring-[#D9E0E8] shadow-[0_10px_22px_rgb(255_107_74/0.30)]">P</div>
         <div>
           <p className="text-sm font-black uppercase tracking-[0.18em] text-neutral-950">PulseMarket</p>
-          <p className="text-xs font-bold text-[#7d5027]">Buy &amp; sell safely</p>
+          <p className="text-xs font-bold text-[#0B3C6D]">Buy &amp; sell safely</p>
         </div>
       </div>
       <div>
@@ -49,7 +49,7 @@ function Brand({ title, sub }) {
 }
 
 function TrustLine() {
-  return <p className="rounded-2xl border-l-4 border-[#7d5027] bg-[#f7eadc] px-4 py-3 text-center text-sm font-bold text-[#5f3c1d] shadow-[inset_0_1px_0_rgb(255_255_255/0.7)]">Money held until you confirm.</p>;
+  return <p className="rounded-2xl border-l-4 border-[#0B3C6D] bg-[#E8EFF7] px-4 py-3 text-center text-sm font-bold text-[#072A4D] shadow-[inset_0_1px_0_rgb(255_255_255/0.7)]">Money held until you confirm.</p>;
 }
 
 function friendlyError(err) {
@@ -431,12 +431,12 @@ export default function SignIn() {
               className={loginInputCls}
             />
           </label>
-          <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#eadbc9] bg-[#fffaf5] p-2 [&_iframe]:max-w-full"><Turnstile onToken={setCaptchaToken} resetKey={captchaReset} /></div>
+          <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#D9E0E8] bg-[#F4F6F9] p-2 [&_iframe]:max-w-full"><Turnstile onToken={setCaptchaToken} resetKey={captchaReset} /></div>
           <GhostButton className="pm-login-ghost w-full" onClick={forgotPassword} disabled={resetBusy || (TURNSTILE_SITE_KEY && !captchaToken)}>
             {resetSent ? "Send again" : resetBusy ? "Sending…" : "Send a new reset link"}
           </GhostButton>
           {resetSent ? (
-            <p className="rounded-xl border border-[#eadbc9] bg-[#fff7ee] p-3 text-sm text-[#5f3c1d]">
+            <p className="rounded-xl border border-[#D9E0E8] bg-[#FFF1EC] p-3 text-sm text-[#072A4D]">
               Check your inbox — a password reset link is on its way to {email.trim()}.
             </p>
           ) : null}
@@ -470,7 +470,7 @@ export default function SignIn() {
         />
         <div aria-label={`Sign in step ${step} of 2`} className="flex items-center gap-2">
           {[1, 2].map((n) => (
-            <span key={n} className={`h-1.5 flex-1 rounded-full ${step >= n ? "bg-[#7d5027] shadow-[0_2px_8px_rgb(125_80_39/0.45)]" : "bg-[#eadbc9]"}`} />
+            <span key={n} className={`h-1.5 flex-1 rounded-full ${step >= n ? "bg-[#0B3C6D] shadow-[0_2px_8px_rgb(255_107_74/0.45)]" : "bg-[#D9E0E8]"}`} />
           ))}
           <span className="text-xs font-bold text-neutral-500">Step {step} of 2</span>
         </div>
@@ -499,24 +499,24 @@ export default function SignIn() {
               </PrimaryButton>
             </form>
             <div className="flex items-center gap-3 text-xs font-bold uppercase tracking-wide text-neutral-400">
-              <span className="h-px flex-1 bg-[#eadbc9]" /> or <span className="h-px flex-1 bg-[#eadbc9]" />
+              <span className="h-px flex-1 bg-[#D9E0E8]" /> or <span className="h-px flex-1 bg-[#D9E0E8]" />
             </div>
             <GhostButton className="pm-login-ghost w-full" onClick={google} disabled={busy}>
               <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-full border border-neutral-300 text-sm font-black text-black">G</span>
               Continue with Google
             </GhostButton>
-            <Link to="/signup" className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#7d5027] bg-[#fff7ee] px-4 py-2 text-sm font-bold text-[#7d5027] shadow-[0_6px_18px_rgb(125_80_39/0.14)] transition hover:-translate-y-0.5">
+            <Link to="/signup" className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#0B3C6D] bg-[#FFF1EC] px-4 py-2 text-sm font-bold text-[#0B3C6D] shadow-[0_6px_18px_rgb(255_107_74/0.14)] transition hover:-translate-y-0.5">
               New here? Create student account
             </Link>
           </div>
         ) : (
           <div key="step2" className="pm-login-step space-y-5">
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#eadbc9] bg-[#fff7ee] px-4 py-3">
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#D9E0E8] bg-[#FFF1EC] px-4 py-3">
               <div className="min-w-0">
                 <p className="text-xs font-bold uppercase tracking-wide text-neutral-400">Signing in as</p>
                 <p className="truncate text-sm font-bold">{email.trim()}</p>
               </div>
-              <button type="button" onClick={() => { setStep(1); setError(""); setCaptchaToken(""); setCaptchaReset((n) => n + 1); }} className="shrink-0 text-sm font-bold text-[#7d5027] underline">
+              <button type="button" onClick={() => { setStep(1); setError(""); setCaptchaToken(""); setCaptchaReset((n) => n + 1); }} className="shrink-0 text-sm font-bold text-[#0B3C6D] underline">
                 Change
               </button>
             </div>
@@ -543,11 +543,11 @@ export default function SignIn() {
                     {showPassword ? "🙈" : "👁"}
                   </button>
                 </div>
-                <Link to="/forgot-password" state={{ email: email.trim() }} className="mt-2 inline-flex min-h-8 items-center text-sm font-bold text-[#7d5027] underline">
+                <Link to="/forgot-password" state={{ email: email.trim() }} className="mt-2 inline-flex min-h-8 items-center text-sm font-bold text-[#0B3C6D] underline">
                   Forgot your password?
                 </Link>
               </div>
-              <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#eadbc9] bg-[#fffaf5] p-2 [&_iframe]:max-w-full">
+              <div className="pm-login-captcha w-full overflow-hidden rounded-2xl border border-[#D9E0E8] bg-[#F4F6F9] p-2 [&_iframe]:max-w-full">
                 <Turnstile onToken={setCaptchaToken} resetKey={captchaReset} />
               </div>
               {error ? <p className={errorCls}>{error}</p> : null}

@@ -429,29 +429,29 @@ export default function Dashboard() {
         <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">{planNotice}</p>
       ) : null}
       <div className="grid grid-cols-3 gap-3 text-center">
-        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#161616]">
+        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#13263F]">
           <p className="text-2xl font-extrabold">{listings.length}</p>
           <p className="mt-1 text-xs text-neutral-500">Listings</p>
         </div>
-        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#161616]">
+        <div className="rounded-[18px] border border-neutral-200 bg-neutral-50 px-2 py-[18px] dark:border-neutral-800 dark:bg-[#13263F]">
           <p className="text-2xl font-extrabold">{listings.filter((l) => l.status === "sold").length}</p>
           <p className="mt-1 text-xs text-neutral-500">Sold</p>
         </div>
-        <div className="rounded-[18px] border border-brown bg-neutral-50 px-2 py-[18px] dark:bg-[#161616]">
-          <p className="break-words text-2xl font-extrabold text-brown dark:text-[#e8b07d]">{totalValueText || formatMoney(0, "NGN")}</p>
+        <div className="rounded-[18px] border border-brown bg-neutral-50 px-2 py-[18px] dark:bg-[#13263F]">
+          <p className="break-words text-2xl font-extrabold text-brown dark:text-[#FFB59F]">{totalValueText || formatMoney(0, "NGN")}</p>
           <p className="mt-1 text-xs text-neutral-500">Active value</p>
         </div>
       </div>
       <SellerRadar listings={listings} orders={orders} saveCounts={saveCounts} userId={user?.id} />
       <Link
         to="/plans"
-        className="flex min-h-14 items-center justify-between gap-3 rounded-[18px] border border-brown bg-brown-soft p-[18px] dark:bg-[#2a1c0e]"
+        className="flex min-h-14 items-center justify-between gap-3 rounded-[18px] border border-brown bg-brown-soft p-[18px] dark:bg-[#13263F]"
       >
         <span>
           <span className="block font-bold">Boost your items</span>
-          <span className="mt-0.5 block text-sm text-brown-dark dark:text-[#d8b48f]">From ₦500 · plans available</span>
+          <span className="mt-0.5 block text-sm text-brown-dark dark:text-[#FFB59F]">From ₦500 · plans available</span>
         </span>
-        <span aria-hidden="true" className="text-2xl text-brown dark:text-[#e8b07d]">›</span>
+        <span aria-hidden="true" className="text-2xl text-brown dark:text-[#FFB59F]">›</span>
       </Link>
       {/* Morning deep check 2026-12-01 (m37): the tiles above count
           only the loaded page, while the list below says "Showing
@@ -465,7 +465,7 @@ export default function Dashboard() {
 
       <div>
         <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">My orders</h2>
-        <div className="mt-2 overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#161616]">
+        <div className="mt-2 overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#13263F]">
           {[
             ["buying", "🧾 Buying", orders.filter((o) => o.buyer_id === user?.id).length],
             ["selling", "📦 Selling", orders.filter((o) => o.buyer_id !== user?.id).length],
@@ -477,7 +477,7 @@ export default function Dashboard() {
                 setOrderFilter(orderFilter === key ? "all" : key);
                 ordersRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
-              className={`flex min-h-14 w-full items-center justify-between px-[18px] text-left text-[15px] ${i ? "border-t border-neutral-200 dark:border-neutral-800" : ""} ${orderFilter === key ? "font-bold text-brown dark:text-[#e8b07d]" : ""}`}
+              className={`flex min-h-14 w-full items-center justify-between px-[18px] text-left text-[15px] ${i ? "border-t border-neutral-200 dark:border-neutral-800" : ""} ${orderFilter === key ? "font-bold text-brown dark:text-[#FFB59F]" : ""}`}
             >
               <span>{label}</span>
               <span className="text-neutral-500">{count} ›</span>
@@ -508,7 +508,7 @@ export default function Dashboard() {
             <Link
               key={o.id}
               to={`/order/${o.id}`}
-              className="flex min-h-14 items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#161616]"
+              className="flex min-h-14 items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#13263F]"
             >
               <div className="flex-1">
                 <p className="text-sm font-semibold">
@@ -567,7 +567,7 @@ export default function Dashboard() {
         <div className="space-y-3">
           {listings.map((d) => (
             <div key={d.id}>
-              <div className="flex items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#161616]">
+              <div className="flex items-center gap-3 rounded-[18px] border border-neutral-200 bg-neutral-50 p-[18px] dark:border-neutral-800 dark:bg-[#13263F]">
                 <Link to={`/listing/${d.id}`} className="shrink-0">
                   {d.photos?.[0] ? (
                     <img src={d.photos[0]} alt={d.title} className="h-14 w-14 rounded-xl object-cover" />

@@ -1,0 +1,129 @@
+import { useEffect, useState } from "react";
+import { GhostButton, PrimaryButton, inputCls } from "./ui";
+import { formatMoney } from "../lib/fees";
+import { assignGigDelivery, assignGigDropoff, fetchGigDelivery, fetchGigDeliveryQueue, fetchGigDropoff, fetchGigQueue, gigBuyerSearchUrl, gigSearchUrl, markGigDropped, requestGigDropoff, saveGigDelivery } from "../lib/gigDropoff";
+
+// Seller panel: request nearest park, then drop parcel. No exact home address.
+export function GigSellerPanel({ order }) {
+  const [row, setRow] = useState(null);
+  const [f, setF] = useState({ area: "", city: "", state: "" });
+  const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { fetchGigDropoff(order.id).then(setRow); }, [order.id]);
+  if (order.delivery_method !== "shipping" || !["held", "shipped"].includes(order.status)) return null;
+  const run = async (fn, ok) => { setBusy(true); setMsg(""); try { setRow(await fn()); setMsg(ok); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+  return <section className="space-y-3 rounded-2xl border border-brown p-4">
+    <h2 className="text-lg font-bold">GIG drop-off — PulseMarket pays GIG</h2>
+    <p className="text-sm text-neutral-500">You only drop the parcel at the park we give you. Do not pay GIG at the park.</p>
+    {!row ? <>
+      {["area", "city", "state"].map((k) => <label key={k} className="block text-sm font-semibold capitalize">{k === "area" ? "Your area (not exact home address)" : k}
+        <input className={`${inputCls} mt-1`} value={f[k]} maxLength={80} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+      <PrimaryButton className="w-full py-3" disabled={busy || !f.area.trim() || !f.city.trim() || !f.state.trim()}
+        onClick={() => run(() => requestGigDropoff(order, f), "Request sent. We will find your nearest GIG park and pay GIG.")}>Request my GIG park</PrimaryButton>
+    </> : row.status === "requested" ? <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
+    : <div className="space-y-2 text-sm">
+        <p><b>Park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>
+        <p><b>Show this code:</b> <span className="text-xl font-bold tracking-widest">{row.drop_code}</span>{row.booking_ref ? <> · Booking <b>{row.booking_ref}</b></> : null}</p>
+        <p>{row.paid_at ? "✅ PulseMarket has paid GIG. Do not pay at the park." : "⏳ Wait — PulseMarket is paying GIG. Do not drop or pay yet."}</p>
+        {row.paid_at && row.status !== "dropped" && <PrimaryButton className="w-full py-3" disabled={busy}
+          onClick={() => run(() => markGigDropped(order.id), "Marked dropped. Now add waybill/receipt proof below.")}>I dropped the parcel</PrimaryButton>}
+        {row.status === "dropped" && <p className="font-semibold">Dropped ✓ Add waybill + receipt photo proof below for checkpoint tracking.</p>}
+      </div>}
+    {msg && <p className="text-sm">{msg}</p>}
+  </section>;
+}
+
+// Admin/Rio queue: assign nearest park manually, record Richard's GIG payment.
+export function GigAdminQueue() {
+  const [rows, setRows] = useState([]); const [buyers, setBuyers] = useState([]); const [forms, setForms] = useState({}); const [msg, setMsg] = useState("");
+  const load = () => { fetchGigQueue().then(setRows).catch((e) => setMsg(e.message)); fetchGigDeliveryQueue().then(setBuyers).catch((e) => setMsg(e.message)); };
+  useEffect(() => { load(); }, []);
+  const set = (id, k, v) => setForms((s) => ({ ...s, [id]: { parkName: "", parkAddress: "", parkCity: "", bookingRef: "", actualCost: "", paid: true, ...s[id], [k]: v } }));
+  return <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+    <h2 className="font-semibold">GIG drop-off queue ({rows.length})</h2>
+    <p className="text-sm text-neutral-500">Richard pays GIG himself. Assign nearest park manually — no invented park list. Difference vs estimate is recorded for buyer top-up/refund.</p>
+    {msg && <p className="text-sm">{msg}</p>}
+    {rows.length === 0 ? <p className="text-sm text-neutral-500">No GIG drop-off requests waiting.</p> : rows.map((r) => {
+      const f = forms[r.order_id] || { parkName: r.park_name || "", parkAddress: r.park_address || "", parkCity: r.park_city || "", bookingRef: r.booking_ref || "", actualCost: r.actual_carrier_cost ?? "", paid: true };
+      const est = (r.order?.shipping_fee || 0) - (r.order?.handling_fee || 0);
+      return <div key={r.order_id} className="space-y-2 rounded-xl border p-3 text-sm">
+        <p><b>Order {r.order?.code || r.order_id}</b> · Seller area: {r.seller_area}, {r.seller_city}, {r.seller_state} · Ship to {r.order?.ship_to_state || "—"}</p>
+        <p>Buyer shipping estimate (carrier part): <b>{formatMoney(est, r.order?.currency)}</b> + handling {formatMoney(r.order?.handling_fee || 0, r.order?.currency)} stays PulseMarket.</p>
+        <a className="font-semibold text-brown underline" href={gigSearchUrl(r)} target="_blank" rel="noopener noreferrer">Search nearest GIG park on Maps ↗</a>
+        {[["parkName", "Park name"], ["parkAddress", "Park address"], ["parkCity", "Park city"], ["bookingRef", "GIG booking reference"], ["actualCost", "Actual GIG cost Richard paid (₦)"]].map(([k, label]) =>
+          <label key={k} className="block font-semibold">{label}<input className={`${inputCls} mt-1`} inputMode={k === "actualCost" ? "numeric" : undefined}
+            value={f[k]} onChange={(e) => set(r.order_id, k, e.target.value)} /></label>)}
+        <label className="flex gap-2"><input type="checkbox" checked={f.paid} onChange={(e) => set(r.order_id, "paid", e.target.checked)} /> Richard has paid GIG</label>
+        <PrimaryButton className="w-full py-3" disabled={!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()}
+          onClick={async () => { try { const s = await assignGigDropoff(r, f); setMsg(`Seller notified. Difference ${formatMoney(s.difference || 0, r.order?.currency)} (${s.payment_status}).`); load(); } catch (e) { setMsg(e.message); } }}>
+          Assign park + notify seller</PrimaryButton>
+      </div>;
+    })}
+    <h3 className="pt-2 font-semibold">Buyer delivery places ({buyers.length})</h3>
+    <p className="text-sm text-neutral-500">Private buyer address/phone — team only, never share with seller. Assign nearest park, or confirm home delivery only if GIG agrees.</p>
+    {buyers.length === 0 ? <p className="text-sm text-neutral-500">No buyer delivery places waiting.</p> : buyers.map((r) => {
+      const key = `b-${r.order_id}`;
+      const f = forms[key] || { mode: r.mode || r.preference || "pickup", parkName: r.park_name || "", parkAddress: r.park_address || "", parkCity: r.park_city || r.buyer_city || "", instructions: r.instructions || "", ready: r.status === "ready" };
+      return <div key={key} className="space-y-2 rounded-xl border p-3 text-sm">
+        <p><b>Order {r.order?.code || r.order_id}</b> · Buyer: {r.buyer_area}, {r.buyer_city}, {r.order?.ship_to_state} · wants {r.preference}</p>
+        <p>Address: {r.buyer_address} · Phone: {r.buyer_phone}</p>
+        <a className="font-semibold text-brown underline" href={gigBuyerSearchUrl(r)} target="_blank" rel="noopener noreferrer">Search nearest GIG park for buyer ↗</a>
+        <label className="block font-semibold">Delivery mode
+          <select className={`${inputCls} mt-1`} value={f.mode} onChange={(e) => set(key, "mode", e.target.value)}>
+            <option value="pickup">GIG park pickup</option>
+            <option value="home">Home delivery (only if GIG confirmed)</option>
+          </select></label>
+        {f.mode === "pickup" && [["parkName","Buyer park name"],["parkAddress","Buyer park address"],["parkCity","Buyer park city"]].map(([k,label]) =>
+          <label key={k} className="block font-semibold">{label}<input className={`${inputCls} mt-1`} value={f[k]} onChange={(e) => set(key, k, e.target.value)} /></label>)}
+        <label className="block font-semibold">Instructions for buyer<input className={`${inputCls} mt-1`} value={f.instructions} onChange={(e) => set(key, "instructions", e.target.value)} /></label>
+        <label className="flex gap-2"><input type="checkbox" checked={f.ready} onChange={(e) => set(key, "ready", e.target.checked)} /> Parcel ready for pickup</label>
+        <PrimaryButton className="w-full py-3" disabled={f.mode === "pickup" && (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim())}
+          onClick={async () => { try { await assignGigDelivery(r, f); setMsg("Buyer notified with delivery place."); load(); } catch (e) { setMsg(e.message); } }}>
+          Save buyer place + notify buyer</PrimaryButton>
+      </div>;
+    })}
+    <GhostButton onClick={load}>Refresh GIG queue</GhostButton>
+  </section>;
+}
+
+// Buyer panel: private location + assigned nearest park / pickup code.
+export function GigBuyerPanel({ order }) {
+  const [row, setRow] = useState(null); const [loaded, setLoaded] = useState(false);
+  const [f, setF] = useState({ city: "", area: "", address: "", phone: "", preference: "pickup" });
+  const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { fetchGigDelivery(order.id).then((r) => { setRow(r); setLoaded(true); }); }, [order.id]);
+  if (order.delivery_method !== "shipping") return null;
+  const save = async () => { setBusy(true); setMsg("");
+    try { setRow(await saveGigDelivery(order.id, f)); setMsg("Saved privately. We will find your nearest GIG park."); }
+    catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+  return <section className="space-y-3 rounded-2xl border border-brown p-4">
+    <h2 className="text-lg font-bold">Your GIG delivery place</h2>
+    {!loaded ? <p className="text-sm text-neutral-500">Loading…</p>
+    : !row ? <>
+      <p className="text-sm text-neutral-500">Add your city, area, address and phone. Only you and the PulseMarket team see them — never the seller. We find your nearest GIG park.</p>
+      {[["city","City"],["area","Area"],["address","Delivery address"],["phone","Phone for GIG"]].map(([k,label]) =>
+        <label key={k} className="block text-sm font-semibold">{label}
+          <input className={`${inputCls} mt-1`} value={f[k]} maxLength={k === "address" ? 240 : 80}
+            inputMode={k === "phone" ? "tel" : undefined}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+      <div className="grid grid-cols-2 gap-2">
+        {[["pickup","GIG park pickup"],["home","Home delivery (team confirms)"]].map(([v,t]) =>
+          <button key={v} type="button" onClick={() => setF({ ...f, preference: v })}
+            className={`rounded-xl border px-3 py-3 text-sm font-semibold ${f.preference === v ? "border-brown bg-brown-soft" : "border-neutral-300"}`}>{t}</button>)}
+      </div>
+      <PrimaryButton className="w-full py-3" disabled={busy || !f.city.trim() || !f.area.trim() || !f.address.trim() || !f.phone.trim()} onClick={save}>Save my delivery place</PrimaryButton>
+    </> : <div className="space-y-2 text-sm">
+      <p><b>You chose:</b> {row.preference === "home" ? "Home delivery — team confirms with GIG first" : "GIG park pickup"} · {row.buyer_area}, {row.buyer_city}, {order.ship_to_state}</p>
+      {row.status === "requested" && <p className="font-semibold">Finding your nearest GIG park… We will show it here.</p>}
+      {row.mode === "home" && row.status !== "requested" && <p>🏠 Home delivery confirmed by the team. Keep your phone close — GIG will call you.</p>}
+      {row.mode === "pickup" && row.park_name && <>
+        <p><b>Your GIG park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>
+        <p><b>Pickup code:</b> <span className="text-xl font-bold tracking-widest">{row.pickup_code}</span></p>
+        <p>{row.status === "ready" ? "✅ Ready — go to the park with your ID and pickup code." : "⏳ Park assigned. Wait for the ready message before you go."}</p>
+        {row.instructions && <p>{row.instructions}</p>}
+        <a className="font-semibold text-brown underline" target="_blank" rel="noopener noreferrer"
+          href={`https://www.google.com/maps/search/${encodeURIComponent(`GIG Logistics ${row.park_name} ${row.park_address} ${row.park_city}`)}`}>Show park on Maps ↗</a>
+      </>}
+    </div>}
+    {msg && <p className="text-sm">{msg}</p>}
+  </section>;
+}

@@ -145,7 +145,7 @@ export default function RatingForm({ order, onSubmitted }) {
   }
 
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-black">
+    <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#0F172A]">
       <p className="text-sm font-bold">Rate the seller</p>
       <p className="mt-1 text-sm text-neutral-500">
         How did this deal go? Your rating helps other students trust this
@@ -163,7 +163,7 @@ export default function RatingForm({ order, onSubmitted }) {
         maxLength={280}
         disabled={busy}
         placeholder="Short comment (optional) — e.g. item as described, met on time"
-        className="mt-3 min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(125_80_39/0.18)] dark:border-neutral-700 dark:bg-black sm:text-sm"
+        className="mt-3 min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base focus:border-brown focus:shadow-[0_0_0_3px_rgb(255_107_74/0.18)] dark:border-neutral-700 dark:bg-[#0F172A] sm:text-sm"
       />
       <p className="mt-1 text-right text-xs text-neutral-400">
         {comment.length}/280

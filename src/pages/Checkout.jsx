@@ -15,6 +15,7 @@ import { createOrder } from "../lib/orders";
 import { OWNER_EMAIL, shippingZone } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { EmptyState, GhostButton, PrimaryButton, inputCls } from "../components/ui";
+import { WeightBreakdown } from "../components/ParcelWeightField";
 
 // Night deep check 2026-12-01: a read with a ~15s ceiling — a hung
 // read rejects instead of leaving the page waiting for ever (same
@@ -48,6 +49,7 @@ export default function Checkout() {
   const [deliveryMethod, setDeliveryMethod] = useState("meetup");
   const [meetupSpot, setMeetupSpot] = useState("");
   const [shipToState, setShipToState] = useState("");
+  const [buyerDelivery, setBuyerDelivery] = useState({ city: "", area: "", address: "", phone: "", preference: "pickup" });
   const [reserving, setReserving] = useState(false);
   const [step, setStep] = useState(1); // 2-step checkout (Richard approved 2026-12-13)
   // 2026-12-18: the tick used to render unconditionally at the
@@ -149,6 +151,7 @@ export default function Checkout() {
     // shipping-only listings, and the verification read re-fills
     // the buyer's own state, so this reset cannot strand one.)
     setShipToState("");
+    setBuyerDelivery({ city: "", area: "", address: "", phone: "", preference: "pickup" });
     setPaymentMethod("cash");
     setStep(1);
     // Night deep check 2026-12-12: a failed verification read
@@ -353,15 +356,14 @@ export default function Checkout() {
       // parcel actually goes to, which the buyer picks below. Until
       // they pick, there is no zone and no shipping fee.
       deliveryMethod === "shipping" && listing && shipToState.trim()
-        ? shippingZone(shipToState.trim(), listing.state, buyerCountry, listingCountry, listingCurrency)
+        ? shippingZone(shipToState.trim(), listing.state, buyerCountry, listingCountry, listingCurrency, listing.parcel_weight_kg)
         : null,
     [deliveryMethod, shipToState, buyerCountry, listing, listingCountry, listingCurrency]
   );
   // Shipping shown = zone/carrier fee + 5% handling (locked
   // 2026-12-13), matching createOrder's stored shipping_fee.
-  const shippingBase = zone ? zone.fee : 0;
-  const shippingHandling = Math.round(shippingBase * 0.05);
-  const shippingFee = shippingBase + shippingHandling;
+  const shippingFee = zone ? zone.shippingTotal : 0;
+  const shippingBlocked = deliveryMethod === "shipping" && !!zone?.blocked;
   const total = fees ? fees.total + shippingFee : 0;
   // Morning deep check 2026-12-01 (m1): the summary estimate is
   // the FULL total (fees + shipping), not fees.total alone.
@@ -518,6 +520,14 @@ export default function Checkout() {
       setError("Choose the state to ship to.");
       return;
     }
+    if (deliveryMethod === "shipping" && (!buyerDelivery.city.trim() || !buyerDelivery.area.trim() || !buyerDelivery.address.trim() || !/^\+?[0-9\s-]{7,20}$/.test(buyerDelivery.phone.trim()))) {
+      setError("Add your delivery city, area, address and phone so we can find your nearest GIG park.");
+      return;
+    }
+    if (shippingBlocked) {
+      setError("The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced. Ask the seller to edit the listing and add the weight, or meet in person.");
+      return;
+    }
     // Night deep check 2026-11-29: an unknown buyer country ("")
     // means the verification read never settled — do not reserve a
     // shipping order with nowhere to ship to.
@@ -662,7 +672,7 @@ export default function Checkout() {
       // state/country/currency/courier/methods were not — a seller
       // edit while checkout sat open could reserve at a higher
       // total than shown. Any terms change refreshes + refuses.
-      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.delivery_methods, l.ships_to, l.status]);
+      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.parcel_weight_kg, l.item_weight_kg, l.packaging_weight_kg, l.delivery_methods, l.ships_to, l.status]);
       if (termsOf(freshListing) !== termsOf(listing)) {
         setListing(freshListing);
         throw new Error("The listing details changed — check the delivery options and total, then try again.");
@@ -694,6 +704,7 @@ export default function Checkout() {
         shipToCountry: deliveryMethod === "shipping" ? buyerCountry : null,
         agreedPrice: effectivePrice !== null && effectivePrice < listing.price ? effectivePrice : null,
         conversationId: freshConv?.id || conversationId,
+        buyerDelivery: deliveryMethod === "shipping" ? buyerDelivery : null,
       });
       let order;
       try {
@@ -800,7 +811,8 @@ export default function Checkout() {
           ? "Shipping within your state"
           : "Shipping outside your state";
   const totalLabel =
-    deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency);
+    shippingBlocked ? "Weight needed"
+    : deliveryMethod === "shipping" && !zone ? "To be confirmed" : formatMoney(total, listingCurrency);
   const optionCls = (on) =>
     `pressable fx-tile w-full rounded-2xl border px-4 py-4 text-left text-sm font-semibold disabled:opacity-40 ${
       on ? "border-brown bg-brown-soft" : "border-neutral-300 dark:border-neutral-700"
@@ -826,12 +838,9 @@ export default function Checkout() {
       {deliveryMethod === "shipping" ? (
         <>
           <div className="flex justify-between">
-            <dt>Shipping {zone?.isEstimate ? "(estimate)" : ""}</dt>
-            <dd className="font-semibold">{!zone ? "—" : zone.teamConfirmed ? "To be confirmed" : formatMoney(shippingBase, listingCurrency)}</dd>
+            <dt>Shipping (includes handling){zone?.weightKg ? ` · ${zone.weightKg}kg total` : ""}</dt>
+            <dd className="font-semibold">{!zone ? "—" : zone.blocked ? "Weight needed" : zone.teamConfirmed ? "To be confirmed" : formatMoney(shippingFee, listingCurrency)}</dd>
           </div>
-          {zone && !zone.teamConfirmed ? (
-            <div className="flex justify-between"><dt>Handling (5%)</dt><dd className="font-semibold">{formatMoney(shippingHandling, listingCurrency)}</dd></div>
-          ) : null}
         </>
       ) : null}
       <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
@@ -958,13 +967,36 @@ export default function Checkout() {
                 </select>
               </label>
             )}
-            <p className="text-sm">Transport: Sent with <span className="font-semibold">{listingTransport || "transport to be agreed"}</span> — the seller adds the plate or flight number when they submit shipping proof.</p>
-            {zone && (
-              <p className="text-sm text-neutral-500">
-                Shipping zone: {zone.label} — {zone.teamConfirmed ? "to be confirmed by the team" : `${formatMoney(shippingBase, listingCurrency)} + ${formatMoney(shippingHandling, listingCurrency)} handling`}
-                {zone.isEstimate ? " (estimate — exact fee confirmed by the team when the parcel is booked)" : ""}
+            <div className="space-y-2 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
+              <p className="text-sm font-bold">Where should GIG bring it?</p>
+              <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them. We use your area to find your nearest GIG park.</p>
+              {[["city","City","e.g. Port Harcourt"],["area","Area","e.g. Choba"],["address","Delivery address","House / street / landmark"],["phone","Phone for GIG","e.g. 0803 000 0000"]].map(([k,label,ph]) => (
+                <label key={k} className="block text-sm font-semibold">{label}
+                  <input value={buyerDelivery[k]} maxLength={k === "address" ? 240 : 80} placeholder={ph}
+                    inputMode={k === "phone" ? "tel" : undefined} autoComplete={k === "phone" ? "tel" : k === "address" ? "street-address" : undefined}
+                    onChange={(e) => setBuyerDelivery({ ...buyerDelivery, [k]: e.target.value })} className={`${inputCls} mt-1`} />
+                </label>
+              ))}
+              <div className="grid grid-cols-2 gap-2">
+                {[["pickup","🏢 GIG park pickup","We show your nearest park + pickup code"],["home","🏠 Home delivery","Team confirms with GIG first — not promised yet"]].map(([v,t,d]) => (
+                  <button key={v} type="button" onClick={() => setBuyerDelivery({ ...buyerDelivery, preference: v })}
+                    className={optionCls(buyerDelivery.preference === v)}>{t}<span className="block text-xs font-normal text-neutral-500">{d}</span></button>
+                ))}
+              </div>
+            </div>
+            <WeightBreakdown listing={listing} className="text-sm"/>
+            <p className="text-sm">Shipping money goes to PulseMarket for GIG booking — PulseMarket pays GIG, seller only drops the parcel at the nearest GIG park and does not pay at the park.</p>
+            {zone?.blocked ? (
+              <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
+                The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced — we never guess it. Ask the seller to edit the listing and add the weight, or meet in person.
               </p>
-            )}
+            ) : zone ? (
+              <p className="text-sm text-neutral-500">
+                {zone.teamConfirmed
+                  ? "Shipping to be confirmed by the team. Reserve now, pay the item total, and top up the shipping amount the team confirms before the parcel is booked."
+                  : `Shipping ${formatMoney(shippingFee, listingCurrency)} for this ${zone.weightKg}kg total parcel (includes handling). If the parcel weighs more at drop-off, we will tell you the difference first.`}
+              </p>
+            ) : null}
             {!zone && <p className="text-xs text-neutral-500">Choose the state to ship to — the shipping fee and total will update.</p>}
           </div>
         )}
@@ -993,8 +1025,8 @@ export default function Checkout() {
 
       <section className="rounded-3xl border border-neutral-200 p-5 dark:border-neutral-800">
         {breakdown}
-        {zone?.teamConfirmed ? (
-          <p className="mt-2 text-xs text-neutral-500">Shipping is confirmed by the PulseMarket team — no fee is shown here yet. Transfer the total above now; the team will confirm the shipping fee and tell you the extra amount to top up before the parcel is booked.</p>
+        {zone?.teamConfirmed && !zone.blocked ? (
+          <p className="mt-2 text-xs text-neutral-500">Shipping to be confirmed by the PulseMarket team — no shipping fee is included above yet. Transfer the total above now; the team confirms the shipping amount (includes handling) and you top up that amount before the money is held and the parcel is booked.</p>
         ) : null}
       </section>
 
@@ -1022,7 +1054,7 @@ export default function Checkout() {
         </p>
       )}
 
-      <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
+      <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || shippingBlocked || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
         {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : `Reserve — Put on Hold${deliveryMethod === "shipping" && !zone ? "" : ` · ${totalLabel}`}`}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">

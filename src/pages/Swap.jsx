@@ -16,6 +16,8 @@ import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured } from "../lib/supabase";
 import { GhostButton, PrimaryButton, SellSwapTabs, inputCls } from "../components/ui";
 import { useAuth } from "../lib/auth";
+import ParcelWeightField from "../components/ParcelWeightField";
+import { validParcelWeightKg, weightFields } from "../lib/gigRates";
 
 function downscale(file) {
   return new Promise((resolve, reject) => {
@@ -56,6 +58,7 @@ export default function Swap({ verification }) {
   const [video, setVideo] = useState(null);
   const [delivery, setDelivery] = useState("");
   const [courier, setCourier] = useState("");
+  const [parcelWeight, setParcelWeight] = useState({normal:"",packaging:"",total:"",totalOnly:false});
   const [shipsTo, setShipsTo] = useState("");
   const [spot, setSpot] = useState("");
   const [region, setRegion] = useState("");
@@ -115,6 +118,7 @@ export default function Swap({ verification }) {
     if (photos.length === 0) m.push("At least 1 photo");
     if (!delivery) m.push("Delivery choice");
     if (delivery === "shipping" && (!courier.trim() || !shipsTo)) m.push("Transport and who can swap");
+    if (delivery === "shipping" && !validParcelWeightKg(weightFields(parcelWeight).parcel_weight_kg)) m.push("Parcel weight in kg (weigh it with packaging)");
     if (delivery === "meetup" && !spot) m.push("Safe meetup spot");
     if (isOrdinary && !region.trim()) m.push("State / region");
     if (!/^\d+$/.test(String(price).trim()) || Number(price) <= 0) m.push("Your price (whole numbers only)");
@@ -163,6 +167,7 @@ export default function Swap({ verification }) {
         ships_to: delivery === "shipping" ? shipsTo : "same_state",
         delivery_methods: delivery === "shipping" ? ["shipping"] : ["meetup"],
         courier: delivery === "shipping" ? courier.trim() : null,
+        ...(delivery==="shipping"?weightFields(parcelWeight):{parcel_weight_kg:null,item_weight_kg:null,packaging_weight_kg:null}),
         meetup_spot: delivery === "meetup" ? spot : null,
         photos: photoUrls,
         status: "active",
@@ -281,6 +286,7 @@ export default function Swap({ verification }) {
             <label className="block text-sm font-semibold">Transport you will send it with
               <input value={courier} onChange={(e) => setCourier(e.target.value)} maxLength={120} placeholder="e.g. GIG Logistics" className={`${inputCls} mt-1`} />
             </label>
+            <ParcelWeightField value={parcelWeight} onChange={setParcelWeight} />
             <div className="flex gap-2">
               {[["same_state", "Same state only"], ["nationwide", "Anywhere"]].map(([v, l]) => (
                 <button key={v} onClick={() => setShipsTo(v)}
@@ -323,7 +329,7 @@ export default function Swap({ verification }) {
 
       {error ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
 
-      <div className="fixed inset-x-0 bottom-16 z-30 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
+      <div className="fixed inset-x-0 bottom-16 z-30 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-neutral-800 dark:bg-[#0F172A]/95">
         <div className="mx-auto max-w-2xl">
           <button onClick={post} disabled={posting}
             className="w-full rounded-full bg-brown px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">

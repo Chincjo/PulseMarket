@@ -35,7 +35,7 @@ function RowIcon({ d }) {
   );
 }
 const cardCls =
-  "overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#161616]";
+  "overflow-hidden rounded-[18px] border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#13263F]";
 function BalanceRow({ icon, label, sub, amount, last }) {
   return (
     <div className={`flex min-h-14 items-center gap-3 px-[18px] py-3 ${last ? "" : "border-b border-neutral-200 dark:border-neutral-800"}`}>
@@ -225,7 +225,7 @@ export default function Wallet() {
                   type="button"
                   disabled={available <= 0}
                   onClick={() => setShowWithdraw(true)}
-                  className="pressable mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-brown px-10 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(74_46_21/0.25)] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none dark:disabled:bg-neutral-800"
+                  className="pressable mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-brown px-10 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(11_60_109/0.25)] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none dark:disabled:bg-neutral-800"
                 >
                   Withdraw
                 </button>
@@ -253,7 +253,7 @@ export default function Wallet() {
       )}
 
       {showWithdraw && hasAnyAvailable && (
-        <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#2a1c0e]">
+        <div className="rounded-[18px] border border-brown bg-brown-soft p-5 dark:bg-[#13263F]">
           <h2 className="text-lg font-bold">Request a withdrawal</h2>
           {currencies
             .filter((c) => (byCurrency[c]?.available || 0) > 0)
@@ -319,7 +319,7 @@ export default function Wallet() {
                       {entry.note ? ` · ${entry.note}` : ""}
                     </span>
                   </span>
-                  <span className={`shrink-0 text-[15px] font-bold ${entry.amount < 0 ? "text-neutral-500" : "text-brown-dark dark:text-[#e8b07d]"}`}>
+                  <span className={`shrink-0 text-[15px] font-bold ${entry.amount < 0 ? "text-neutral-500" : "text-brown-dark dark:text-[#FFB59F]"}`}>
                     {entry.amount < 0 ? "−" : "+"}
                     {formatMoney(Math.abs(entry.amount), entry.currency || "NGN")}
                   </span>

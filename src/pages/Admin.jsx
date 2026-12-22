@@ -82,6 +82,8 @@ import { recordWithdrawalPayout } from "../lib/wallet";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import UserReportExport from "../components/UserReportExport";
 import { AdminPinGate } from "../components/SecurityFinish";
+import { GigAdminQueue } from "../components/GigDropoffPanel";
+import { AdminAiPanel } from "../components/ShadowAiPanel";
 
 // Night deep check 2026-12-06: the five secondary lists below had
 // no timeout — a hung read left the section on "No X waiting" for
@@ -967,7 +969,7 @@ function AdminPanel() {
         notifyUser(ord.buyer_id, {
           kind: "order",
           title: "Shipping fee confirmed",
-          body: `The shipping fee for order ${ord.code} is ${formatMoney(newShipping, ord.currency)} (carrier ${formatMoney(fee, ord.currency)} + 5% handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, ord.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
+          body: `Shipping for order ${ord.code} is ${formatMoney(newShipping, ord.currency)} (includes handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, ord.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
           link: `/order/${ord.id}`,
           orderId: ord.id,
         })
@@ -2155,6 +2157,10 @@ function AdminPanel() {
             )}
           </section>
 
+          <section className="mt-6">
+            <AdminAiPanel order={selectedOrder} dispute={selected} evidenceCount={selectedEvidence.length} />
+          </section>
+
           {/* (a) Open disputes */}
           <section className="mt-6">
             <h2 className="font-semibold">Open disputes ({openDisputes.length})</h2>
@@ -2317,7 +2323,7 @@ function AdminPanel() {
                           <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                             <p className="text-xs font-semibold text-neutral-500">Confirm the shipping fee</p>
                             <p className="mt-1 text-xs text-neutral-500">
-                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Enter the carrier fee (e.g. the GIG quote) — 5% handling is added on top. Setting it re-prices the total; the buyer is told to top up the difference before the money is held.
+                              Current fee: {formatMoney(selectedOrder.shipping_fee || 0, selectedOrder.currency)} · Current total: {formatMoney(selectedOrder.total || 0, selectedOrder.currency)}. Enter the exact GIG carrier fee — 5% handling is added on top. Shipping at ₦0 means the route/weight needs this confirmation; money cannot be held until it is set, and it cannot be set below a known GIG rate. Setting it re-prices the total; the buyer is told to top up the difference before the money is held.
                             </p>
                             <form onSubmit={handleSetShippingFee} className="mt-2 flex flex-wrap items-end gap-2">
                               <div>
@@ -2778,6 +2784,7 @@ function AdminPanel() {
 
           {/* Audit run-2 (M69): shipping proof waiting for team check.
               No approval, no 50% advance — an invented waybill earns nothing. */}
+          <GigAdminQueue />
           <section className="mt-8">
             <h2 className="font-semibold">Shipping proof to check ({proofQueue.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
