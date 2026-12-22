@@ -38,7 +38,8 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
   const country = listing.country || "Nigeria";
   const currency = listing.currency || "NGN";
   const desc = [
-    listing.seller_label ? `${displaySellerLabel(listing.seller_label)}${listing.seller_verified === true ? " ✓" : ""}` : null,
+    listing.seller_handle ? `@${listing.seller_handle}${listing.seller_verified === true ? " ✓" : ""}`
+      : listing.seller_label ? `${displaySellerLabel(listing.seller_label)}${listing.seller_verified === true ? " ✓" : ""}` : null,
     listing.state || country,
     listing.condition,
   ]

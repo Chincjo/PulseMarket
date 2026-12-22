@@ -32,6 +32,8 @@ import Turnstile from "../components/Turnstile";
 import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
 import { useAuth } from "../lib/auth";
 import { saveSignupProfile } from "../lib/signup";
+import { checkSellerHandleAvailable, fetchSellerHandle, fetchSellerHandleRequest, normalizeSellerHandle, requestSellerHandle, validateSellerHandle } from "../lib/sellerHandle";
+import { supabase } from "../lib/supabase";
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -242,6 +244,11 @@ export default function Verify({ onVerified, initialVerification }) {
   const [idFrontFile, setIdFrontFile] = useState(null);
   const [idBackFile, setIdBackFile] = useState(null);
   const [formError, setFormError] = useState("");
+  // Seller ID is compulsory. Signup chooses it; Google/bypass
+  // accounts choose it here before verification can submit.
+  const [sellerId, setSellerId] = useState(normalizeSellerHandle(user?.user_metadata?.seller_handle || user?.user_metadata?.signup_profile?.sellerHandle || ""));
+  const [sellerIdLocked, setSellerIdLocked] = useState(false);
+  const [sellerIdNote, setSellerIdNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   // "Check again" used to go silent when the team had not approved
@@ -288,6 +295,11 @@ export default function Verify({ onVerified, initialVerification }) {
         if (held?.email && held.email === (user.email || "").toLowerCase()) sp = held.profile;
       } catch { /* ignore */ }
     }
+    if (sp?.sellerHandle) setSellerId((v) => v || normalizeSellerHandle(sp.sellerHandle));
+    Promise.all([fetchSellerHandle(user.id), fetchSellerHandleRequest(user.id)]).then(([active, pending]) => {
+      const held = active || pending;
+      if (held) { setSellerId(held); setSellerIdLocked(true); setSellerIdNote(active ? `Your Seller ID is @${held}.` : `@${held} is reserved. It becomes active after verification approval.`); }
+    }).catch(() => {});
     if (sp?.fullName) {
       saveSignupProfile(sp)
         .then((saved) => { if (saved) { try { sessionStorage.removeItem("pm-signup-profile"); } catch { /* ignore */ } } })
@@ -538,6 +550,26 @@ export default function Verify({ onVerified, initialVerification }) {
   // RPC, photos uploaded FIRST to the private verification-ids
   // bucket, server save before the device copy, orphan cleanup on
   // failure. The selfie is required; the government ID is optional.
+  async function ensureSellerId() {
+    const bad = validateSellerHandle(sellerId);
+    if (bad) { setFormError(bad === "Use 3 to 24 letters, numbers or _ only. Example: @richardshop" && !sellerId.trim() ? "Choose your Seller ID, like @richardshop." : bad); return false; }
+    if (sellerIdLocked) return true;
+    try {
+      const r = await checkSellerHandleAvailable(sellerId, user?.id);
+      if (r.taken) { setSellerIdNote(r.message); setFormError(r.message); return false; }
+      const req = await requestSellerHandle(user?.id, sellerId);
+      if (req.status === "taken" || req.status === "invalid") { setFormError(req.message); return false; }
+      // Before SQL87, persist the compulsory choice on the account.
+      if (req.status === "not-on" && supabase) {
+        const { error } = await supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } });
+        if (error) { setFormError("Could not save your Seller ID — check your connection and try again."); return false; }
+      }
+      setSellerIdLocked(true);
+      setSellerIdNote(`@${normalizeSellerHandle(sellerId)} is reserved. It becomes active after verification approval.`);
+      return true;
+    } catch { setFormError("Could not check that Seller ID — check your connection and try again."); return false; }
+  }
+
   async function submitOrdinaryVerification() {
     if (submitting) return;
     setFormError("");
@@ -573,6 +605,7 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
+    if (!(await ensureSellerId())) return;
     // Morning deep check 2026-12-02: the state flag above only
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
@@ -817,6 +850,7 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
+    if (!(await ensureSellerId())) return;
     // Morning deep check 2026-12-02: the state flag above only
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
@@ -1688,6 +1722,17 @@ export default function Verify({ onVerified, initialVerification }) {
             />
           </label>
           <label className="block text-sm font-semibold">
+            Seller ID
+            <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-transparent">
+              <span className="font-bold text-neutral-500">@</span>
+              <input value={sellerId} disabled={sellerIdLocked} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
+                onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+                className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
+            </span>
+            <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>
+            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#5f3c1d]">{sellerIdNote}</span> : null}
+          </label>
+          <label className="block text-sm font-semibold">
             Country
             <input
               value={countrySearch || country}
@@ -1774,7 +1819,7 @@ export default function Verify({ onVerified, initialVerification }) {
           </label>
 <PrimaryButton
             className="w-full"
-            disabled={!fullName.trim() || !country || !selfieFile || submitting}
+            disabled={!fullName.trim() || !country || !selfieFile || !sellerId.trim() || submitting}
             onClick={submitVerification}
           >
             {submitting ? "Submitting…" : isResubmitForm ? "Submit again" : "Review & submit"}
@@ -1832,6 +1877,17 @@ export default function Verify({ onVerified, initialVerification }) {
         )}
 
         <label className="block text-sm font-semibold">
+          Seller ID
+          <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-transparent">
+          <span className="font-bold text-neutral-500">@</span>
+          <input value={sellerId} disabled={sellerIdLocked} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
+              onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+              className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
+          </span>
+          <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>
+          {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold text-[#5f3c1d]">{sellerIdNote}</span> : null}
+        </label>
+        <label className="block text-sm font-semibold">
           University
           <select value={university} onChange={(e) => setUniversity(e.target.value)} disabled={uniLocked} className={`${inputCls} mt-1`}>
             <option value="">Choose your university…</option>
@@ -1881,7 +1937,7 @@ export default function Verify({ onVerified, initialVerification }) {
         </label>
 <PrimaryButton
           className="w-full"
-          disabled={!studentId.trim() || !idFrontFile || !idBackFile || submitting}
+          disabled={!studentId.trim() || !idFrontFile || !idBackFile || !sellerId.trim() || submitting}
           onClick={submitVerification}
         >
           {submitting ? "Submitting…" : isResubmitForm ? "Submit again" : "Review & submit"}

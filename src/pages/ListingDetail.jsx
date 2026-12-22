@@ -645,7 +645,7 @@ export default function ListingDetail() {
           {displaySellerLabel(listing.seller_label)[0].toUpperCase()}
         </div>
         <div className="flex-1">
-          <p className="font-bold">{displaySellerLabel(listing.seller_label)}</p>
+          <p className="font-bold">{displaySellerLabel(listing.seller_label)}{listing.seller_handle ? <span className="text-brown"> @{listing.seller_handle}</span> : null}</p>
           <p className="text-sm text-neutral-500">
             {listing.university ? `${listing.university} · ` : ""}
             {listing.state} · {listingCountry}

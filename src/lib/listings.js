@@ -19,6 +19,7 @@ import {
 } from "./data";
 import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
+import { fetchSellerHandles } from "./sellerHandle";
 import { isListingExpired } from "./plans";
 
 export const LISTING_PHOTOS_BUCKET = "listing-photos";
@@ -1281,6 +1282,9 @@ const isFeedListing = (l) =>
 async function attachSellerSales(rows) {
   const ids = [...new Set((rows || []).map((r) => r.seller_id).filter(Boolean))];
   if (!supabase || !ids.length) return rows;
+  // Seller @ID (M87): best effort, table may not exist yet.
+  const handles = await fetchSellerHandles(ids);
+  for (const r of rows) if (handles[r.seller_id]) r.seller_handle = handles[r.seller_id];
   const { data, error } = await supabase.rpc("seller_sales_counts", { p_ids: ids.slice(0, 200) });
   if (error) return rows;
   const byId = Object.fromEntries((data || []).map((r) => [r.seller_id, r]));
@@ -1402,6 +1406,7 @@ export async function fetchListing(id) {
     .eq("id", id)
     .maybeSingle();
   if (error) return dbError(error, "fetch listing");
+  if (data) await attachSellerSales([data]);
   return data;
 }
 
@@ -1420,6 +1425,7 @@ export async function fetchListingChecked(id) {
     dbError(error, "fetch listing");
     return { row: null, failed: true };
   }
+  if (data) await attachSellerSales([data]);
   return { row: data || null, failed: false };
 }
 

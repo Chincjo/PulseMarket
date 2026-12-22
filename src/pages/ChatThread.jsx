@@ -12,6 +12,7 @@ import { useAuth } from "../lib/auth";
 import { GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol } from "../lib/data";
 import { formatMoney } from "../lib/fees";
 import { agreedPriceLive, agreedTermsDrifted, fetchListingChecked, displaySellerLabel } from "../lib/listings";
+import { fetchSellerHandle } from "../lib/sellerHandle";
 import {
   MAX_MESSAGE_LENGTH,
   OFFER_EXPIRY_DAYS,
@@ -100,6 +101,7 @@ export default function ChatThread({ verification }) {
   // The note below shows only for the seller, never for the buyer.
   const [buyerNoLongerVerified, setBuyerNoLongerVerified] = useState(false);
   const [otherVerified, setOtherVerified] = useState(false); // tick only on positive true
+  const [sellerHandle, setSellerHandle] = useState("");
   // Either side lapsed, for the send / offer / meetup gates below:
   // only one of the two flags is ever set at a time (the buyer view
   // sets the seller flag, the seller view sets the buyer flag), so
@@ -167,6 +169,10 @@ export default function ChatThread({ verification }) {
   // a campus spot by default.
   const spotOptions =
     verification?.accountType === "ordinary" ? GENERIC_MEETUP_SPOTS : SAFE_MEETUP_SPOTS;
+  useEffect(() => {
+    if (!conversation?.seller_id) return;
+    fetchSellerHandle(conversation.seller_id).then((h) => setSellerHandle(h || "")).catch(() => {});
+  }, [conversation?.seller_id]);
   useEffect(() => {
     setSpot((prev) => (spotOptions.includes(prev) ? prev : spotOptions[0]));
   }, [verification?.accountType]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -921,7 +927,7 @@ export default function ChatThread({ verification }) {
             </p>
             <p className="truncate text-xs text-neutral-500">
               {conversation.buyer_id === user.id
-                ? `Seller: ${displaySellerLabel(conversation.seller_label)}${otherVerified && !sellerNoLongerVerified ? " ✓ verified" : ""}`
+                ? `Seller: ${displaySellerLabel(conversation.seller_label)}${sellerHandle ? ` @${sellerHandle}` : ""}${otherVerified && !sellerNoLongerVerified ? " ✓ verified" : ""}`
                 : `You are the seller${otherVerified && !buyerNoLongerVerified ? " · buyer ✓ verified" : ""}`}
             </p>
           </div>

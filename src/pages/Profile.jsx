@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
+import { checkSellerHandleAvailable, fetchSellerHandle, fetchSellerHandleRequest, normalizeSellerHandle, requestSellerHandle, saveSellerHandle, validateSellerHandle } from "../lib/sellerHandle";
 
 // Profile renovation (Richard, 2026-12-13): grouped settings-style
 // rows, generous spacing — no squeezed pill buttons.
@@ -59,6 +60,51 @@ export default function Profile({ user, verification }) {
   const signOutRef = useRef(false);
   const [signOutError, setSignOutError] = useState("");
   const [supportCopied, setSupportCopied] = useState(false);
+  const [sellerId, setSellerId] = useState("");
+  const [savedSellerId, setSavedSellerId] = useState("");
+  const [sellerIdNote, setSellerIdNote] = useState("");
+  const [sellerIdBusy, setSellerIdBusy] = useState(false);
+  useEffect(() => {
+    if (!user?.id) return;
+    fetchSellerHandle(user.id).then(async (h) => {
+      if (h) { setSellerId(h); setSavedSellerId(h); return; }
+      const pending = await fetchSellerHandleRequest(user.id).catch(() => null);
+      const chosen = pending || user.user_metadata?.seller_handle;
+      if (chosen) {
+        setSellerId(normalizeSellerHandle(chosen));
+        setSellerIdNote(pending
+          ? `@${normalizeSellerHandle(chosen)} is reserved for you. It becomes active after verification approval.`
+          : `@${normalizeSellerHandle(chosen)} was your sign-up choice. Tap Reserve ID to hold it until verification approval.`);
+      }
+    }).catch(() => {});
+  }, [user?.id, user?.user_metadata?.seller_handle]);
+  async function handleSellerIdCheck() {
+    const note = validateSellerHandle(sellerId);
+    if (note) { setSellerIdNote(note); return; }
+    setSellerIdBusy(true);
+    try {
+      const r = await checkSellerHandleAvailable(sellerId, user?.id);
+      setSellerIdNote(r.message);
+    } catch { setSellerIdNote("Could not check that Seller ID — try again."); }
+    finally { setSellerIdBusy(false); }
+  }
+  async function handleSellerIdSave() {
+    setSellerIdBusy(true); setSellerIdNote("");
+    try {
+      if (verification?.status !== "approved") {
+        const r = await requestSellerHandle(user?.id, sellerId);
+        if (r.status === "pending") setSellerIdNote(r.message);
+        else if (r.status === "active") { setSavedSellerId(r.handle); setSellerIdNote(`Saved. Your Seller ID is @${r.handle}. Use the same ID in PulseHub.`); }
+        else if (r.status === "taken" || r.status === "invalid") setSellerIdNote(r.message);
+        else setSellerIdNote("Seller ID is not switched on yet — your choice is saved on your account and you can claim it here later.");
+        return;
+      }
+      const h = await saveSellerHandle(user?.id, sellerId);
+      setSellerId(h); setSavedSellerId(h);
+      setSellerIdNote(`Saved. Your Seller ID is @${h}. Use the same ID in PulseHub.`);
+    } catch (e) { setSellerIdNote(e.message || "Could not save your Seller ID."); }
+    finally { setSellerIdBusy(false); }
+  }
 
   async function handleSignOut() {
     if (signOutRef.current) return;
@@ -119,6 +165,33 @@ export default function Profile({ user, verification }) {
           </Link>
         ) : null}
       </div>
+
+      <Group title="Seller ID">
+        <div className="space-y-3 px-[18px] py-4">
+          <p className="text-sm text-neutral-600 dark:text-neutral-300">
+            Pick one public ID like <b>@richardshop</b>. Buyers can search it, and you use the same ID in PulseHub. No phone or email inside it.
+          </p>
+          {savedSellerId ? <p className="text-sm font-bold text-brown">Your Seller ID: @{savedSellerId}</p> : null}
+          <div className="flex items-center rounded-[14px] border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-black">
+            <span className="font-bold text-neutral-500">@</span>
+            <input value={sellerId} maxLength={24} autoCapitalize="none" autoCorrect="off"
+              onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+              placeholder="richardshop" aria-label="Seller ID"
+              className="min-h-12 w-full bg-transparent px-1 text-base outline-none" />
+          </div>
+          <div className="flex gap-2">
+            <button type="button" disabled={sellerIdBusy || !sellerId} onClick={handleSellerIdCheck}
+              className="min-h-12 flex-1 rounded-[14px] border border-brown px-4 font-bold text-brown disabled:opacity-50">Check</button>
+            <button type="button" disabled={sellerIdBusy || !sellerId || sellerId === savedSellerId} onClick={handleSellerIdSave}
+              className="min-h-12 flex-1 rounded-[14px] bg-brown px-4 font-bold text-white disabled:opacity-50">
+              {savedSellerId ? "Change ID" : approved ? "Claim ID" : "Reserve ID"}
+            </button>
+          </div>
+          {!approved ? <p className="text-[13px] text-neutral-500">You can reserve your Seller ID now. It becomes public and active only after verification approval.</p> : null}
+          <p className="text-[13px] text-neutral-500">You can change it once every 7 days.</p>
+          {sellerIdNote ? <p role="status" className="text-sm font-semibold">{sellerIdNote}</p> : null}
+        </div>
+      </Group>
 
       <Group title="My shop">
         <Row icon="listings" label="Dashboard" to="/dashboard" />

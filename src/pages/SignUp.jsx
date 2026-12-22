@@ -8,6 +8,7 @@ import { useAuth } from "../lib/auth";
 import { UNIVERSITY_NAMES } from "../lib/data";
 import { EMAIL_RE } from "../lib/email";
 import { fetchWelcomeBonus, saveSignupProfile } from "../lib/signup";
+import { checkSellerHandleAvailable, normalizeSellerHandle, requestSellerHandle, validateSellerHandle } from "../lib/sellerHandle";
 import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import Turnstile from "../components/Turnstile";
 import { TURNSTILE_SITE_KEY } from "../lib/turnstile";
@@ -51,7 +52,7 @@ function BonusCards({ status }) {
 export default function SignUp() {
   const { user, configured, signUpEmail, signInGoogle } = useAuth();
   const navigate = useNavigate();
-  const [f, setF] = useState({ fullName: "", university: "", age: "", level: "", universityId: "", department: "", email: "", password: "", confirm: "" });
+  const [f, setF] = useState({ fullName: "", university: "", age: "", level: "", universityId: "", department: "", email: "", password: "", confirm: "", sellerId: "" });
   const [page, setPage] = useState(1);
   const [adult, setAdult] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -61,9 +62,13 @@ export default function SignUp() {
   const [bonus, setBonus] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaReset, setCaptchaReset] = useState(0);
+  const [sellerIdNote, setSellerIdNote] = useState("");
+  const [sellerIdBusy, setSellerIdBusy] = useState(false);
+  const [sellerIdTaken, setSellerIdTaken] = useState("");
+  const [sellerIdChecked, setSellerIdChecked] = useState("");
   const inFlight = useRef(false);
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
-  const profile = () => ({ fullName: f.fullName.trim(), university: f.university.trim(), age: Number(f.age), level: f.level, universityId: f.universityId.trim(), department: f.department.trim() });
+  const profile = () => ({ fullName: f.fullName.trim(), university: f.university.trim(), age: Number(f.age), level: f.level, universityId: f.universityId.trim(), department: f.department.trim(), sellerHandle: normalizeSellerHandle(f.sellerId) });
 
   // Returning from Google / email confirmation with answers saved:
   // store them server-side (safe-fail pre-M75), then go verify.
@@ -76,6 +81,8 @@ export default function SignUp() {
     const p = (pending?.email && pending.email === (user.email || "").toLowerCase() ? pending.profile : null)
       || user.user_metadata?.signup_profile;
     fetchWelcomeBonus().then((b) => setBonus(b.status)).catch(() => {});
+    const chosenId = p?.sellerHandle || user.user_metadata?.seller_handle;
+    if (chosenId) requestSellerHandle(user.id, chosenId).catch(() => {});
     if (!p?.fullName) return;
     // 2026-12-18: only drop the saved answers once they are stored
     // server-side — before M75 the save safe-fails and removing
@@ -94,6 +101,11 @@ export default function SignUp() {
       if (!EMAIL_RE.test(f.email.trim())) return "Enter a valid email address.";
       if (f.password.length < 6) return "Password must be at least 6 characters.";
       if (f.password !== f.confirm) return "The two passwords do not match.";
+      if (!f.sellerId.trim()) return "Choose your Seller ID, like @richardshop.";
+      const badId = validateSellerHandle(f.sellerId);
+      if (badId) return badId;
+      if (sellerIdTaken && sellerIdTaken === normalizeSellerHandle(f.sellerId))
+        return `@${sellerIdTaken} is already taken or reserved. Choose another Seller ID.`;
     }
     if (n === 2) {
       if (p.university.length < 2 || p.university.length > 160) return "Enter your university (under 160 characters).";
@@ -109,7 +121,26 @@ export default function SignUp() {
     return "";
   }
   const validate = () => validatePage(1) || validatePage(2) || validatePage(3);
-  const next = () => { const bad = validatePage(page); if (bad) setError(bad); else { setError(""); setPage(page + 1); } };
+  async function sellerIdReady() {
+    const bad = validatePage(1);
+    if (bad) { setError(bad); return false; }
+    if (sellerIdChecked === normalizeSellerHandle(f.sellerId)) return true;
+    setSellerIdBusy(true);
+    try {
+      const r = await checkSellerHandleAvailable(f.sellerId);
+      setSellerIdNote(r.message);
+      if (r.taken) { setSellerIdTaken(normalizeSellerHandle(f.sellerId)); setError(r.message); return false; }
+      // Before SQL87 availability cannot be checked server-side;
+      // the compulsory choice is saved pending and reserved then.
+      setSellerIdChecked(normalizeSellerHandle(f.sellerId));
+      return true;
+    } catch { setError("Could not check that Seller ID — check your connection and try again."); return false; }
+    finally { setSellerIdBusy(false); }
+  }
+  const next = async () => {
+    if (page === 1 && !(await sellerIdReady())) return;
+    const bad = validatePage(page); if (bad) setError(bad); else { setError(""); setPage(page + 1); }
+  };
   const guard = () => {
     if (busy || inFlight.current) return false;
     if (!configured) { setError("Student accounts are being switched on — please check back shortly."); return false; }
@@ -117,19 +148,33 @@ export default function SignUp() {
   };
   const done = () => { inFlight.current = false; setBusy(false); };
 
+  async function checkSellerId() {
+    const badId = validateSellerHandle(f.sellerId);
+    if (badId) { setSellerIdNote(badId); return; }
+    setSellerIdBusy(true);
+    try {
+      const r = await checkSellerHandleAvailable(f.sellerId);
+      setSellerIdNote(r.message);
+      setSellerIdTaken(r.taken ? normalizeSellerHandle(f.sellerId) : "");
+      if (!r.taken) setSellerIdChecked(normalizeSellerHandle(f.sellerId));
+    } catch { setSellerIdNote("Could not check that Seller ID — check your connection and try again."); }
+    finally { setSellerIdBusy(false); }
+  }
   async function submit(e) {
     e.preventDefault();
     const bad = validate();
     if (bad) { setError(bad); return; }
+    if (!(await sellerIdReady())) return;
     if (!guard()) return;
     try {
       const p = profile();
       try { sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: p })); } catch { /* metadata still carries them */ }
-      const data = await signUpEmail(f.email.trim(), f.password, captchaToken, { signup_profile: p, full_name: p.fullName });
+      const data = await signUpEmail(f.email.trim(), f.password, captchaToken, { signup_profile: p, full_name: p.fullName, seller_handle: p.sellerHandle });
       if (data?.session) {
         // Account exists now — a reg-taken save must not strand the
         // user here ("already registered" on retry). Verify shows it.
         try { if (await saveSignupProfile(p)) sessionStorage.removeItem("pm-signup-profile"); } catch { /* Verify surfaces it */ }
+        await requestSellerHandle(data.session.user.id, p.sellerHandle).catch(() => {});
         navigate("/verify");
       }
       else setAwaiting(true); // answers ride in account metadata until confirmed
@@ -145,6 +190,16 @@ export default function SignUp() {
   async function google() {
     const bad = validatePage(1).replace(/Password.*|The two passwords.*/, "") || validatePage(2) || (!adult ? "Confirm you are 16 or older and agree to Terms and Privacy." : "");
     if (bad) { setError(bad); return; }
+    // Google uses the same compulsory Seller ID chosen on page 1.
+    const idBad = validateSellerHandle(f.sellerId);
+    if (idBad) { setError(idBad); return; }
+    setSellerIdBusy(true);
+    try {
+      const r = await checkSellerHandleAvailable(f.sellerId);
+      setSellerIdNote(r.message);
+      if (r.taken) { setSellerIdTaken(normalizeSellerHandle(f.sellerId)); setError(r.message); return; }
+    } catch { setError("Could not check that Seller ID — check your connection and try again."); return; }
+    finally { setSellerIdBusy(false); }
     if (!guard()) return;
     try {
       sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: profile() }));
@@ -156,7 +211,7 @@ export default function SignUp() {
   if (awaiting) return (
     <div className={shell}><div className={card} {...tilt}>
       <h1 className="text-3xl font-black">Account almost ready</h1>
-      <p className="text-sm leading-6 text-neutral-500">We sent a confirmation link to <b>{f.email}</b>. Click it, sign in, then verify your student ID. Your bonus unlocks after approval.</p>
+      <p className="text-sm leading-6 text-neutral-500">We sent a confirmation link to <b>{f.email}</b>. Click it, sign in, then verify your student ID. Your bonus unlocks after approval.<> Your Seller ID <b>@{normalizeSellerHandle(f.sellerId)}</b> is saved and becomes active after verification approval.</></p>
       <BonusCards status="pending" />
       <Link to="/signin" className="block"><PrimaryButton className="pm-login-btn w-full">I confirmed — sign in</PrimaryButton></Link>
     </div></div>
@@ -186,6 +241,18 @@ export default function SignUp() {
         {page === 1 && <>
           {field("Full name", <input value={f.fullName} onChange={set("fullName")} maxLength={100} autoComplete="name" placeholder="e.g. Obinna Richard" className={inp} />)}
           {field("Email", <input value={f.email} onChange={set("email")} type="email" autoComplete="email" placeholder="you@example.com" className={inp} />)}
+          {field("Seller ID", <>
+            <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 focus-within:border-[#7d5027]">
+              <span className="font-bold text-neutral-500">@</span>
+              <input value={f.sellerId} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
+                onChange={(e) => { setF((p) => ({ ...p, sellerId: normalizeSellerHandle(e.target.value) })); setSellerIdNote(""); setSellerIdTaken(""); setSellerIdChecked(""); }}
+                className="min-h-12 w-full bg-transparent px-1 text-base outline-none" />
+              <button type="button" disabled={sellerIdBusy || !f.sellerId} onClick={checkSellerId}
+                className="min-h-11 shrink-0 px-2 text-sm font-bold text-[#7d5027] disabled:opacity-40">{sellerIdBusy ? "Checking…" : "Check"}</button>
+            </span>
+            <span className="mt-1 block text-xs font-semibold leading-5 text-neutral-500">Choose your public shop ID, like @richardshop. Same ID in PulseHub. It stays pending and becomes active only after verification approval.</span>
+            {sellerIdNote ? <span role="status" className="mt-1 block text-xs font-bold leading-5 text-[#5f3c1d]">{sellerIdNote}</span> : null}
+          </>)}
           {field("Password", <span className="relative block">
             <input value={f.password} onChange={set("password")} type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="Create password" className={`${inp} pr-16`} />
             <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 px-2 text-sm font-bold text-[#7d5027]">{showPw ? "Hide" : "Show"}</button></span>)}
