@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PulseHub</title><meta name="description" content="PulseHub: shop pages, price checks and learning. Buying and selling happen only on PulseMarket.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F4F6F9;color:#111827;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;font-size:16px}
+button,input,select,textarea{font:inherit}:focus-visible{outline:3px solid #FF6B4A;outline-offset:2px}
+.wrap{max-width:480px;margin:auto;min-height:100dvh;display:flex;flex-direction:column}
+header{padding:18px 18px 6px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.brand{font-size:28px;font-weight:850;color:#0B3C6D;letter-spacing:-.5px}.brand span{color:#FF6B4A}
+main{flex:1;padding:8px 18px 96px}[hidden]{display:none!important}
+h1{font-size:28px;margin:10px 0 6px}h2{font-size:20px;margin:18px 0 8px}h3{margin:0 0 6px}
+.muted{color:#4B5563;line-height:1.5}.small{font-size:13px}.eyebrow{color:#C2410C;font-weight:800;text-transform:uppercase;letter-spacing:.07em;font-size:12px}
+.card{background:#fff;border:1px solid #D9E0E8;border-radius:18px;padding:16px;margin:12px 0}
+.hero{background:#0B3C6D;color:#fff;border-radius:20px;padding:18px;margin:12px 0}.hero p{color:#E0E7FF;line-height:1.5}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:#fff;border:1px solid #D9E0E8;border-radius:16px;padding:15px;text-align:left;color:#111827;cursor:pointer;width:100%;min-height:104px}
+.tile strong{display:block;margin-bottom:5px}.tile span{color:#4B5563;font-size:13px;line-height:1.4;display:block}
+.tile.soon{background:#EEF2F7;color:#475569}.tag{display:inline-block;background:#FFE7DF;color:#7C2D12;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;text-align:center;background:#0B3C6D;color:#fff;border:0;border-radius:14px;padding:13px 16px;font-weight:800;text-decoration:none;cursor:pointer;margin:10px 0}
+.btn.coral{background:#FF6B4A;color:#21110C}.btn.grey{background:#E9EEF5;color:#111827}.btn.small{min-height:44px;width:auto;margin:0;padding:9px 13px}
+.row{display:flex;gap:9px}.row>*{flex:1}
+label{font-weight:700;display:block;margin:12px 0 6px}
+input,select,textarea{width:100%;padding:13px;border-radius:12px;border:1px solid #B8C4D4;background:#fff;color:#111827}
+textarea{min-height:82px;resize:vertical}.error{color:#B91C1C;font-weight:650;line-height:1.45}
+.notice{background:#EFF6FF;border:1px dashed #2563EB;border-radius:13px;padding:13px;line-height:1.5}
+.warn{background:#FFFBEB;border:1px solid #F59E0B;border-radius:13px;padding:13px;line-height:1.5}
+.check{display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-top:1px solid #E5EAF1;line-height:1.4}
+.check input{width:21px;height:21px;flex:0 0 auto;margin-top:1px;accent-color:#FF6B4A}
+.chips{display:flex;flex-wrap:wrap;gap:7px}.chip{border:1px solid #B8C4D4;background:#fff;border-radius:999px;padding:10px 14px;cursor:pointer;font-weight:700}
+.chip[aria-pressed=true]{background:#FF6B4A;color:#21110C;border-color:#FF6B4A}
+.track{height:12px;background:#E6EBF2;border-radius:999px;overflow:hidden;margin:10px 0}.fill{height:100%;background:#FF6B4A;width:0}
+.lesson{width:100%;background:#fff;border:1px solid #D9E0E8;border-radius:16px;padding:14px;margin:9px 0;display:flex;gap:12px;align-items:center;text-align:left;cursor:pointer;color:#111827}
+.lesson strong,.lesson .small{display:block}.num{width:38px;height:38px;border-radius:50%;background:#0B3C6D;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:850;flex:0 0 auto}.num.done{background:#FF6B4A;color:#21110C}
+.steps{list-style:none;padding:0;margin:0}.steps li{display:flex;gap:11px;padding:12px 0;border-bottom:1px solid #EEF2F7;line-height:1.45}.steps li:last-child{border:0}
+footer{padding:0 18px 18px}.scam{background:#FFE7DF;border:1px solid #FF6B4A;border-radius:15px;padding:14px;line-height:1.5}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:480px;background:#fff;border-top:1px solid #D9E0E8;display:grid;grid-template-columns:repeat(5,1fr);padding:7px 4px calc(7px + env(safe-area-inset-bottom));z-index:5}
+nav button{background:none;border:0;color:#4B5563;padding:10px 2px;border-radius:10px;cursor:pointer;font-size:13px;min-height:48px}
+nav button[aria-current=page]{color:#21110C;background:#FFE7DF;box-shadow:inset 0 -3px #FF6B4A;font-weight:850}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#fff;width:100%;max-width:480px;border-radius:22px 22px 0 0;padding:20px;max-height:88dvh;overflow:auto}
+#toast{position:fixed;left:50%;bottom:82px;transform:translateX(-50%);background:#0B3C6D;color:#fff;padding:12px 17px;border-radius:999px;font-weight:800;display:none;z-index:20;max-width:90%;text-align:center}
+#offline{background:#FFFBEB;border-bottom:1px solid #F59E0B;padding:10px 18px;text-align:center;font-weight:700}
+.item{border-top:1px solid #E5EAF1;padding:13px 0}.cover{height:74px;border-radius:15px;background:linear-gradient(120deg,#0B3C6D 55%,#FF6B4A);margin-bottom:13px}
+</style></head><body>
+<div id="offline" hidden>You are offline. Saved pages still open. <button id="retry" type="button">Try Again</button></div>
+<div class="wrap">
+<header><div class="brand">Pulse<span>Hub</span></div><a class="btn small" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">PulseMarket</a></header>
+<main>
+<section data-view="home">
+ <div class="hero"><p class="eyebrow" style="color:#FFB59F">Help before and after buying</p><h1>Shops, price checks and learning.</h1><p>No money in PulseHub. Money is held on PulseMarket until the buyer confirms.</p>
+ <a class="btn coral" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Buy / Sell on PulseMarket</a></div>
+ <div class="grid">
+  <button class="tile" data-go="shops"><strong>Shop Page</strong><span>One link for all your items.</span><span id="home-shop-status"></span></button>
+  <button class="tile" data-go="check"><strong>Price Check</strong><span>Checklist and questions before you buy.</span></button>
+  <button class="tile" data-go="learn"><strong>Learn</strong><span>Short lessons to sell better.</span><span data-learn-text>0 of 10 done</span></button>
+  <button class="tile" data-go="me"><strong>Me</strong><span>Guest progress on this phone.</span></button>
+ </div>
+ <div class="card"><strong>Learn progress</strong><div class="track"><div class="fill" data-learn-fill></div></div><span data-learn-text>0 of 10 lessons done</span>
+ <button class="btn coral" data-go="learn" type="button">Continue Learn</button></div>
+ <h2>Coming Soon</h2><p class="muted small">Not working yet. Tap one to see what it will do.</p><div class="grid" id="soon"></div>
+</section>
+
+<section data-view="shops" hidden>
+ <h1>Shop Page</h1><p class="muted">One link for all your items. Final price and payment stay on PulseMarket.</p>
+ <div id="shop-home">
+  <div class="card"><h3 id="shop-home-title">No shop yet</h3><p class="muted" id="shop-home-text">Make a shop preview saved on this phone, or see the example first.</p>
+  <button class="btn coral" id="make-shop-btn" type="button">Make My Shop</button>
+  <button class="btn grey" id="example-btn" type="button">See Example Shop</button>
+  <button class="btn grey" id="open-my-shop" type="button" hidden>Open My Shop Preview</button></div>
+  <div class="card"><label for="shop-search-input">Find by Seller ID</label>
+  <input id="shop-search-input" maxlength="25" autocomplete="off" placeholder="e.g. @richardshop">
+  <button class="btn coral" id="shop-search-btn" type="button">Search Shop</button>
+  <p class="notice" id="shop-search-result" role="status">Use the same Seller ID from PulseMarket, like @richardshop. No live shop directory is connected yet.</p></div>
+ </div>
+ <div id="example-shop" hidden><button class="btn grey" data-shop-back type="button">Back</button>
+  <div class="card"><div class="cover"></div><span class="tag">Example</span><h2>Example Shop</h2>
+  <p class="muted">Seller ID: @example_shop · Nigeria</p><p class="muted small">Example only. Real sellers use their PulseMarket Seller ID here.</p><p>Good items, clear photos, fast reply. This is only an example, not a real seller.</p>
+  <p class="warn">Check the seller name on PulseMarket before you buy.</p><div id="example-items"></div>
+  <button class="btn grey" id="example-share" type="button">Share Example</button>
+  <button class="btn grey" id="example-report" type="button">Report this shop</button></div>
+ </div>
+ <form id="shop-form" class="card" hidden novalidate><h2 id="shop-form-title">Make My Shop</h2>
+  <label for="shop-name">Shop Name</label><input id="shop-name" maxlength="60" autocomplete="off">
+  <label for="shop-link-name">PulseMarket Seller ID</label><input id="shop-link-name" maxlength="25" autocomplete="off" placeholder="e.g. @richardshop"><p class="muted small">Use the same Seller ID you claimed on PulseMarket, like @richardshop. Letters, numbers or _ only.</p>
+  <label for="shop-country">Country</label><select id="shop-country"></select>
+  <label for="shop-story">Short Shop Story</label><textarea id="shop-story" maxlength="300"></textarea>
+  <p class="error" id="shop-error" role="alert"></p>
+  <button class="btn coral" type="submit">Preview My Shop</button><button class="btn grey" data-shop-back type="button">Back</button>
+  <p class="muted small">Preview saved on this phone only. No price here — final price is on PulseMarket.</p></form>
+ <div id="my-shop" hidden><button class="btn grey" data-shop-back type="button">Back</button>
+  <div class="card"><div class="cover"></div><span class="tag" id="my-shop-status">Link Check Pending</span>
+  <h2 id="my-shop-name"></h2><p class="muted" id="my-shop-meta"></p><p id="my-shop-story"></p>
+  <p class="warn">Check seller name on PulseMarket before you buy. Preview saved on this phone.</p>
+  <div id="my-items"></div><p class="notice" id="no-items">No items yet. Add your first PulseMarket listing link.</p></div>
+  <form id="item-form" class="card" novalidate><h3>Add Item</h3>
+   <label for="item-title">Item Title</label><input id="item-title" maxlength="90" autocomplete="off">
+   <label for="item-link">PulseMarket Listing Link</label><input id="item-link" maxlength="500" autocomplete="off" placeholder="https://pulse-market-nine.vercel.app/...">
+   <p class="error" id="item-error" role="alert"></p><button class="btn coral" type="submit">Add Item</button></form>
+  <div class="card"><h3>Prove This Shop Is Yours</h3>
+   <ol class="steps"><li><span class="num">1</span><span>Copy your shop share text below.</span></li>
+   <li><span class="num">2</span><span>Add your PulseMarket listing links above and check each one opens your item.</span></li>
+   <li><span class="num">3</span><span>Tap I Added It. Status stays Link Check Pending until a person checks the links.</span></li></ol>
+   <p class="notice" id="shop-code"></p>
+   <button class="btn grey" id="copy-shop" type="button">Copy Link</button>
+   <button class="btn grey" id="share-shop" type="button">Share Shop</button>
+   <button class="btn grey" id="edit-shop" type="button">Edit Shop</button>
+   <button class="btn coral" id="added-shop" type="button">I Added It</button>
+   <button class="btn grey" id="report-my-shop" type="button">Report this shop</button></div>
+ </div>
+ <div id="report-box" class="card" hidden><h2>Report Shop</h2><p class="muted">Choose a reason. Nothing is sent from this preview.</p>
+  <label class="check"><input type="radio" name="report-reason" value="Impersonation"><span>Impersonation / fake shop</span></label>
+  <label class="check"><input type="radio" name="report-reason" value="External scam link"><span>External scam link</span></label>
+  <label class="check"><input type="radio" name="report-reason" value="Wrong information"><span>Wrong information</span></label>
+  <label class="check"><input type="radio" name="report-reason" value="Personal information exposed"><span>Personal information exposed</span></label>
+  <p class="error" id="report-error"></p>
+  <button class="btn coral" id="submit-report" type="button">Hide Shop and Copy Report</button>
+  <button class="btn grey" data-shop-back type="button">Back</button>
+  <p class="notice" id="report-result" role="status" hidden></p></div>
+ <a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Buy / Sell on PulseMarket</a>
+</section>
+
+<section data-view="check" hidden>
+ <h1>Price Check</h1><p class="muted">Estimate only. Final price and fee are on PulseMarket. No dated price range is published yet, so PulseHub will not invent amounts.</p>
+ <div class="card"><label for="check-country">Choose Country</label><select id="check-country"></select>
+ <label>Category</label><div class="chips" id="check-chips"></div>
+ <label for="check-search">Search item</label><input id="check-search" maxlength="80" autocomplete="off" placeholder="e.g. phone, laptop, shoes">
+ <label for="seller-price">Seller Price (optional)</label><input id="seller-price" type="number" min="0" inputmode="decimal" placeholder="Amount seller asked">
+ <div class="row"><button class="btn coral" id="check-start" type="button">Check</button><button class="btn grey" id="check-clear" type="button">Clear Search</button></div></div>
+ <div class="card" id="check-guide" hidden><span class="tag">No dated range yet</span><h2 id="guide-title"></h2>
+ <p class="notice">No verified price range with source and date yet. Use this checklist and compare live listings on PulseMarket. Do not treat a seller price as a fair price by itself.</p>
+ <h3>Tick a box only if there is a problem</h3><div id="guide-checks"></div>
+ <h3>Ask the Seller</h3><ul id="guide-questions"></ul>
+ <button class="btn coral" id="check-result-btn" type="button">See Result</button></div>
+ <div class="card" id="check-empty" hidden><h2>No check guide yet</h2><p class="muted" id="check-empty-text"></p>
+ <button class="btn coral" id="check-use-chip" type="button">Use Selected Category Checklist</button>
+ <button class="btn grey" id="check-empty-clear" type="button">Clear Search</button></div>
+ <div class="card"><span class="tag">AI suggestion — you decide</span><h2>Helper</h2>
+ <p class="muted">Local suggestions only, provider off. No invented price, no money or dispute decisions. Support answers go to Rio for proper check before sending.</p>
+ <button class="btn coral" id="ai-clip-btn" type="button">Make PulseClip Caption</button>
+ <p id="ai-clip-text" role="status"></p></div>
+ <div class="card" id="check-result" hidden><h2>Your Price Check</h2><p id="result-text" role="status"></p>
+ <button class="btn coral" id="copy-result" type="button">Copy Result</button>
+ <button class="btn grey" id="check-another" type="button">Check Another Item</button>
+ <a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">See Listings on PulseMarket</a></div>
+</section>
+
+<section data-view="learn" hidden>
+ <div id="learn-list"><h1>Learn</h1><p class="muted">Short lessons to sell better. Progress saves on this phone.</p>
+ <div class="card"><strong>Your progress</strong><div class="track"><div class="fill" data-learn-fill></div></div>
+ <span data-learn-text>0 of 10 lessons done</span><button class="btn coral" id="learn-start" type="button">Start Lesson 1</button></div>
+ <div id="lesson-list"></div></div>
+ <div id="lesson-view" hidden><button class="btn grey" id="lesson-back" type="button">Back to Learn</button>
+ <p class="eyebrow" id="lesson-meta"></p><h1 id="lesson-title"></h1><p class="muted">2 min</p>
+ <div class="card"><ol class="steps" id="lesson-steps"></ol></div>
+ <div class="card" style="background:#FFF1EC"><h3>Do It Now</h3><p id="lesson-task"></p></div>
+ <div id="lesson-action"></div>
+ <button class="btn coral" id="lesson-done" type="button">Mark Done</button>
+ <button class="btn coral" id="lesson-next" type="button" hidden>Next Lesson</button></div>
+ <div id="learn-done" hidden><div class="card" style="text-align:center"><div class="num done" style="width:64px;height:64px;font-size:32px;margin:auto">✓</div>
+ <h1>You finished all 10 lessons.</h1><p class="muted">Good work. Keep photos clear and words true.</p>
+ <button class="btn coral" id="share-progress" type="button">Share Progress</button>
+ <button class="btn grey" id="done-back" type="button">Back to Learn</button>
+ <a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Go to PulseMarket</a></div></div>
+</section>
+
+<section data-view="me" hidden>
+ <h1>My Hub</h1><div class="card"><h3>Guest</h3><p class="muted">No PulseHub account yet. Progress and shop preview stay on this phone. Separate account and database can come later.</p></div>
+ <div class="card"><h3>My Shop</h3><p class="muted" id="me-shop-status">No shop yet</p><button class="btn coral" data-go="shops" type="button">Open Shop Page</button></div>
+ <div class="card"><h3>Learn</h3><div class="track"><div class="fill" data-learn-fill></div></div><span data-learn-text>0 of 10 lessons done</span>
+ <button class="btn coral" data-go="learn" type="button">Continue Learn</button></div>
+ <div class="card"><label for="me-country">Country</label><select id="me-country"></select>
+ <button class="btn grey" id="help-btn" type="button">Help</button><button class="btn grey" id="about-btn" type="button">About PulseHub</button></div>
+ <a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Buy / Sell on PulseMarket</a>
+</section>
+</main>
+<footer><div class="scam"><strong>Anti-scam:</strong> Pay only on PulseMarket. If anyone asks you to pay inside PulseHub or to a personal account, stop. It is not us.</div></footer>
+</div>
+<nav aria-label="PulseHub"><button data-go="home" aria-current="page">Home</button><button data-go="shops">Shops</button><button data-go="check">Check</button><button data-go="learn">Learn</button><button data-go="me">Me</button></nav>
+<div class="modal" id="modal" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+<span class="tag" id="modal-tag">Coming Soon</span><h2 id="modal-title"></h2><p class="muted" id="modal-text"></p>
+<a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Go to PulseMarket</a>
+<button class="btn grey" id="modal-close" type="button">Back</button></div></div>
+<div id="toast" role="status"></div>
+<script src="pulsehub.js" defer></script></body></html>
