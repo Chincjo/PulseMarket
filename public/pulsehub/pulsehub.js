@@ -7,7 +7,7 @@ function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block"
 function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
 function cleanUrl(){return location.origin+location.pathname}
 async function copyText(text,msg){try{await navigator.clipboard.writeText(text);toast(msg||"Link copied")}catch(e){toast(text)}}
-async function shareText(title,text){if(navigator.share){try{await navigator.share({title,text,url:cleanUrl()});return}catch(e){}}copyText(text+" "+cleanUrl(),"Copied")}
+async function shareText(title,text){if(navigator.share){try{await navigator.share({title,text});return}catch(e){if(e&&e.name==="AbortError")return}}copyText(text,"Copied")}
 function fillCountries(sel){COUNTRIES.forEach(c=>{const o=el("option",c);o.value=c;sel.appendChild(o)})}
 ["shop-country","check-country","me-country"].forEach(id=>fillCountries($(id)));
 let country="Nigeria";try{country=localStorage.getItem("pulsehub_country")||"Nigeria"}catch(e){}
@@ -35,10 +35,12 @@ $("help-btn").addEventListener("click",()=>openModal("Help","PulseHub helps with
 $("about-btn").addEventListener("click",()=>openModal("About PulseHub","PulseHub is the companion app for PulseMarket sellers and buyers. Version Preview 1.","About"));
 function offline(){ $("offline").hidden=navigator.onLine }
 addEventListener("online",offline);addEventListener("offline",offline);offline();
-$("retry").addEventListener("click",()=>{offline();toast(navigator.onLine?"Back online":"You are offline. Saved pages still open.")});
+$("retry").addEventListener("click",()=>{offline();toast(navigator.onLine?"Back online":"You are offline. Reconnect to reload PulseHub.")});
 
 /* Shop */
 let shop=null;try{shop=JSON.parse(localStorage.getItem("pulsehub_shop_v1")||"null")}catch(e){}
+if(!shop||typeof shop!=="object"||Array.isArray(shop))shop=null;
+if(shop){["name","linkName","country","story"].forEach(k=>{if(typeof shop[k]!=="string")shop[k]=""});shop.items=Array.isArray(shop.items)?shop.items.filter(it=>it&&typeof it==="object"&&typeof it.title==="string"&&typeof it.link==="string"):[]}
 if(shop){if(!Array.isArray(shop.items))shop.items=[];
  // Migrate old saved shops to the shared PulseMarket Seller ID field.
  let migrated=String(shop.linkName||shop.sellerId||shop.id||"").trim().replace(/^@+/,"").toLowerCase().replace(/[^a-z0-9_]/g,"_").replace(/^_+|_+$/g,"").slice(0,24);
@@ -46,7 +48,10 @@ if(shop){if(!Array.isArray(shop.items))shop.items=[];
  if(!/^[a-z0-9_]{3,24}$/.test(migrated))migrated="my_shop";
  shop.linkName=migrated;delete shop.id;delete shop.sellerId;
  try{localStorage.setItem("pulsehub_shop_v1",JSON.stringify(shop))}catch(e){}}
-function saveShop(){try{localStorage.setItem("pulsehub_shop_v1",JSON.stringify(shop))}catch(e){}refreshStatus()}
+function saveShop(){let ok=true;try{localStorage.setItem("pulsehub_shop_v1",JSON.stringify(shop))}catch(e){ok=false}refreshStatus();return ok}
+/* Mirror PulseMarket sellerHandle reserved list (2026-12-24). */
+const RESERVED=new Set(["admin","administrator","support","official","pulsemarket","pulsehub","pulse_market","pulse_hub","team","staff","moderator","mod","help","verified","trusted","topseller","top_seller","seller","buyer","system","security","payments","payment","wallet","escrow","refund","whatsapp","telegram","instagram","tiktok","facebook","gmail","yahoo","outlook","hotmail","root","owner","rio","richard"]);
+function reservedId(h){const sq=h.replace(/_/g,"");return RESERVED.has(h)||RESERVED.has(sq)||/pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(sq)||/(^|_)(admin|security|escrow|wallet|payment|refund)($|_)/.test(h)||/(^|_)(admin1|theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(h)}
 function shopPanels(show){["shop-home","example-shop","shop-form","my-shop","report-box"].forEach(id=>$(id).hidden=id!==show)}
 document.querySelectorAll("[data-shop-back]").forEach(b=>b.addEventListener("click",()=>{shopPanels("shop-home");refreshStatus()}));
 $("example-btn").addEventListener("click",()=>shopPanels("example-shop"));
@@ -58,16 +63,24 @@ function fillShopForm(edit){$("shop-form-title").textContent=edit?"Edit My Shop"
 $("shop-form").addEventListener("submit",e=>{e.preventDefault();
  const name=$("shop-name").value.trim(),linkName=$("shop-link-name").value.trim().replace(/^@+/,"").toLowerCase(),story=$("shop-story").value.trim(),err=$("shop-error");
  if(!name){err.textContent="Write a shop name.";return}
+ if(name.length>60){err.textContent="Keep the shop name under 60 characters.";return}
  if(!/^[a-z0-9_]{3,24}$/.test(linkName)){err.textContent="Write your PulseMarket Seller ID using letters, numbers or _ only (3 to 24 characters), like @richardshop.";return}
+ if(reservedId(linkName)){err.textContent="That Seller ID is reserved or looks like PulseMarket. Choose your own shop name.";return}
  if(story.length>300){err.textContent="Keep the story under 300 characters.";return}
  const items=shop?shop.items:[],added=shop?shop.added:false;
- shop={name,linkName,country:$("shop-country").value,story,items,added};saveShop();renderMyShop();shopPanels("my-shop");toast("Saved")});
-function validListing(raw){try{const u=new URL(raw);return u.protocol==="https:"&&u.hostname==="pulse-market-nine.vercel.app"?u.href:null}catch(e){return null}}
+ const prev=shop;shop={name,linkName,country:$("shop-country").value,story,items,added};const ok=saveShop();
+ if(!ok){shop=prev;err.textContent="Could not save on this phone \u2014 storage is full or blocked. Nothing was saved.";return}
+ renderMyShop();shopPanels("my-shop");toast("Saved")});
+function validListing(raw){try{const u=new URL(raw);return u.protocol==="https:"&&u.hostname==="pulse-market-nine.vercel.app"&&/^\/listing\/[0-9a-f-]{36}$/.test(u.pathname)?"https://pulse-market-nine.vercel.app"+u.pathname:null}catch(e){return null}}
 $("item-form").addEventListener("submit",e=>{e.preventDefault();if(!shop)return;
  const title=$("item-title").value.trim(),link=validListing($("item-link").value.trim()),err=$("item-error");
  if(!title){err.textContent="Write an item title.";return}
+ if(title.length>90){err.textContent="Keep the item title under 90 characters.";return}
  if(!link){err.textContent="Paste a PulseMarket listing link from pulse-market-nine.vercel.app.";return}
- shop.items.push({title,link});saveShop();$("item-title").value="";$("item-link").value="";err.textContent="";renderMyShop();toast("Saved")});
+ if(shop.items.length>=50){err.textContent="This preview holds 50 items. Remove one on PulseMarket first.";return}
+ shop.items.push({title,link});const ok=saveShop();
+ if(!ok){shop.items.pop();err.textContent="Could not save on this phone \u2014 storage is full or blocked. The item was not added.";return}
+ $("item-title").value="";$("item-link").value="";err.textContent="";renderMyShop();toast("Saved")});
 function itemRow(title,link,label){const d=el("div",null,"item");d.appendChild(el("strong",title));
  const a=el("a",label||"See and Buy on PulseMarket","btn");a.href=link;a.rel="noopener noreferrer";d.appendChild(a);return d}
 ["Example Phone","Example Shoes","Example Watch","Example Bag"].forEach(t=>$("example-items").appendChild(itemRow(t,PM,"See Example on PulseMarket")));
@@ -75,15 +88,15 @@ function renderMyShop(){if(!shop)return;$("my-shop-name").textContent=shop.name;
  $("my-shop-meta").textContent="Seller ID: @"+shop.linkName+" · "+shop.country;
  $("my-shop-story").textContent=shop.story||"Good items, clear photos.";
  $("my-shop-status").textContent=shop.added?"Link Check Pending":"Preview Ready";
- $("shop-code").textContent="PulseMarket Seller ID: @"+shop.linkName+" · Share link: "+cleanUrl()+"#shops";
+ $("shop-code").textContent="This shop preview lives on this phone only \u2014 the link does not open your shop for other people. Share your Seller ID @"+shop.linkName+" so people can find you on PulseMarket.";
  const box=$("my-items");box.replaceChildren();
  shop.items.forEach(it=>{const link=validListing(it.link);if(link)box.appendChild(itemRow(it.title,link))});
  $("no-items").hidden=shop.items.length>0}
-function shopShareText(){return shop?("See my shop page on PulseHub. Seller ID: @"+shop.linkName+". Buy on PulseMarket: "+PM):"See the Example Shop on PulseHub. Seller ID: @example_shop. Buy on PulseMarket: "+PM}
-$("copy-shop").addEventListener("click",()=>copyText(shopShareText()+" "+cleanUrl()+"#shops","Link copied"));
+function shopShareText(){return shop?("Find me on PulseMarket \u2014 my Seller ID is @"+shop.linkName+". Search that ID on PulseMarket to see my items and buy safely: "+PM):"See the Example Shop on PulseHub. Seller ID: @example_shop. Buy on PulseMarket: "+PM}
+$("copy-shop").addEventListener("click",()=>copyText(shopShareText(),"Share text copied"));
 $("share-shop").addEventListener("click",()=>shareText(shop?shop.name:"PulseHub Shop",shopShareText()));
 $("example-share").addEventListener("click",()=>shareText("Example Shop",shopShareText()));
-$("added-shop").addEventListener("click",()=>{if(!shop)return;shop.added=true;saveShop();renderMyShop();toast("Link check pending")});
+$("added-shop").addEventListener("click",()=>{if(!shop)return;shop.added=true;if(!saveShop()){shop.added=false;toast("Could not save on this phone \u2014 storage is full or blocked");return}renderMyShop();toast("Link check pending")});
 let reportTarget="Example Shop";
 function openReport(target){reportTarget=target;$("report-error").textContent="";$("report-result").hidden=true;shopPanels("report-box")}
 $("example-report").addEventListener("click",()=>openReport("Example Shop"));
@@ -93,7 +106,7 @@ $("submit-report").addEventListener("click",async()=>{const r=document.querySele
  const text="PulseHub report: "+reportTarget+" · Reason: "+r.value+" · Page: "+cleanUrl()+"#shops";
  if(reportTarget==="Example Shop")$("example-shop").dataset.reported="1";
  const out=$("report-result");out.hidden=false;
- out.textContent="Not sent from this preview. The shop is hidden from this report flow. Copy saved — email it to pulsemarketsupport@gmail.com with only the shop name, Seller ID and reason. Never send private codes or payment screenshots.";
+ out.textContent="Not sent from this preview. Copy saved — email it to pulsemarketsupport@gmail.com with only the shop name, Seller ID and reason. Never send private codes or payment screenshots.";
  await copyText(text,"Report copied")});
 $("shop-search-btn").addEventListener("click",()=>{const raw=$("shop-search-input").value.trim().replace(/^@+/,"").toLowerCase(),out=$("shop-search-result");
  if(!raw){out.textContent="Type a Seller ID first, like @richardshop.";return}
@@ -136,7 +149,7 @@ $("check-result-btn").addEventListener("click",()=>{if(!guideCat)return;
  $("result-text").textContent=lastResult;$("check-result").hidden=false;$("check-result").scrollIntoView({behavior:"smooth"})});
 $("copy-result").addEventListener("click",()=>{if(lastResult)copyText(lastResult,"Result copied")});
 $("ai-clip-btn").addEventListener("click",()=>{const item=($("check-search").value.trim()||activeCat);
- $("ai-clip-text").textContent="Hook: "+item+" — check the condition before you pay. Caption: "+item+" on PulseMarket. Money held until buyer confirms. #PulseMarket #BuySafe #VerifiedSeller";});
+ $("ai-clip-text").textContent="Hook: "+item+" — check the condition before you pay. Caption: "+item+" on PulseMarket. Money held until buyer confirms. #PulseMarket #BuySafe";});
 
 /* Learn */
 const LESSONS=[
@@ -148,10 +161,10 @@ const LESSONS=[
 ["Answer Buyer Messages Well",["Answer the question first.","Keep words short and clear.","Keep payment on PulseMarket."],"Save one polite reply.","market","Open PulseMarket"],
 ["Pack an Item Well",["Wrap soft parts so it does not scratch.","Use a strong box or bag.","Write the label clear."],"Pack one item ready.","none",""],
 ["Cash Face to Face Basics",["Meet in a public place.","Check the item together.","Count cash before you leave."],"Pick one public meet place.","market","Open PulseMarket"],
-["Share Your Shop Link",["Copy your shop link.","Post it with item photo or video.","Put it in your bio if you can."],"Share your shop link in one place.","shops","Open My Shop"],
+["Share Your Seller ID",["Copy your share text with your Seller ID.","Post it with item photo or video.","Put your Seller ID in your bio if you can."],"Share your Seller ID in one place so people find you on PulseMarket.","shops","Open My Shop"],
 ["Clean and Test Before Selling",["Clean dust, stains and fingerprints.","Test every part.","Charge battery if needed."],"Clean and test one item.","market","List an Item on PulseMarket"]];
 let done=[];try{done=JSON.parse(localStorage.getItem("pulsehub_learn_done_v1")||"[]")}catch(e){}
-if(!Array.isArray(done))done=[];done=done.filter(id=>id>=1&&id<=10);
+if(!Array.isArray(done))done=[];done=[...new Set(done.filter(id=>Number.isInteger(id)&&id>=1&&id<=10))];
 let currentLesson=1;
 function saveDone(){try{localStorage.setItem("pulsehub_learn_done_v1",JSON.stringify(done))}catch(e){}}
 function nextLesson(){for(let i=1;i<=10;i++)if(!done.includes(i))return i;return null}

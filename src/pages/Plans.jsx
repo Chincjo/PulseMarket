@@ -29,7 +29,8 @@ export default function Plans() {
   async function reload() {
     if (!user) { setLoading(false); return; }
     try {
-      const res = await fetchMyPlans(user.id);
+      const res = await Promise.race([fetchMyPlans(user.id),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000))]); // 2026-12-23 load ceiling
       setPlans(res.rows);
       setNotOn(res.notOn);
       // 2026-12-15: a failed load must keep Choose disabled (a
@@ -135,7 +136,6 @@ export default function Plans() {
             <div className="flex-1">
               <p className="font-bold">
                 {plan.label} — {formatMoney(plan.amount, "NGN")}
-                {plan.months === 6 ? <span className="ml-2 rounded-full bg-brown px-2 py-0.5 text-xs font-bold text-white">Most popular</span> : null}
               </p>
               <p className="text-sm text-neutral-500">
                 Listings live the whole {plan.label} · {plan.months} included boosts

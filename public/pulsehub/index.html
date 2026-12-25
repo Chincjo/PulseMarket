@@ -55,7 +55,7 @@ input,select,textarea{border-radius:14px}
 nav{background:#fff}nav button[aria-current=page]{background:#FFE7DF;border-radius:999px}
 .spec{width:100%;border-collapse:collapse;font-size:13px}.spec td{padding:8px 10px;border-top:1px solid #E5EAF1}.spec td:first-child{color:#667085;font-weight:700;width:42%}
 </style></head><body>
-<div id="offline" hidden>You are offline. Saved pages still open. <button id="retry" type="button">Try Again</button></div>
+<div id="offline" hidden>You are offline. Reconnect to reload PulseHub. <button id="retry" type="button">Try Again</button></div>
 <div class="wrap">
 <header><div class="brand">Pulse<span>Hub</span></div><a class="btn small" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">PulseMarket</a></header>
 <main>
@@ -110,12 +110,12 @@ nav{background:#fff}nav button[aria-current=page]{background:#FFE7DF;border-radi
    <label for="item-link">PulseMarket Listing Link</label><input id="item-link" maxlength="500" autocomplete="off" placeholder="https://pulse-market-nine.vercel.app/...">
    <p class="error" id="item-error" role="alert"></p><button class="btn coral" type="submit">Add Item</button></form>
   <div class="card"><h3>Prove This Shop Is Yours</h3>
-   <ol class="steps"><li><span class="num">1</span><span>Copy your shop share text below.</span></li>
+   <ol class="steps"><li><span class="num">1</span><span>Copy your share text below — it carries your Seller ID. This preview is on this phone only; the link does not open your shop for other people.</span></li>
    <li><span class="num">2</span><span>Add your PulseMarket listing links above and check each one opens your item.</span></li>
    <li><span class="num">3</span><span>Tap I Added It. Status stays Link Check Pending until a person checks the links.</span></li></ol>
    <p class="notice" id="shop-code"></p>
-   <button class="btn grey" id="copy-shop" type="button">Copy Link</button>
-   <button class="btn grey" id="share-shop" type="button">Share Shop</button>
+   <button class="btn grey" id="copy-shop" type="button">Copy Share Text</button>
+   <button class="btn grey" id="share-shop" type="button">Share Seller ID</button>
    <button class="btn grey" id="edit-shop" type="button">Edit Shop</button>
    <button class="btn coral" id="added-shop" type="button">I Added It</button>
    <button class="btn grey" id="report-my-shop" type="button">Report this shop</button></div>
@@ -126,7 +126,7 @@ nav{background:#fff}nav button[aria-current=page]{background:#FFE7DF;border-radi
   <label class="check"><input type="radio" name="report-reason" value="Wrong information"><span>Wrong information</span></label>
   <label class="check"><input type="radio" name="report-reason" value="Personal information exposed"><span>Personal information exposed</span></label>
   <p class="error" id="report-error"></p>
-  <button class="btn coral" id="submit-report" type="button">Hide Shop and Copy Report</button>
+  <button class="btn coral" id="submit-report" type="button">Copy Report</button>
   <button class="btn grey" data-shop-back type="button">Back</button>
   <p class="notice" id="report-result" role="status" hidden></p></div>
  <a class="btn" href="https://pulse-market-nine.vercel.app" rel="noopener noreferrer">Buy / Sell on PulseMarket</a>

@@ -154,7 +154,7 @@ export async function expireOverdueSwapOffers(offers) {
 // moves NO money automatically: any top-up is paid through the
 // PulseMarket hold (manual Moniepoint bridge) and released only
 // when both sides confirm receipt — the team confirms first.
-export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount, topUpAmount, offerEstimate }) {
+export async function createSwapOffer({ listingId, offererId, offerType, title, description, photos, moneyAmount, topUpAmount, offerEstimate, currency }) {
   if (!supabase) throw new Error("Supabase is not configured.");
   // Night deep check 2026-12-21: type-specific fields were trusted.
   if (!["item", "money"].includes(offerType)) throw new Error("That offer type is not allowed.");
@@ -179,8 +179,9 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
     throw new Error("Do not put verified ticks or seller badges in a swap offer — PulseMarket shows the real badge itself.");
   if ((photos || []).length > 4 || String(title || "").length > 120 || String(description || "").length > 1000)
     throw new Error("Keep the offer title under 120 characters, description under 1,000, and at most 4 photos.");
+  const cap = Math.max(1, Math.round(50000000 / (ngnRateFor(currency || "NGN") || 1))); // 2026-12-24 currency-aware
   for (const n of [moneyAmount, topUpAmount, offerEstimate])
-    if (n != null && (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > 50000000))
+    if (n != null && (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > cap))
       throw new Error("That money amount does not look right.");
   const { data, error } = await supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
@@ -260,6 +261,15 @@ export async function adminCancelSwap(offerId) {
   return true;
 }
 
+export async function adminResolveSwapDispute(offerId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("admin_resolve_swap_dispute", { p_offer_id: offerId });
+  if (error) throw new Error(notOn(error)
+    ? "Swap dispute resolve is not switched on yet \u2014 milestone-90 has not run."
+    : error.message || "Could not resolve that swap dispute.");
+  return true;
+}
+
 // Team-only top-up moves (milestone-83): due->held when the money
 // lands, held->released after both received, ->refunded on cancel.
 export async function adminSetSwapTopup(offerId, status) {
@@ -285,7 +295,9 @@ export async function setSwapOfferStatus(offerId, status) {
   // just because nobody loaded the panel to flip it to expired.
   if (status === "accepted") q = q.gt("expires_at", new Date().toISOString());
   const { data, error } = await q.select().maybeSingle();
-  if (error) throw new Error(error.message || "Could not update that offer.");
+  if (error) throw new Error(error.code === "23505"
+    ? "Another offer on this item was just accepted — refresh and check."
+    : error.message || "Could not update that offer.");
   if (!data) throw new Error("That offer already changed — refresh and check its state.");
   return data;
 }

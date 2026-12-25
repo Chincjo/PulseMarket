@@ -24,7 +24,7 @@ export default function ParcelWeightField({value,onChange,disabled}) {
     {value?.totalOnly?input("Total weight with packaging","total","e.g. 1.7")
       :<div className="grid grid-cols-2 gap-2">{input("Normal item weight","normal","e.g. 1.5")}{input("Packaging weight","packaging","e.g. 0.2")}</div>}
     <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">
-      {f.parcel_weight_kg?<>Normal {fmtKg(f.item_weight_kg)} + packaging {fmtKg(f.packaging_weight_kg)} = <b>total {fmtKg(f.parcel_weight_kg)}</b>. Buyer and seller see this; GIG price uses total.</>
+      {f.parcel_weight_kg?(f.item_weight_kg!=null?<>Normal {fmtKg(f.item_weight_kg)} + packaging {fmtKg(f.packaging_weight_kg)} = <b>total {fmtKg(f.parcel_weight_kg)}</b>. Buyer and seller see this; GIG price uses total.</>:<>Total <b>{fmtKg(f.parcel_weight_kg)}</b> with packaging. Buyer and seller see this; GIG price uses total.</>)
       :"Enter normal + packaging weight, or tick total only. GIG price uses total weight."}</p>
     <button type="button" disabled={disabled} onClick={()=>setAi(!ai)} className="text-sm font-semibold text-brown">AI weight guess (optional, coming soon)</button>
     {ai&&<div className="rounded-xl border border-neutral-200 p-3 text-sm dark:border-neutral-800">

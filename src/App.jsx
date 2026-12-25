@@ -213,6 +213,7 @@ function Shell() {
       dest &&
       dest.startsWith("/") &&
       !dest.startsWith("//") &&
+      !dest.startsWith("/\\") &&
       dest !== location.pathname + location.search
     ) {
       navigate(dest, { replace: true });

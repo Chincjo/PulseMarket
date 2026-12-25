@@ -4,7 +4,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'sha256-hA9T5Sug9dKUrR6v3QGk4Z5B4ZAIEwm7k3P/pTsY55k=' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://jkvrkhqmzvpiovalhybf.supabase.co; media-src 'self' blob: https://jkvrkhqmzvpiovalhybf.supabase.co; connect-src 'self' https://jkvrkhqmzvpiovalhybf.supabase.co wss://jkvrkhqmzvpiovalhybf.supabase.co https://challenges.cloudflare.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; worker-src 'self' blob:"
+          "value": "default-src 'self'; script-src 'self' 'sha256-88+N8O2iWh1JJ2OSN737JtvvJsaKAdEksol77cIyw9k=' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://jkvrkhqmzvpiovalhybf.supabase.co; media-src 'self' blob: https://jkvrkhqmzvpiovalhybf.supabase.co; connect-src 'self' data: blob: https://jkvrkhqmzvpiovalhybf.supabase.co wss://jkvrkhqmzvpiovalhybf.supabase.co https://challenges.cloudflare.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; worker-src 'self' blob:"
         },
         {
           "key": "X-Frame-Options",

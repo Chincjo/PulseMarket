@@ -155,7 +155,7 @@ export function pulseClipText({ title = "", condition = "", priceText = "", sell
   return { label: aiLabel, humanApprove: true,
     hook: `${t} — check the condition before you pay`,
     caption: `${t}${condition ? ` · ${condition}` : ""}${priceText ? ` · ${priceText}` : ""}. Money held on PulseMarket until buyer confirms.${sellerId ? ` Seller ${sellerId}` : ""}`,
-    hashtags: ["#PulseMarket", "#BuySafe", "#VerifiedSeller"] };
+    hashtags: ["#PulseMarket", "#BuySafe", "#PulseMarket"] };
 }
 
 export function translatePlaceholder(text = "", target = "simple English") {

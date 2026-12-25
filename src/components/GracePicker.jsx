@@ -80,7 +80,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
             <h2 className="text-lg font-bold">You picked {picked.title}.</h2>
             <p className="mt-2 text-sm text-neutral-500">
               {picked.id === "week"
-                ? `You have 7 days to place an order over ${thresholdLabel} — your 7 free days start when the team confirms that order's money is held. That order pays the normal fee.`
+                ? `You have 24 hours to place and pay for an order over ${thresholdLabel} — your 7 free days start when the team confirms that order's money is held. That order pays the normal fee.`
                 : `Your ${picked.days} free days start now — no service fee until they end — held orders cost the item price plus shipping only.`}
             </p>
             <button
@@ -116,7 +116,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
                   <p className="text-base font-bold">{box.title}</p>
                   <p className="mt-1 text-sm text-neutral-500">
                     {box.id === "week"
-                      ? `Place an order over ${thresholdLabel} within 7 days — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.`
+                      ? `Place and pay for an order over ${thresholdLabel} within 24 hours of picking this box — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.`
                       : box.blurb}
                   </p>
                   {savingId === box.id && (

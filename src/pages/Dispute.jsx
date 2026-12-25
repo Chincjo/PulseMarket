@@ -698,16 +698,18 @@ export default function Dispute() {
                   key={item.id}
                   className="flex gap-3 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950"
                 >
-                  {item.media_type === "video" ? (
+                  {!signedEvidenceUrls.get(item.url) ? (
+                    <div className="flex h-20 w-28 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-xs text-neutral-500 dark:bg-neutral-900">Loading…</div>
+                  ) : item.media_type === "video" ? (
                     <video
-                      src={signedEvidenceUrls.get(item.url) || item.url}
+                      src={signedEvidenceUrls.get(item.url)}
                       controls
                       preload="metadata"
                       className="h-20 w-28 shrink-0 rounded-lg bg-black object-cover"
                     />
                   ) : (
                     <img
-                      src={signedEvidenceUrls.get(item.url) || item.url}
+                      src={signedEvidenceUrls.get(item.url)}
                       alt={item.kind}
                       className="h-20 w-28 shrink-0 rounded-lg bg-neutral-100 object-cover dark:bg-neutral-900"
                     />

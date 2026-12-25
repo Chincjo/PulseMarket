@@ -176,7 +176,12 @@ export async function makeStatusCard(listing, tier = null) {
   ctx.fillText(formatMoney(listing.price, listing.currency || "NGN"), 64, y); y += 72;
   ctx.fillStyle = "#bbbbbb";
   ctx.font = "400 42px system-ui, sans-serif";
-  ctx.fillText(!live ? "See this item on PulseMarket" : listing.listing_type === "swap" ? "Swap safely with verified people" : "🔒 Money held until you confirm", 64, y);
+  // Money-held only for shipping/held listings; a meetup-only card
+  // must not promise a hold on a cash meetup (2026-12-24).
+  const ships = Array.isArray(listing.delivery_methods) && listing.delivery_methods.includes("shipping");
+  ctx.fillText(!live ? "See this item on PulseMarket"
+    : listing.listing_type === "swap" ? (verified ? "Swap safely with verified people" : "Swap on PulseMarket — check the person first")
+    : ships ? "🔒 Money held until you confirm" : "Meet safely — inspect before you pay", 64, y);
 
   // Tap pill + link text (Status viewers tap the shared link).
   const url = `${window.location.origin}/listing/${listing.id}`;

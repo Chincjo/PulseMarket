@@ -62,7 +62,7 @@ export function PriceTruthMeter({ listing }) {
     const mid = Math.floor(prices.length / 2);
     const median = prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
     const ratio = Number(listing.price) / median;
-    return { median, ratio, label: ratio < 0.6 ? "Well below typical for this category — inspect carefully" : ratio > 1.4 ? "Higher than similar listings" : "Fair range" };
+    return { median, ratio, label: ratio < 0.6 ? "Well below typical for this category — inspect carefully" : ratio > 1.4 ? "Higher than similar listings in this category" : "Near the category median" };
   }, [state.rows, listing.price]);
 
   return (
@@ -71,7 +71,7 @@ export function PriceTruthMeter({ listing }) {
       {lowData && !asked ? <button onClick={() => { setState((s) => ({ ...s, loading: true })); setAsked(true); }} className="mt-1 min-h-11 font-semibold text-brown underline">Tap to check similar prices (low-data mode)</button>
         : state.loading ? <p className="mt-1 text-neutral-500">Checking similar active listings…</p>
         : state.failed ? <p className="mt-1 text-neutral-500">Could not check similar listings — weak network. Reload to try again.</p>
-        : result ? <p className="mt-1 text-neutral-600 dark:text-neutral-300"><b>{result.label}.</b> Similar {listing.category} listings: median {formatMoney(result.median, listing.currency)} from {state.rows.length} active items.</p>
+        : result ? <p className="mt-1 text-neutral-600 dark:text-neutral-300"><b>{result.label}.</b> Category-wide guide, not a price for this exact item: similar {listing.category} listings have a median of {formatMoney(result.median, listing.currency)} from {state.rows.length} active items.</p>
         : <p className="mt-1 text-neutral-500">Not enough similar active listings yet to judge this price honestly.</p>}
     </section>
   );

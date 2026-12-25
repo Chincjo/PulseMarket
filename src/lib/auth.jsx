@@ -160,13 +160,17 @@ export function AuthProvider({ children }) {
   // clear local state when the sign-out actually succeeded; on
   // error throw so the caller shows it and the student stays
   // signed in (Profile's catch already renders the message).
-  async function signOut(scope) {
+  // 2026-12-24: default to THIS device only ("local") — the
+  // clear-my-data copy promises this device, and a plain sign-out
+  // should not revoke every other device. Callers may pass
+  // "others"/"global" explicitly.
+  async function signOut(scope = "local") {
     try {
     if (supabase) {
       // Night deep check 2026-12-09: sign-out had no timeout while
       // sign-in/sign-up do — a hung connection left the button
       // unsettled and the student signed in with no error or retry.
-      const { error } = await withTimeout(supabase.auth.signOut(scope ? { scope } : undefined));
+      const { error } = await withTimeout(supabase.auth.signOut({ scope }));
       if (error) throw error;
     }
     // Milestone 22: the device verification copy must not survive

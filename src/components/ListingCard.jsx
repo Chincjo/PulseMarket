@@ -76,7 +76,7 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
             {formatMoney(listing.price, currency)}
           </p>
           <p className="mt-1 text-xs leading-snug text-neutral-500">
-            <span className="font-bold text-brown-dark dark:text-brown-soft">Buyer fee 6%</span>, cash free, held till confirm
+            <span className="font-bold text-brown-dark dark:text-brown-soft">Buyer fee 6%</span>{(listing.delivery_methods || []).includes("meetup") ? ", cash free," : ","} held till confirm
           </p>
           {listing.seller_verified === true && trustTier(listing.seller_sales || 0) ? (
             <span className="mt-1.5 mr-1.5 inline-block rounded-full bg-brown-soft px-2 py-0.5 text-xs font-bold text-brown-dark">

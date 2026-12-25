@@ -49,7 +49,7 @@ export function weightLine(l) {
 }
 export function weightFields(v={}) {
   if(v.totalOnly) return {item_weight_kg:null,packaging_weight_kg:null,parcel_weight_kg:validParcelWeightKg(v.total)};
-  const n=validParcelWeightKg(v.normal), pk=Number(v.packaging);
+  const n=validParcelWeightKg(v.normal), pk=(v.packaging===""||v.packaging==null)?NaN:Number(v.packaging); // 2026-12-24 blank packaging is missing, not 0kg (type 0 if truly none)
   if(!n||!Number.isFinite(pk)||pk<0) return {item_weight_kg:null,packaging_weight_kg:null,parcel_weight_kg:null};
   return {item_weight_kg:roundKg(n),packaging_weight_kg:roundKg(pk),parcel_weight_kg:validParcelWeightKg(n+pk)};
 }

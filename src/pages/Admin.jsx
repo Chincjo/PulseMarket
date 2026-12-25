@@ -32,6 +32,7 @@ import {
   fetchPaidOrders,
   fetchStaleShippedOrders,
   fetchStuckMoneyOrders,
+  markManualReturnDone,
   fetchStuckReservedListings,
   partialReleased,
   reconcileOrder,
@@ -40,6 +41,7 @@ import {
 } from "../lib/orders";
 import { approveShippingProof, checkSellerDebtForPayout, fetchShippingProofQueue, formatDebtByCurrency, recordSellerRepayment } from "../lib/shipping";
 import { formatMoney } from "../lib/fees";
+import { fetchGigDropoff } from "../lib/gigDropoff";
 import { withEmailFooter } from "../lib/email";
 import { notifyUser } from "../lib/notifications";
 import { fetchLockedHandoffs, fetchLockedPins, unlockDeliveryPin, unlockHandoff } from "../lib/handoff";
@@ -72,7 +74,7 @@ import {
   verificationIdPhotoUrl,
 } from "../lib/listings";
 import { OWNER_EMAIL } from "../lib/payments";
-import { adminCancelSwap, adminSetSwapTopup, fetchAcceptedSwaps, fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
+import { adminCancelSwap, adminResolveSwapDispute, adminSetSwapTopup, fetchAcceptedSwaps, fetchPendingSwapEstimates, setSwapEstimate } from "../lib/swap";
 import {
   activatePlan, cancelPlanRequest, fetchExpiryEmailQueue,
   fetchPlanRequests, markExpiryEmailSent,
@@ -252,7 +254,7 @@ function AdminPanel() {
   const [partialReason, setPartialReason] = useState("");
   const [shippingFeeAmounts, setShippingFeeAmounts] = useState({}); // per-order, 2026-12-19 night
   const [partialRemaining, setPartialRemaining] = useState(null);
-  const [partialSent, setPartialSent] = useState(0);
+  const [partialSent, setPartialSent] = useState(null); // null = could not check (not ₦0)
   const [sellerFlagged, setSellerFlagged] = useState(null);
   const [flagReason, setFlagReason] = useState("");
   const [loading, setLoading] = useState(true);
@@ -524,7 +526,8 @@ function AdminPanel() {
 
   async function handleCancelSwap(swap) {
     if (actionRef.current) return;
-    if (!window.confirm(`Cancel the accepted swap for "${swap.listing_title}"? Both sides are notified${swap.top_up_status === "held" ? " and the held top-up must be returned by hand" : ""}.`)) return;
+    const received = swap.owner_received_at || swap.offerer_received_at;
+    if (!window.confirm(`Cancel the accepted swap for "${swap.listing_title}"? Both sides are notified${swap.top_up_status === "held" ? " and the held top-up must be returned by hand" : ""}.${received ? " WARNING: one side already received an item \u2014 cancelling refunds the money and relists, so that side could keep the item AND get money back. Resolve the dispute instead unless you are sure." : ""}`)) return;
     actionRef.current = `swap-cancel-${swap.offer_id}`;
     setBusyAction(actionRef.current);
     try {
@@ -559,6 +562,24 @@ function AdminPanel() {
     }
   }
 
+  async function handleResolveSwapDispute(swap) {
+    if (actionRef.current) return;
+    if (!window.confirm("Resolve this swap dispute and let both sides continue the exchange steps?")) return;
+    actionRef.current = `swap-resolve-${swap.offer_id}`;
+    setBusyAction(actionRef.current);
+    try {
+      await withTimeout(adminResolveSwapDispute(swap.offer_id));
+      setNotice("Swap dispute resolved \u2014 both sides can continue.");
+      setAcceptedSwapError("");
+      await load(true);
+    } catch (err) {
+      setAcceptedSwapError(err?.message || "Could not resolve that dispute.");
+    } finally {
+      actionRef.current = "";
+      setBusyAction("");
+    }
+  }
+
   async function openDispute(dispute) {
     // (2026-12-12 morning check) Never switch disputes while a
     // team action is running: its completion would write the
@@ -584,7 +605,7 @@ function AdminPanel() {
     setPartialAmount("");
     setPartialReason("");
     setPartialRemaining(null);
-    setPartialSent(0);
+    setPartialSent(null);
     setSellerFlagged(null);
     setFlagReason("");
     // (M56) M4: the booking ref and shipping-fee inputs are NOT
@@ -604,7 +625,7 @@ function AdminPanel() {
         // brick the dispute review. The partial sum is display
         // only (the RPC enforces the cap); a failed flag read
         // leaves the state unknown and the buttons still work.
-        partialReleased(dispute.order_id).catch(() => 0),
+        partialReleased(dispute.order_id).catch(() => null),
       ]);
       if (request !== disputeRequest.current) return;
       setSelectedOrder(order);
@@ -614,7 +635,7 @@ function AdminPanel() {
         setReturnCost(String(ship.cost));
         setReturnDiscount(String(ship.gig_discount || 0));
       }
-      setPartialSent(sent || 0);
+      setPartialSent(sent);
       // The seller id is known only once the order loads — the
       // flag read runs after, with the same token check.
       if (order?.seller_id) {
@@ -725,7 +746,7 @@ function AdminPanel() {
       // send the refund by hand now, before anyone releases.
       setNotice(
         resolutionOutcome === "refund_return"
-          ? "Dispute marked resolved — refund and return. Send the refund by hand NOW, before anyone releases the money: resolving does not block a release yet."
+          ? "Dispute marked resolved — refund and return. Send the refund by hand NOW. A release is blocked in the database, but the buyer is still waiting for their money."
           : "Dispute marked resolved. No money moved — use the manual release or refund steps if money needs to move."
       );
       setSelectedId(null);
@@ -763,6 +784,11 @@ function AdminPanel() {
       setError("Return cost must be a whole number of 0 or more, and the discount cannot be more than the cost.");
       return;
     }
+    if (cost > (selectedOrder.total || 0)) {
+      setError(`Return cost is more than the whole order total (${formatMoney(selectedOrder.total, selectedOrder.currency)}) — check the amount before saving.`);
+      return;
+    }
+    if (!window.confirm(`Save the return-shipping split for order ${selectedOrder.code}? Cost ${formatMoney(cost, selectedOrder.currency)}, GIG discount ${formatMoney(discount, selectedOrder.currency)} — buyer and seller each pay half of what is left, by hand to the PulseMarket account.`)) return;
     setError("");
     setNotice("");
     actionRef.current = `return-split-${selectedOrder.id}`;
@@ -844,6 +870,10 @@ function AdminPanel() {
   async function handlePartialRelease(e) {
     e.preventDefault();
     if (!selectedOrder) return;
+    if (!["shipped", "delivered"].includes(selectedOrder.status)) {
+      setError("Part-release opens after the order is shipped or delivered — the server refuses it while the money is only held.");
+      return;
+    }
     if (actionRef.current) {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
@@ -1173,10 +1203,14 @@ function AdminPanel() {
     let refundTotal;
     try {
       const partial = await withTimeout(partialReleased(order.id));
-      refundTotal = Math.max(
-        0,
-        (order.item_price || 0) + (order.shipping_fee || 0) - (order.handling_fee || 0) - partial
-      );
+      let carrierBack = (order.shipping_fee || 0) - (order.handling_fee || 0);
+      if (order.gig_direct_pay) { // carrier back only if GIG unpaid (lib/orders.js rule)
+        const drop = await fetchGigDropoff(order.id);
+        // No dropoff row = GIG never paid (same rule as lib/orders.js);
+        // only a paid row keeps the carrier pot with PulseMarket.
+        if (drop?.paid_at) carrierBack = 0;
+      }
+      refundTotal = Math.max(0, (order.item_price || 0) + carrierBack - partial);
     } catch {
       actionRef.current = "";
       setBusyAction("");
@@ -2338,9 +2372,12 @@ function AdminPanel() {
                         <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                           <p className="text-xs font-semibold text-neutral-500">Send part of the held money to the seller</p>
                           <p className="mt-1 text-xs text-neutral-500">
-                            For a buyer who does not cooperate within the 48 hours. The team decides the amount case by case. Send the part BEFORE marking the dispute resolved — a partial release needs an open dispute. Already sent: {formatMoney(partialSent, selectedOrder?.currency)}
+                            For a buyer who does not cooperate within the 48 hours. The team decides the amount case by case. Send the part BEFORE marking the dispute resolved — a partial release needs an open dispute. Already sent: {partialSent === null ? "could not check" : formatMoney(partialSent, selectedOrder?.currency)}
                             {partialRemaining !== null ? ` · Still owed: ${formatMoney(partialRemaining, selectedOrder?.currency)}` : ""}.
                           </p>
+                          {!["shipped", "delivered"].includes(selectedOrder?.status) ? (
+                            <p className="mt-2 text-xs text-neutral-500">Part-release opens after the order is shipped or delivered — the server refuses it while the money is only held.</p>
+                          ) : (
                           <form onSubmit={handlePartialRelease} className="mt-2 flex flex-wrap items-end gap-2">
                             <div>
                               <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-amount">Amount</label>
@@ -2352,6 +2389,7 @@ function AdminPanel() {
                             </div>
                             <PrimaryButton type="submit" disabled={busyAction !== "" || !partialAmount}>Send to seller</PrimaryButton>
                           </form>
+                          )}
                         </div>
 
                         <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
@@ -2408,7 +2446,7 @@ function AdminPanel() {
                           <p className="mt-1 text-xs text-neutral-500">
                             Outcome: {DISPUTE_OUTCOME_LABELS[resolutionOutcome]}. Resolving does not move any money — money moves
                             only through the manual release or refund steps.
-                            {resolutionOutcome === "refund_return" ? " Send the refund by hand right after resolving — resolving does not block a release yet." : ""}
+                            {resolutionOutcome === "refund_return" ? " Send the refund by hand right after resolving — the buyer waits until you do." : ""}
                             {resolutionOutcome === "release_part" ? " Send the part first (above) — a partial release needs an open dispute, and resolving closes it." : ""}
                           </p>
                           {resolutionNote.trim().length < 5 ? (
@@ -2649,6 +2687,8 @@ function AdminPanel() {
                 {acceptedSwaps.map((s) => (
                   <li key={s.offer_id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-950">
                     <p className="font-bold">{s.listing_title}</p>
+                    {s.exchange_status === "disputed" ? <p className="font-bold text-red-600">DISPUTED \u2014 shipping steps are stopped. Resolve it below, or cancel only if you are sure.</p> : null}
+                    {(s.owner_received_at || s.offerer_received_at) ? <p className="text-neutral-500">Received: owner {s.owner_received_at ? "yes" : "no"} \u00b7 offerer {s.offerer_received_at ? "yes" : "no"}</p> : null}
                     <p className="text-neutral-500">
                       Offer: {s.offer_title || "money"}{(s.money_amount ?? s.top_up_amount) ? ` · ${s.offer_type === "money" ? "money" : "top-up"} ${formatMoney(s.money_amount ?? s.top_up_amount, s.currency || "NGN")} (${s.top_up_status || "due"})` : ""} · {timeAgo(s.created_at)}
                     </p>
@@ -2657,10 +2697,17 @@ function AdminPanel() {
                         <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "held")}>Money received — mark held</GhostButton>
                       ) : null}
                       {(s.money_amount ?? s.top_up_amount) && s.top_up_status === "held" ? (
+                        s.exchange_status !== "disputed" && ((s.owner_received_at && s.offerer_received_at) || (s.offer_type === "money" && s.exchange_status === "completed")) ? (
                         <>
                           <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "released")}>Release money to owner</GhostButton>
                           <GhostButton disabled={busyAction !== ""} onClick={() => handleTopup(s, "refunded")}>Money returned — mark refunded</GhostButton>
                         </>
+                        ) : (
+                          <span className="text-xs text-neutral-500">{s.exchange_status === "disputed" ? "Held money stays put while the swap is disputed — resolve the dispute first." : "Held money moves after both sides confirm receipt."}</span>
+                        )
+                      ) : null}
+                      {s.exchange_status === "disputed" ? (
+                        <GhostButton disabled={busyAction !== ""} onClick={() => handleResolveSwapDispute(s)}>{busyAction === `swap-resolve-${s.offer_id}` ? "Resolving…" : "Resolve dispute — continue swap"}</GhostButton>
                       ) : null}
                       <GhostButton disabled={busyAction !== ""} onClick={() => handleCancelSwap(s)}>
                         {busyAction === `swap-cancel-${s.offer_id}` ? "Cancelling…" : "Cancel this swap"}
@@ -2919,10 +2966,30 @@ function AdminPanel() {
                         Return the transfer by hand; the entry stays
                         listed, since nothing in the app marks the
                         return done. */}
-                    {action === "manual-return" ? (
+                    {action === "refund-return-due" || action === "dispute-team-decides" ? (
+                      <div className="mt-2"><GhostButton disabled={busyAction !== ""}
+                        onClick={() => handleRefundHeld(order, order.status !== "held")}>
+                        {busyAction === `refund-${order.id}` ? "Refunding…" : "Send the refund now"}</GhostButton></div>
+                    ) : action === "open-return" ? (
                       <p className="mt-2 text-xs text-neutral-500">
-                        No button — return the transfer to the buyer by hand. This entry stays listed: nothing in the app marks the return done.
+                        Open <a className="underline" href={`/tracking/${order.id}`}>tracking for this order</a> to resolve or reject the return.
                       </p>
+                    ) : action === "manual-return" ? (
+                      <div className="mt-2">
+                        <p className="text-xs text-neutral-500">Return the transfer to the buyer by hand first, then mark it done so it leaves this list.</p>
+                        <GhostButton disabled={busyAction !== ""}
+                          onClick={async () => {
+                            if (!window.confirm(`Mark the manual return for ${order.code} done? Only tap this after the buyer has their money back.`)) return;
+                            if (actionRef.current) { setStuckError("Another team action is still running — wait a moment, then try again."); return; }
+                            actionRef.current = `manual-${order.id}`;
+                            setBusyAction(`manual-${order.id}`);
+                            try { await markManualReturnDone(order.id); await load(true); }
+                            catch (e) { setStuckError(e.message); }
+                            finally { actionRef.current = ""; setBusyAction(""); }
+                          }}>
+                          {busyAction === `manual-${order.id}` ? "Marking…" : "Transfer returned — mark done"}
+                        </GhostButton>
+                      </div>
                     ) : (
                       <div className="mt-2">
                         <GhostButton

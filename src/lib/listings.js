@@ -712,7 +712,15 @@ export async function saveVerificationRow(userId, rec) {
       .from("verifications")
       .update({ referred_by: referredBy })
       .eq("user_id", userId);
-    if (refError) dbError(refError, "save referral code");
+    if (refError) {
+      dbError(refError, "save referral code");
+      // 2026-12-24: surface a real DB refusal to the caller instead
+      // of silent true. A missing referred_by column (pre-M11) stays
+      // soft so the verification save itself never breaks.
+      const missingCol = refError.code === "PGRST204" || refError.code === "42703"
+        || /referred_by/.test(refError.message || "") && /column|schema cache/i.test(refError.message || "");
+      if (!missingCol) return "referral-refused";
+    }
   }
   return true;
 }
@@ -1437,6 +1445,17 @@ export async function fetchListingChecked(id) {
   return { row: data || null, failed: false };
 }
 
+// Night deep check 2026-12-22: composite (created_at,id) cursor —
+// created_at alone loops forever when >page rows share a timestamp.
+function beforeCursor(query, before) {
+  if (!before) return query;
+  const ts = typeof before === "object" ? before.created_at : before;
+  const id = typeof before === "object" ? before.id : null;
+  if (id && /^[0-9a-f-]{36}$/i.test(id) && /^[0-9T:.+Z-]+$/.test(ts || "")) {
+    return query.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${id})`);
+  }
+  return query.lte("created_at", ts);
+}
 export async function fetchMyListings(userId, { before } = {}) {
   if (!supabase || !userId) return [];
   let query = supabase
@@ -1448,7 +1467,7 @@ export async function fetchMyListings(userId, { before } = {}) {
   // Night deep check 2026-11-29: `<=` (not `<`) — two listings
   // stamped in the same instant straddled the page boundary and the
   // second one was never returned. Callers dedupe by id.
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(200); // A seller's own list is bounded like every other list fetch.
   if (error) {
     dbError(error, "fetch my listings");
@@ -1471,7 +1490,7 @@ export async function fetchMyListingsChecked(userId, { before } = {}) {
     .eq("seller_id", userId)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch my listings");
@@ -2026,14 +2045,16 @@ export async function deleteListing(id) {
   }
   // Audit run-2 (M69): chats and swap offers cascade too — deleting
   // erased that evidence. The server refuses as well.
-  for (const table of ["conversations", "swap_offers"]) {
+  // 2026-12-23: boost_purchases cascades too — a paid/pending boost
+  // record must not vanish with the listing.
+  for (const table of ["conversations", "swap_offers", "boost_purchases"]) {
     const { count: n, error: e } = await supabase
       .from(table).select("id", { count: "exact", head: true })
       .eq("listing_id", id);
     if (e) throw new Error("Could not check this listing — try again.");
     if ((n || 0) > 0) {
       throw new Error(
-        "This listing has chats or swap offers on it — mark it sold instead of deleting it, so the history stays."
+        "This listing has chats, swap offers or a boost record on it — mark it sold instead of deleting it, so the history stays."
       );
     }
   }
@@ -2530,7 +2551,7 @@ export async function uploadListingPhotos(userId, dataUrls) {
       // a renamed video or document used to sail through on its MIME
       // type alone. Same magic-byte check as the waybill photos.
       await assertRealPhoto(blob, "listing");
-      const path = `${userId}/${Date.now()}-${i}.jpg`;
+      const path = `${userId}/${Date.now()}-${i}-${Math.random().toString(36).slice(2,8)}.jpg`; // 2026-12-24 no same-ms collision
       const { error } = await supabase.storage
         .from(LISTING_PHOTOS_BUCKET)
         .upload(path, blob, { contentType: "image/jpeg", upsert: false });

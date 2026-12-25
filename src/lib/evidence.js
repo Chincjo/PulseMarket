@@ -1012,11 +1012,12 @@ export function storagePathFromUrl(url) {
 // ---------------------------------------------------------------------------
 
 const signedUrlCache = new Map(); // path -> { url, mintedAt }
+if (supabase) supabase.auth.onAuthStateChange(() => signedUrlCache.clear());
 
 export async function evidenceSignedUrl(storedUrl) {
   if (!supabase || !storedUrl) return storedUrl || null;
   const path = storagePathFromUrl(storedUrl);
-  if (!path) return storedUrl;
+  if (!path) return null; // not our evidence bucket — never render it
   const cached = signedUrlCache.get(path);
   if (cached && Date.now() - cached.mintedAt < 50 * 60 * 1000) {
     return cached.url;
@@ -1031,10 +1032,10 @@ export async function evidenceSignedUrl(storedUrl) {
       if (signedUrlCache.size >= 200) signedUrlCache.delete(signedUrlCache.keys().next().value);
       signedUrlCache.set(path, { url, mintedAt: Date.now() });
     }
-    return url || storedUrl;
+    return url || null; // never fall back to a stored URL
   } catch (err) {
     dbError(err, "mint evidence signed URL");
-    return storedUrl;
+    return null;
   }
 }
 
@@ -1045,7 +1046,7 @@ export async function resolveEvidenceUrls(urls) {
   const list = [...new Set((urls || []).filter(Boolean))];
   await Promise.all(
     list.map(async (url) => {
-      out.set(url, (await evidenceSignedUrl(url)) || url);
+      out.set(url, await evidenceSignedUrl(url));
     })
   );
   return out;

@@ -40,6 +40,7 @@ import {
   expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft,
   currentPlan, planBoostsLeft, redeemPlanBoost, renewListing,
 } from "../lib/plans";
+import { fetchWelcomeBonus, redeemWelcomeBoost } from "../lib/signup";
 
 export default function ListingDetail() {
   const { id } = useParams();
@@ -54,6 +55,8 @@ export default function ListingDetail() {
   const [showBoost, setShowBoost] = useState(false);
   const [boosting, setBoosting] = useState(false);
   const [myPlan, setMyPlan] = useState(null);
+  const [welcomeBoost, setWelcomeBoost] = useState("");
+  const [boostReadFailed, setBoostReadFailed] = useState(false);
   const [lifeBusy, setLifeBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Night deep check 2026-12-07: the two-tap delete confirm used
@@ -102,8 +105,13 @@ export default function ListingDetail() {
   // to be hardcoded text — a seller whose verification later lapsed
   // kept the badge on live listings. Check the seller's CURRENT
   // verification (null = still checking, so no badge either way).
-  const [sellerVerified, setSellerVerified] = useState(null);
-  const [sellerSales, setSellerSales] = useState(null);
+  const [checkedVerified, setSellerVerified] = useState(null);
+  const [fetchedSales, setSellerSales] = useState(null);
+  // Night 2026-12-23: listing row carries seller_verified/sales;
+  // participants RPC only answers after a chat, so badge almost
+  // never showed. Row value is the fallback, live check wins.
+  const sellerVerified = checkedVerified ?? (typeof listing?.seller_verified === "boolean" ? listing.seller_verified : null);
+  const sellerSales = fetchedSales ?? (typeof listing?.seller_sales === "number" ? listing.seller_sales : null);
   const [saveCount, setSaveCount] = useState(null);
   useEffect(() => {
     if (!listing?.seller_id) return;
@@ -130,8 +138,10 @@ export default function ListingDetail() {
       cancelled = true;
     };
   }, [listing?.seller_id]);
-  useEffect(() => { if (listing?.seller_id) fetchSellerSales(listing.seller_id).then(setSellerSales); }, [listing?.seller_id]);
-  useEffect(() => { if (listing?.id && user && listing.seller_id === user.id) fetchSaveCount(listing.id).then(setSaveCount); }, [listing?.id, listing?.seller_id, user]);
+  // Route is keyed by pathname in App.jsx, so trust state resets
+  // per listing; cancelled guards below stop late answers.
+  useEffect(() => { if (!listing?.seller_id) return; let c=false; fetchSellerSales(listing.seller_id).then((v)=>{ if(!c) setSellerSales(v); }).catch(()=>{}); return ()=>{c=true;}; }, [listing?.seller_id]);
+  useEffect(() => { if (!listing?.id || !user || listing.seller_id !== user.id) return; let c=false; fetchSaveCount(listing.id).then((v)=>{ if(!c) setSaveCount(v); }).catch(()=>{}); return ()=>{c=true;}; }, [listing?.id, listing?.seller_id, user]);
   // bumpViews used to fire once per effect run — the effect re-runs
   // when the user object settles, so one visit counted two views, and
   // the read-modify-write can lose a view when two people open the
@@ -332,16 +342,26 @@ export default function ListingDetail() {
 
   useEffect(() => {
     if (!user || !listing || listing.seller_id !== user.id) return;
-    fetchMyPlans(user.id).then(({ rows }) =>
-      setMyPlan(currentPlan(rows))
-    ).catch(() => {});
+    // Mirror Dashboard (2026-12-24): free welcome boost first, then
+    // plan, paid last; a failed read must not flip free into paid.
+    Promise.all([
+      fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
+      fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
+    ]).then(([plans, bonus]) => {
+      setMyPlan(currentPlan(plans.rows));
+      setWelcomeBoost(bonus.status || "");
+      setBoostReadFailed(Boolean(plans.failed || bonus.failed));
+    }).catch(() => setBoostReadFailed(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, listing?.id]);
 
   const lifeRef = useRef(false);
   async function doLife(kind) {
     if (lifeBusy || lifeRef.current) return;
+    if (kind === "welcome-boost" && !window.confirm("Use your FREE welcome boost on this listing? It runs 7 days and cannot be undone.")) return;
     if (kind === "plan-boost" && !window.confirm("Use one included plan boost on this listing for 7 days?")) return;
+    if (listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
+        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     lifeRef.current = true;
     setLifeBusy(true); setError("");
     try {
@@ -350,10 +370,14 @@ export default function ListingDetail() {
         setListing((prev) => (prev ? { ...prev, expires_at: until } : prev));
         setNotice("Renewed — this listing is live for 30 more days.");
       } else {
-        await redeemPlanBoost(id);
+        if (kind === "welcome-boost") await redeemWelcomeBoost(id);
+        else await redeemPlanBoost(id);
         const fresh = await fetchListingChecked(id);
         if (fresh.row) setListing(fresh.row);
-        setNotice("Plan boost live — this listing shows first for 7 days.");
+        if (kind === "welcome-boost") setWelcomeBoost("used");
+        setNotice(kind === "welcome-boost"
+          ? "Free welcome boost live — this listing shows first for 7 days."
+          : "Plan boost live — this listing shows first for 7 days.");
       }
     } catch (err) {
       setError(err?.message || "Could not do that. Try again.");
@@ -367,6 +391,8 @@ export default function ListingDetail() {
     // Night deep check 2026-11-30: the state-only guard above was
     // replaced with a synchronous ref — same one-tick hole as chat.
     if (boostRef.current) return;
+    if (listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
+        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     if (!window.confirm(`Request a ₦${amount} boost for 7 days? You pay into the PulseMarket account and the team confirms it arrived before the boost starts.`)) return;
     boostRef.current = true;
     setBoosting(true);
@@ -497,6 +523,7 @@ export default function ListingDetail() {
     // duplicating flag let two taps in the same tick create two
     // copies — the synchronous duplicateRef is the real guard.
     if (duplicating || duplicateRef.current) return;
+    if (!window.confirm("Duplicate this listing only if you have another one of this item — two live copies of one item can sell twice. Continue?")) return;
     duplicateRef.current = true;
     setDuplicating(true);
     setError("");
@@ -967,14 +994,21 @@ export default function ListingDetail() {
               </p>
             ) : (
               <div className="mt-3 flex flex-wrap gap-2">
-                {planBoostsLeft(myPlan) > 0 ? (
+                {welcomeBoost === "available" ? (
+                  <PrimaryButton onClick={() => doLife("welcome-boost")} disabled={lifeBusy}>
+                    Use free welcome boost · 7 days
+                  </PrimaryButton>
+                ) : boostReadFailed ? (
+                  <PrimaryButton disabled>Boost check failed — reload</PrimaryButton>
+                ) : planBoostsLeft(myPlan) > 0 ? (
                   <PrimaryButton onClick={() => doLife("plan-boost")} disabled={lifeBusy}>
                     Use plan boost · {planBoostsLeft(myPlan)} left
                   </PrimaryButton>
-                ) : null}
-                <PrimaryButton onClick={() => setShowBoost(true)}>
-                  Boost ₦500 · 7 days
-                </PrimaryButton>
+                ) : (
+                  <PrimaryButton onClick={() => setShowBoost(true)}>
+                    Boost ₦500 · 7 days
+                  </PrimaryButton>
+                )}
               </div>
             )}
           </div>

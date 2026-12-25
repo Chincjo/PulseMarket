@@ -1283,7 +1283,9 @@ export async function schedulePickup(conversationId, { spot, date, time }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const picked = new Date(`${date}T00:00:00`);
-  if (Number.isNaN(picked.getTime())) {
+  // 2026-12-24: "2026-02-31" rolls to Mar 3 in JS — round-trip check.
+  if (Number.isNaN(picked.getTime()) ||
+      `${picked.getFullYear()}-${String(picked.getMonth()+1).padStart(2,"0")}-${String(picked.getDate()).padStart(2,"0")}` !== String(date)) {
     return dbError("Pick a valid date for the meetup.", "schedule pickup");
   }
   if (picked < today) {

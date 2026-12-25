@@ -356,11 +356,9 @@ export async function markRead(id, userId) {
 export async function markAllRead(userId) {
   if (!supabase || !userId) return false;
   if (!(await userIdMatchesCaller(userId))) return false;
-  // Night deep check 2026-12-08: this returned true whenever the
-  // update did not error — even when it matched 0 rows — so a
-  // refused (RLS) update still cleared the unread badge locally.
-  // Select the updated rows back, like markRead does, and only
-  // report success when a row was actually marked.
+  // 2026-12-24: zero rows updated with no error means everything
+  // was already read (e.g. on another device) — that is success,
+  // not a failure that leaves the badge stuck.
   const { data, error } = await supabase
     .from("notifications")
     .update({ is_read: true })
@@ -371,5 +369,6 @@ export async function markAllRead(userId) {
     dbError(error, "mark all notifications read");
     return false;
   }
-  return (data || []).length > 0;
+  void data;
+  return true;
 }

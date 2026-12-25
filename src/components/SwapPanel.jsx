@@ -26,6 +26,7 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
   return (
     <div className="rounded-xl bg-neutral-100 p-3 dark:bg-neutral-900">
       <p className="font-bold">Fairness meter</p>
+      <p className="text-xs text-neutral-500">Estimates are self-reported / rough guides, not team-checked values — inspect the item yourself.</p>
       <div className="mt-1 grid grid-cols-2 gap-2">
         <p>This item<br /><b>{formatMoney(f.listing, currency)}</b>
           <span className="text-neutral-500"> ({official ? "team estimate" : "rough guide"})</span></p>
@@ -34,7 +35,7 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
       </div>
       <p className="mt-1">
         {f.fair
-          ? "Fair swap — both sides are about equal."
+          ? "Estimates look about equal — check both items yourself before agreeing."
           : f.diff > 0
             ? `Offer side is short by ${formatMoney(f.diff, currency)} — adding that as top-up money would balance it.`
             : `Offer side is worth ${formatMoney(-f.diff, currency)} more — the owner could add top-up money to balance it.`}
@@ -46,7 +47,8 @@ function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
 // Accepted swap: protected exchange steps. Both ship via GIG
 // (team gives the shipping estimate first), checkpoint tracking,
 // each confirms receipt; top-up releases after both confirm.
-function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
+function ExchangeSteps({ offer, isOwner, currency, deliveryMethods, onChange, onError }) {
+  const meetupOnly = Array.isArray(deliveryMethods) && deliveryMethods.includes("meetup") && !deliveryMethods.includes("shipping");
   const mine = isOwner
     ? { shipped: offer.owner_shipped_at, otherShipped: offer.offerer_shipped_at, shipKey: "owner_shipped_at", recvKey: "owner_received_at", received: offer.owner_received_at, otherReceived: offer.offerer_received_at }
     : { shipped: offer.offerer_shipped_at, otherShipped: offer.owner_shipped_at, shipKey: "offerer_shipped_at", recvKey: "offerer_received_at", received: offer.offerer_received_at, otherReceived: offer.owner_received_at };
@@ -66,7 +68,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
     <div className="mt-2 space-y-2 rounded-xl border border-brown p-3">
       <p className="font-bold">Protected swap — next steps</p>
       <ol className="space-y-1 text-neutral-600 dark:text-neutral-300">
-        <li>{mark(true)}1. Team confirms the exchange with both sides and gives the GIG shipping estimate for both parcels.</li>
+        <li>{mark(true)}1. {meetupOnly ? "Team confirms the exchange with both sides and agrees a safe public meetup spot." : "Team confirms the exchange with both sides and gives the GIG shipping estimate for both parcels."}</li>
         {offer.top_up_amount && offer.offer_type !== "money" ? (
           <li>{mark(offer.top_up_status === "held" || offer.top_up_status === "released")}
             2. Top-up {formatMoney(offer.top_up_amount, currency)} is paid into the PulseMarket hold
@@ -78,7 +80,7 @@ function ExchangeSteps({ offer, isOwner, currency, onChange, onError }) {
             2. Money offer {formatMoney(offer.money_amount, currency)} must be paid into the PulseMarket hold and confirmed by the team BEFORE the owner ships. Do not ship against a promise or a screenshot. Status: <b>{offer.top_up_status || "due"}</b>.</li>
         ) : null}
         <li>{mark(offer.owner_shipped_at && offer.offerer_shipped_at)}
-          {offer.top_up_amount || offer.money_amount ? "3" : "2"}. {offer.offer_type === "money" ? "Owner drops the parcel at GIG only after the team confirms the money is held, and shares the receipt." : "Both sides drop their parcel at GIG and share the receipt."} Follow the checkpoints — interstate is checkpoint stops, not live tracking.</li>
+          {offer.top_up_amount || offer.money_amount ? "3" : "2"}. {meetupOnly ? "Meet at the agreed safe public spot, check both items face to face, then confirm receipt below. Do not hand over anything before checking." : offer.offer_type === "money" ? "Owner drops the parcel at GIG only after the team confirms the money is held, and shares the receipt." : "Both sides drop their parcel at GIG and share the receipt."} {meetupOnly ? "" : "Follow the checkpoints \u2014 interstate is checkpoint stops, not live tracking."}</li>
         <li>{mark(bothReceived)}{offer.top_up_amount || offer.money_amount ? "4" : "3"}. Each side checks the item and confirms receipt below. When both confirm, the swap is complete{offer.top_up_amount || offer.money_amount ? " and PulseMarket then releases the held money" : ""}.</li>
       </ol>
       {offer.exchange_status === "disputed" ? (
@@ -180,7 +182,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
         description: desc.trim() || null, photos,
         moneyAmount: type === "money" ? Number(money) : null,
         topUpAmount: type === "item" ? Number(topUp) || 0 : 0,
-        offerEstimate: type === "item" ? myEstimate : 0,
+        offerEstimate: type === "item" ? myEstimate : 0, currency,
       });
       setDone("Your offer was sent — the owner has been notified. It expires in 48 hours if they do not respond.");
       setTitle(""); setDesc(""); setMoney(""); setTopUp(""); setPhotoFiles([]);
@@ -352,7 +354,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
                   <div className="mt-2"><GhostButton disabled={busy} onClick={() => act(o, "withdrawn")}>Withdraw offer</GhostButton></div>
                 )}
                 {o.status === "accepted" && (
-                  <ExchangeSteps offer={o} isOwner={isOwner} currency={currency}
+                  <ExchangeSteps offer={o} isOwner={isOwner} currency={currency} deliveryMethods={listing.delivery_methods}
                     onChange={(msg) => { setDone(msg); load(); }} onError={setError} />
                 )}
               </div>

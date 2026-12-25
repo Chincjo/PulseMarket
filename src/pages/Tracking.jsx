@@ -958,13 +958,20 @@ export default function Tracking() {
           {showProofForm ? (
             <>
               <div className="rounded-xl border border-brown/40 bg-brown-soft p-3 text-sm">
+                {order.gig_direct_pay ? <>
+                <p className="font-bold">PulseMarket pays GIG — no shipping advance on this order</p>
+                <p className="mt-1">
+                  Drop the parcel at your assigned GIG park first, then add the waybill
+                  proof here. You receive the item price when the buyer confirms —
+                  the shipping money stays with PulseMarket to pay GIG.
+                </p></> : <>
                 <p className="font-bold">The 50% shipping advance is proof-based</p>
                 <p className="mt-1">
                   A complete proof — a waybill number and a receipt photo — earns 50%
                   of the shipping fee after the PulseMarket team checks it, whatever the
                   transport is called. A proof with only a driver phone and no receipt
                   still ships the order but earns no advance.
-                </p>
+                </p></>}
               </div>
 
               <p className="text-sm font-semibold">Proof Complete checklist</p>
@@ -974,7 +981,7 @@ export default function Tracking() {
                 <Check
                   done={proofChecklist.receiptPhoto}
                   label="Receipt photo taken"
-                  hint="Needed for the 50% shipping advance — no receipt photo, no advance."
+                  hint={order.gig_direct_pay ? "Proof you dropped it at GIG." : "Needed for the 50% shipping advance — no receipt photo, no advance."}
                 />
                 <Check done={false} label={PACKING_VIDEO_NOTE} hint="Not counted toward proof yet." />
               </ul>
@@ -1057,7 +1064,7 @@ export default function Tracking() {
 
               <p className="text-sm text-neutral-500">
                 Transport: <span className="font-semibold text-neutral-900 dark:text-white">{order.courier || "Not stated yet"}</span>
-                {" — a complete proof (waybill number + receipt photo) earns the 50% shipping advance, whatever the transport is."}
+                {order.gig_direct_pay ? " — PulseMarket pays GIG directly, so there is no shipping advance on this order." : " — a complete proof (waybill number + receipt photo) earns the 50% shipping advance, whatever the transport is."}
               </p>
 
               <PrimaryButton
@@ -1099,7 +1106,9 @@ export default function Tracking() {
                 Waybill: <span className="font-semibold">{order.waybill_number || "—"}</span>
               </p>
               <p className="mt-1 text-neutral-500">
-                {order.shipping_advance_released
+                {order.gig_direct_pay
+                  ? "PulseMarket pays GIG directly — no shipping advance. You receive the item price when the buyer confirms."
+                  : order.shipping_advance_released
                   ? "The 50% shipping advance was released to your available balance."
                   : order.shipping_proof_approved_at
                     ? "Your proof was approved — tap Retry shipping advance below."
@@ -1108,6 +1117,7 @@ export default function Tracking() {
                     : "No shipping advance was released for this proof — shipping is settled when the buyer confirms delivery."}
               </p>
               {["shipped", "delivered"].includes(order.status) &&
+                !order.gig_direct_pay &&
                 !order.shipping_advance_released &&
                 !order.frozen &&
                 // Night deep check 2026-12-07: no advance retry

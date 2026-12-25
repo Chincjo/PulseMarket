@@ -628,16 +628,19 @@ export default function Verify({ onVerified, initialVerification }) {
       }
       const serverStatus = serverRow?.status || null;
       const currency = currencyForCountry(matchedCountry.code);
+      // 2026-12-24: when a server row exists (approved / pending /
+      // resubmit) identity comes from that row, not typed values —
+      // typed values only describe a first submit with no row yet.
       const baseRec = (status) => ({
         userId: user.id,
         email: user.email,
-        accountType: "ordinary",
-        university: null,
-        studentEmail: null,
-        studentId: null,
-        country: matchedCountry.name,
-        currency,
-        fullName: cleanName,
+        accountType: serverRow?.accountType || "ordinary",
+        university: serverRow?.university ?? null,
+        studentEmail: serverRow?.studentEmail ?? null,
+        studentId: serverRow?.studentId ?? null,
+        country: serverRow?.country || matchedCountry.name,
+        currency: serverRow?.currency || currency,
+        fullName: serverRow?.fullName || cleanName,
         status,
         inviteCode: serverRow?.inviteCode || savedForUser?.inviteCode || null,
         referredBy: savedForUser?.referredBy ?? null,
@@ -787,6 +790,13 @@ export default function Verify({ onVerified, initialVerification }) {
           [photoPaths.facePath, photoPaths.govIdPath].filter(Boolean)
         );
         setFormError("Could not save your verification. Please check your connection and try again.");
+        return;
+      }
+      if (savedToServer === "referral-refused") {
+        // Verification saved; only the invite code was refused.
+        const clean = { ...rec, referredBy: null };
+        saveVerification(clean); setSaved(clean); onVerified?.(clean);
+        setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);
@@ -1087,6 +1097,13 @@ export default function Verify({ onVerified, initialVerification }) {
       if (!savedToServer) {
         await removeVerificationIdPhotos([photoPaths.frontPath, photoPaths.backPath]);
         setFormError("Could not save your verification. Please check your connection and try again.");
+        return;
+      }
+      if (savedToServer === "referral-refused") {
+        // Verification saved; only the invite code was refused.
+        const clean = { ...rec, referredBy: null };
+        saveVerification(clean); setSaved(clean); onVerified?.(clean);
+        setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);

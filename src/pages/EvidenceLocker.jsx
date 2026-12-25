@@ -100,11 +100,11 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
   // other handlers in this file).
   const deletingRef = useRef(false);
   const [error, setError] = useState("");
-  // Milestone 20 (M-6): the evidence-media bucket goes private, so
-  // the stored public URL is swapped for a short-lived signed URL
-  // at render time (falls back to the stored URL until then).
+  // Milestone 20 (M-6): private bucket — render ONLY the signed URL.
+  // Never the raw stored URL: a planted external URL would load
+  // before signing (2026-12-24, same as Admin).
   const signedUrls = useSignedEvidenceUrls([item.url]);
-  const src = signedUrls.get(item.url) || item.url;
+  const src = signedUrls.get(item.url) || "";
 
   async function handleDelete() {
     // Entry guard: the button only disables after a re-render, so
@@ -128,7 +128,9 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
 
   return (
     <li className="flex gap-3 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950">
-      {item.media_type === "video" ? (
+      {!src ? (
+        <div className="flex h-20 w-28 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-xs text-neutral-500 dark:bg-neutral-900">Loading…</div>
+      ) : item.media_type === "video" ? (
         <video
           src={src}
           controls

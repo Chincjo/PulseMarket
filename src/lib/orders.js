@@ -192,6 +192,18 @@ export async function partialReleased(orderId) {
   return partialAlreadyReleased(orderId);
 }
 
+// Latest resolved dispute outcome for an order, or null. Fail-soft:
+// a failed read returns null so callers keep their normal UI — the
+// DB still blocks any money move the outcome forbids.
+export async function fetchLatestDisputeOutcome(orderId) {
+  if (!supabase || !orderId) return null;
+  const { data, error } = await supabase.from("disputes")
+    .select("resolution_outcome").eq("order_id", orderId).eq("status", "resolved")
+    .order("resolved_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) return null;
+  return data?.resolution_outcome || null;
+}
+
 // Morning deep check 2026-12-11 (M55 M2): the team confirms the
 // real shipping fee for an international order (no fee shown at
 // checkout) or a domestic "far" estimate — and the order total
@@ -2225,10 +2237,16 @@ export async function refundHeldOrder(orderId, user) {
   // paid twice. The half-refund guard below compares against this
   // amount, so it inherits the subtraction.
   const partial = await partialAlreadyReleased(order.id);
-  const refundToBuyer = Math.max(
-    0,
-    Number(order.item_price || 0) + Number(order.shipping_fee || 0) - Number(order.handling_fee || 0) - partial
-  );
+  // GIG: carrier back to buyer only if PulseMarket has not paid GIG
+  // yet; once paid, that money is spent (difference settled openly).
+  let gigCarrierBack = Number(order.shipping_fee || 0) - Number(order.handling_fee || 0);
+  if (order.gig_direct_pay) {
+    const { data: drop, error: dropErr } = await supabase
+      .from("gig_dropoffs").select("paid_at").eq("order_id", order.id).maybeSingle();
+    if (dropErr) throw new Error("Could not check whether GIG was paid — try again before refunding.");
+    if (drop?.paid_at) gigCarrierBack = 0;
+  }
+  const refundToBuyer = Math.max(0, Number(order.item_price || 0) + gigCarrierBack - partial);
   if (supabase) {
     // Night deep check 2026-12-06: the read error used to be
     // ignored — a failed read fell through as "no refund yet" and
@@ -2386,7 +2404,7 @@ export async function fetchHeldOrders(user) {
       .order("id", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
-    all.push(...(data || []));
+    all.push(...(data || []).map((o) => withoutPin(o, user?.id)));
     if (!data || data.length < PAGE) break;
   }
   return all;
@@ -2416,7 +2434,7 @@ export async function fetchPaidOrders(user) {
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) throw error;
-    all.push(...(data || []));
+    all.push(...(data || []).map((o) => withoutPin(o, user?.id)));
     if (!data || data.length < PAGE) break;
   }
   return all;
@@ -2572,6 +2590,26 @@ export async function fetchStuckMoneyOrders(user) {
     // through as "no legs", so the team saw "all clear" when the
     // read had actually failed. Fail loudly instead.
     if (legsError) throw legsError;
+    // Night 2026-12-23: resolved refund_return with no refund leg
+    // had NO button anywhere (delivered/shipped<7d) — list it here
+    // so Admin can execute the refund. Open returns also list so
+    // the team sees them (resolve stays on Tracking).
+    // Night 2026-12-24: judge by the LATEST resolved outcome only —
+    // an old refund_return superseded by a later release_full/other
+    // must not queue a refund. An open/under-review dispute also
+    // suppresses the queue entry: that dispute decides first.
+    const { data: dueDisputes, error: dueError } = await supabase
+      .from("disputes").select("order_id, status, resolution_outcome, resolved_at, created_at")
+      .in("order_id", ids).in("status", ["resolved", "open", "under_review"]);
+    if (dueError) throw dueError;
+    const latestOutcome = new Map();
+    const openDispute = new Set();
+    for (const d of [...(dueDisputes || [])].sort((a, b) =>
+      String(b.resolved_at || b.created_at || "").localeCompare(String(a.resolved_at || a.created_at || "")))) {
+      if (d.status === "resolved") {
+        if (!latestOutcome.has(d.order_id)) latestOutcome.set(d.order_id, d.resolution_outcome);
+      } else openDispute.add(d.order_id);
+    }
     const kindsByOrder = new Map();
     for (const row of legs || []) {
       if (!kindsByOrder.has(row.order_id)) kindsByOrder.set(row.order_id, new Set());
@@ -2664,6 +2702,35 @@ export async function fetchStuckMoneyOrders(user) {
           problem: "The money was already released while the order was still held (an old leftover) — the team closes this one out by hand.",
           action: "close-out-by-hand",
         });
+      } else if (order.return_status === "opened" && ["shipped","delivered"].includes(order.status)) {
+        // Tested BEFORE refund-due: an open return is decided first,
+        // so no refund button shows while it is still open.
+        stuck.push({
+          order: withoutPin(order, null),
+          problem: "A return is open on this order and blocks release — resolve or reject it on the tracking page.",
+          action: "open-return",
+        });
+      } else if (latestOutcome.get(order.id) === "refund_return" && ["held","shipped","delivered"].includes(order.status)
+                 && order.return_status !== "opened" && !openDispute.has(order.id)
+                 && !kinds.has("refund:held") && !kinds.has("release:held")) {
+        stuck.push({
+          order: withoutPin(order, null),
+          problem: "Dispute resolved as refund-and-return, but the refund has not been sent yet — the buyer is still waiting for their money.",
+          action: "refund-return-due",
+        });
+      } else if (["release_part", "other"].includes(latestOutcome.get(order.id))
+                 && ["shipped","delivered"].includes(order.status)
+                 && order.return_status !== "opened" && !openDispute.has(order.id)
+                 && !kinds.has("refund:held") && !kinds.has("release:held")) {
+        // Night 2026-12-24: release_part/other bind the full release
+        // and stop auto-release, so the remainder sat with no exit
+        // listed anywhere. Queue it: refund here, or the owner sends
+        // the seller's remainder by partial release.
+        stuck.push({
+          order: withoutPin(order, null),
+          problem: `Dispute resolved as ${latestOutcome.get(order.id) === "release_part" ? "release in part" : "other"} — the held money will not release on its own. Send the refund here, or the owner releases the seller's remainder by partial release.`,
+          action: "dispute-team-decides",
+        });
       } else if (
         order.status === "cancelled" &&
         kinds.has("hold:held") &&
@@ -2679,7 +2746,7 @@ export async function fetchStuckMoneyOrders(user) {
           problem: "Hold leg stranded — money was held after the cancel, so the held money is stuck on this cancelled order.",
           action: "reverse-stranded-hold",
         });
-      } else if (order.status === "cancelled" && order.paid_at) {
+      } else if (order.status === "cancelled" && order.paid_at && !order.manual_return_done_at) {
         // Night deep check 2026-12-01: a cancelled order that was
         // PAID owes the buyer a manual return of the transfer —
         // paid_at proves money was sent (a reserved-only cancel
@@ -2705,6 +2772,14 @@ export async function fetchStuckMoneyOrders(user) {
 // repair them: Reconcile on a delivered cash order marks it sold;
 // a cancelled/refunded order's listing goes back to active.
 // Returns [{ listing, latestOrder }] with the listing row as stored.
+// Night 2026-12-24: mark a cancelled-paid manual return done so it
+// leaves the stuck list (M90 RPC; plain error until M90 runs).
+export async function markManualReturnDone(orderId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { error } = await supabase.rpc("mark_manual_return_done", { p_order_id: orderId });
+  if (error) throw new Error("Could not mark it done — if milestone 90 has not run yet, this button switches on after it runs.");
+}
+
 export async function fetchStuckReservedListings(user) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!isOwner(user)) {

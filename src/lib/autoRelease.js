@@ -199,6 +199,18 @@ export async function runAutoReleaseCheck(user) {
       continue;
     }
     if (!autoReleaseDue(order, serverNowMs).due) continue;
+    // Night deep check 2026-12-22: a resolved refund_return /
+    // release_part / other dispute blocks release in the DB (M86) —
+    // do not retry hourly in silence; flag it for the team instead.
+    if (supabase) {
+      const { data: lastDispute } = await supabase.from("disputes")
+        .select("resolution_outcome").eq("order_id", order.id).eq("status", "resolved")
+        .order("resolved_at", { ascending: false }).limit(1).maybeSingle();
+      if (["refund_return", "release_part", "other"].includes(lastDispute?.resolution_outcome)) {
+        result.skipped.push({ code: order.code, reason: `Dispute resolved as ${lastDispute.resolution_outcome} — team must finish the money by hand, auto-release will not.` });
+        continue;
+      }
+    }
     try {
       await releaseOrder(order.id, SYSTEM_CALLER);
       result.released.push(order.code);

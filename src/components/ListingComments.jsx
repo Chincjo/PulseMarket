@@ -69,7 +69,7 @@ export default function ListingComments({ listing, user }) {
     <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
       <h2 className="text-lg font-bold">Buyer comments</h2>
       <p className="mt-1 text-sm text-neutral-500">
-        Bought it, want to buy, or just your opinion — share respectfully.
+        Want to buy, or just your opinion — share respectfully.
         No harsh or hateful words, no links, no phone numbers.
       </p>
 

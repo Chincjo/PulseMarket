@@ -455,7 +455,7 @@ export default function Sell({ verification }) {
             onApply={({ title, category: c }) => { setName(title); if (CATEGORIES.includes(c)) setCategory(c); }} />
           <div className="rounded-2xl border border-brown bg-brown-soft p-4 text-sm text-brown-dark">
             <p className="font-bold">📸 Snap-to-list — Smart fill</p>
-            <p className="mt-1">Add a photo first and we suggest title, category, description and price. You edit everything — it is a suggestion, not AI.</p>
+            <p className="mt-1">Add a photo first and we suggest a title and category. You edit everything — it is a suggestion, not AI.</p>
             <label className="pressable mt-3 inline-block cursor-pointer rounded-full bg-brown px-4 py-2 font-bold text-white">
               Add photo
               <input type="file" accept="image/*" className="hidden" onChange={onPhotos} />
@@ -564,7 +564,9 @@ export default function Sell({ verification }) {
             {delivery === "meetup"
               ? "Face-to-face: the buyer scans your seller code at handoff before any money moves."
               : delivery === "shipping"
-                ? "Shipping: buyer sees one shipping amount at checkout (includes handling). PulseMarket pays GIG — you only drop the parcel at the nearest GIG park, you do not pay at the park."
+                ? (/gig/i.test(courier) || !courier.trim()
+                    ? "Shipping: buyer sees one shipping amount at checkout (includes handling). For GIG, PulseMarket pays GIG — you only drop the parcel at the nearest GIG park, you do not pay at the park."
+                    : `Shipping with ${courier.trim()}: buyer sees one shipping amount at checkout (includes handling). The team confirms the exact transport cost with you before you send it.`)
                 : "Choose one to continue."}
           </p>
         </div>
@@ -659,7 +661,7 @@ export default function Sell({ verification }) {
           ) : (
             <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
               <p className="font-bold">Shipping chosen</p>
-              <p className="mt-1 text-neutral-500">Shipping is added at checkout for your {weightFields(parcelWeight).parcel_weight_kg}kg total parcel (includes handling). PulseMarket pays GIG; you only drop the parcel at the nearest GIG park.</p>
+              <p className="mt-1 text-neutral-500">Shipping is added at checkout{weightFields(parcelWeight).parcel_weight_kg ? ` for your ${weightFields(parcelWeight).parcel_weight_kg}kg total parcel` : " once you add the parcel weight"} (includes handling). {/gig/i.test(courier) ? "PulseMarket pays GIG; you only drop the parcel at the nearest GIG park." : "The team confirms the exact transport cost with you before you send it."}</p>
             </div>
           )}
           {missingAll().length > 0 && (

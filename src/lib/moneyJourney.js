@@ -36,6 +36,11 @@ export function moneyJourney(order, role = "buyer") {
     ];
     current = { reserved: 0, paid: 0, held: 1, shipped: 2, delivered: 4, released: 5 }[order.status] ?? 0;
   }
+  if (!cash && ["reserved","paid"].includes(order.status)) {
+    steps[0] = { ...steps[0], label: order.status === "paid" ? "Team confirms payment" : "Pay through the app",
+      note: order.status === "paid" ? "Money is held only after the team confirms it arrived." : "Money is not held yet." };
+  }
+  if (order.gig_direct_pay) steps = steps.map((s) => s.key === "paid" ? { ...s, note: "Seller receives the item price. PulseMarket pays GIG directly — no shipping advance." } : s);
   if (ended) current = -1;
 
   const who = {

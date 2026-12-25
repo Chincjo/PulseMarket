@@ -451,6 +451,17 @@ export async function submitShippingProof(
   if (order.delivery_method !== "shipping") {
     throw new Error("This order is a meet-in-person order — there is nothing to ship.");
   }
+  // Night deep check 2026-12-22: GIG direct-pay orders must drop at
+  // the assigned park after PulseMarket pays GIG — proof on any typed
+  // waybill let the seller ship elsewhere while GIG was also paid.
+  if (order.gig_direct_pay) {
+    const { data: drop, error: dropErr } = await supabase
+      .from("gig_dropoffs").select("status,paid_at,dropped_at").eq("order_id", order.id).maybeSingle();
+    if (dropErr) throw new Error("Could not check the GIG drop-off — try again.");
+    if (!drop?.dropped_at) {
+      throw new Error("This is a GIG order PulseMarket pays for. Drop the parcel at your assigned GIG park and mark it dropped first, then add the waybill proof.");
+    }
+  }
   // The transport is free text the seller types — a courier, a bus
   // company, an airline or any cargo company. It is required here
   // (the order carries the seller's stated transport from the
@@ -1428,10 +1439,10 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
   // partial that already ate into it (partial + advance − shipping).
   const partial = await partialAlreadyReleased(order.id);
   const sellerFaultRefund = Math.max(0, total - partial);
-  const buyerFaultRefund = Math.max(
-    0,
-    itemPrice - Math.max(0, partial + advance - shippingFee)
-  );
+  // GIG: carrier pot is PulseMarket's, partial eats item only.
+  const buyerFaultRefund = order.gig_direct_pay
+    ? Math.max(0, itemPrice - partial)
+    : Math.max(0, itemPrice - Math.max(0, partial + advance - shippingFee));
   // Double-resolve guard: the refund must move exactly once. The
   // database refuses a second refund pair too (unique indexes in
   // supabase/milestone-14.sql); this check gives the plain error.
@@ -1669,7 +1680,7 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
         note: `Refund — buyer fault return, order ${order.code}`,
       },
     ];
-    const remainingShipping = Math.max(0, shippingFee - advance - partial);
+    const remainingShipping = order.gig_direct_pay ? 0 : Math.max(0, shippingFee - advance - partial); // GIG carrier never goes to seller
     if (remainingShipping > 0) {
       moves.push({
         userId: order.seller_id,
@@ -1778,6 +1789,12 @@ export async function resolveReturn(orderId, { fault, attested = false }) {
 // acted. Server refuses once any refund leg exists.
 export async function withdrawReturn(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
+  const user = await currentUser();
+  if (!user) throw new Error("Sign in first.");
+  const { order, failed } = await readOrderChecked(orderId);
+  if (failed) throw new Error("Could not check this order — try again.");
+  if (!order || order.buyer_id !== user.id) throw new Error("Only the buyer can withdraw their return.");
+  if (order.return_status !== "opened" || order.frozen) throw new Error("This return cannot be withdrawn now — ask the PulseMarket team.");
   try {
     return await updateOrder(orderId, { return_status: "withdrawn" });
   } catch (err) {

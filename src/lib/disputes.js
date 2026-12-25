@@ -1100,7 +1100,7 @@ export async function fetchFrozenOrders() {
       if (/column .*frozen.* does not exist/i.test(String(error.message || ""))) return [];
       throw error;
     }
-    out.push(...(data || []));
+    out.push(...(data || []).map(({ delivery_pin: _pin, ...o }) => o)); // PIN is buyer-only
     if (!data || data.length < PAGE) break;
   }
   return out;

@@ -238,10 +238,10 @@ export default function Wallet() {
 
               <div className={cardCls}>
                 <BalanceRow icon="lock" label="On hold"
-                  sub="Waiting for the buyer to confirm"
+                  sub="Buyer money held, including fees — not all of it comes to you"
                   amount={formatMoney(held, cur)} />
-                <BalanceRow icon="coming" label="Coming"
-                  sub="Total in your wallet, on hold + released"
+                <BalanceRow icon="coming" label="Held + released"
+                  sub="The held part includes buyer fees, so this is not your full payout"
                   amount={formatMoney(held + available, cur)} />
                 <BalanceRow icon="check" label="Released to you"
                   sub="Ready to withdraw"

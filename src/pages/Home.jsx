@@ -13,7 +13,7 @@ import {
   onGracePickerClosedChange,
   setGracePickerClosed,
 } from "../lib/grace";
-import { fetchActiveListingsChecked, fetchBoostedListingsChecked, fetchWatchlistIds, isBoosted, setWatchlisted, sortListings, visibleTo } from "../lib/listings";
+import { displaySellerLabel, fetchActiveListingsChecked, fetchBoostedListingsChecked, fetchWatchlistIds, isBoosted, setWatchlisted, sortListings, visibleTo } from "../lib/listings";
 
 export default function Home({ user, verification }) {
   const navigate = useNavigate();
@@ -78,8 +78,11 @@ export default function Home({ user, verification }) {
   const [, setPickerClosedTick] = useState(0);
   const pickerClosed = user ? isGracePickerClosed(user.id) : false;
 
+  // 2026-12-24: do not start the 24h offer clock before approval —
+  // an unapproved user cannot place/pay yet, so it burned the offer.
+  const graceEligible = verification?.status === "approved" && !verification?.flagged;
   useEffect(() => {
-    if (!user) return;
+    if (!user || !graceEligible) return;
     let cancelled = false;
     (async () => {
       const [g, o] = await Promise.all([
@@ -107,7 +110,7 @@ export default function Home({ user, verification }) {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, graceEligible]);
 
   // Keep the minimised flag in sync: it is set here (close
   // button) and cleared by the global ball (App.jsx), which
@@ -238,7 +241,7 @@ export default function Home({ user, verification }) {
 
   return (
     <div className="space-y-8">
-      {user &&
+      {user && verification?.status === "approved" && !verification?.flagged &&
         graceRow === null &&
         offerRow !== undefined &&
         (offerRow === null || isGraceOfferLive(offerRow)) &&
@@ -289,10 +292,10 @@ export default function Home({ user, verification }) {
       </nav>
       </Reveal>
 
-      {(() => { const sellers=[...new Map(listings.filter(l=>l.seller_handle||l.seller_label).map(l=>[(l.seller_handle||l.seller_label),l])).values()].slice(0,10); return sellers.length ? (
+      {(() => { const sellers=[...new Map(visible.filter(l=>l.seller_handle).map(l=>[(l.seller_id||l.seller_handle||l.seller_label),l])).values()].slice(0,10); return sellers.length ? (
         <section aria-label="Sellers"><h2 className="text-lg font-extrabold">Sellers</h2>
-        <div className="mix-sellers mt-2">{sellers.map(l=>{const name=l.seller_handle?`@${l.seller_handle}`:l.seller_label; return (
-          <button key={name} type="button" className="mix-seller pressable" onClick={()=>navigate(`/search?q=${encodeURIComponent(name)}`)}>
+        <div className="mix-sellers mt-2">{sellers.map(l=>{const name=l.seller_handle?`@${l.seller_handle}`:displaySellerLabel(l.seller_label); return (
+          <button key={l.seller_id||name} type="button" className="mix-seller pressable" onClick={()=>navigate(`/search?q=${encodeURIComponent(name)}`)}>
             <i aria-hidden="true">{name.replace('@','')[0]?.toUpperCase()}</i><span>{name}</span></button>);})}</div></section>) : null; })()}
 
       {!loadingListings && !loadFailed && pulseWindow.length > 0 ? (

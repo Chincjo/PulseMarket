@@ -13,6 +13,7 @@ import {
   cancelOrder,
   confirmDelivery,
   confirmReceipt,
+  fetchLatestDisputeOutcome,
   fetchOrderChecked,
   markPaid,
   partialReleased,
@@ -78,6 +79,10 @@ export default function OrderDetail() {
   // to confirm a shipped order (confirmDelivery requires it now —
   // the button used to confirm with no PIN at all).
   const [pinInput, setPinInput] = useState("");
+  // Latest resolved dispute outcome (null = none / could not check).
+  // release_part / other / refund_return stop auto-release in the DB,
+  // so the 48h countdown and Release button must not show for them.
+  const [disputeOutcome, setDisputeOutcome] = useState(null);
   // Night deep check 2026-12-09: the amount that actually arrived
   // in the bank transfer + its reference, which the team enters
   // before confirming receipt (confirmReceipt refuses a shortfall).
@@ -138,6 +143,9 @@ export default function OrderDetail() {
       setLoadFailed(false);
       setOrder(row);
       if (row) {
+        // Fail-soft (null on error): only used to hide a false
+        // auto-release countdown; the DB blocks the move anyway.
+        setDisputeOutcome(await fetchLatestDisputeOutcome(row.id));
         const item = await fetchListing(row.listing_id);
         setListing(item);
         // The lib's confirmDelivery refuses a shipping order without
@@ -231,13 +239,13 @@ export default function OrderDetail() {
       if (action === "released" && next) {
         try {
           const partial = await partialReleased(next.id);
-          const advance = next.shipping_advance_released
+          const advance = !next.gig_direct_pay && next.shipping_advance_released
             ? Math.floor(((next.shipping_fee || 0) - (next.handling_fee || 0)) / 2)
             : 0;
           amount = formatMoney(
             Math.max(
               0,
-              (next.item_price || 0) + (next.shipping_fee || 0) - (next.handling_fee || 0) - advance - partial
+              (next.item_price || 0) + (next.gig_direct_pay ? 0 : (next.shipping_fee || 0) - (next.handling_fee || 0)) - advance - partial
             ),
             next.currency
           );
@@ -789,6 +797,11 @@ export default function OrderDetail() {
           </p>
         )}
         {(isOwner || isBuyer) && order.status === "delivered" && order.payment_method === "held" && !order.frozen && order.return_status !== "opened" && (
+          ["release_part", "other", "refund_return"].includes(disputeOutcome) ? (
+            <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
+              The PulseMarket team is finishing this money by hand after the dispute — it will not release automatically. The team will refund or release it as decided.
+            </p>
+          ) : (
           <>
             {releaseCountdown && releaseCountdown.hoursLeft !== null && (
               <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
@@ -819,14 +832,14 @@ export default function OrderDetail() {
                 let amountText = "the held money";
                 try {
                   const partial = await partialReleased(order.id);
-                  const advance = order.shipping_advance_released
+                  const advance = !order.gig_direct_pay && order.shipping_advance_released
                     ? Math.floor(((order.shipping_fee || 0) - (order.handling_fee || 0)) / 2)
                     : 0;
                   amountText = formatMoney(
                     Math.max(
                       0,
                       (order.item_price || 0) +
-                        (order.shipping_fee || 0) - (order.handling_fee || 0) -
+                        (order.gig_direct_pay ? 0 : (order.shipping_fee || 0) - (order.handling_fee || 0)) -
                         advance -
                         partial
                     ),
@@ -855,6 +868,7 @@ export default function OrderDetail() {
               </p>
             )}
           </>
+          )
         )}
         {/* Cancel — Milestone 18 §8: the database already allows
             seller-cancel from 'reserved' and team-cancel from

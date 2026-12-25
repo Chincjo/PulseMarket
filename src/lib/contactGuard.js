@@ -15,10 +15,19 @@ export function hasContactDetails(text) {
   // Asking to stay in-app is honest, not a bypass.
   v = v.replace(/\b(chat|message|dm|reach) me (on|in|here on) (pulsemarket|this app|the app|here)\b/gi, " ");
   v = v.replace(/\bdm me here\b/gi, " ");
+  v = v.replace(/\b(ig|instagram|tiktok)\s*:\s*(instagram|tiktok)\s+(themed|style)\b/gi, " "); // "ig: instagram themed top"
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
   // 2026-12-20 honest phrases: follow-me-here, product words.
-  v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b[^.]{0,30}/gi, " ");
-  v = v.replace(/\b(snap button|facebook marketplace|handle is broken)\b/gi, " ");
+  v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b/gi, " "); // 2026-12-23: no trailing swallow (hid @handles)
+  v = v.replace(/\b(snap button|facebook marketplace|handle is broken|handle broken|bag handle|leather handle|handle leather|handle strong|handle with care)\b/gi, " "); // 2026-12-24
+  v = v.replace(/\bhandle\s*:\s*(leather|strong|wooden|metal|plastic)\b/gi, " ");
+  v = v.replace(/\b(username (print|printed)|my username is printed)\b/gi, " ");
+  v = v.replace(/\b(chat|message) me outside (school|lecture|class|work) hours( here| in this app)?\b/gi, " ");
+  v = v.replace(/\baccount number of pages\b[^.]{0,25}/gi, " ");
+  v = v.replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/gi, " ");
+  v = v.replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/gi, " ");
+  v = v.replace(/\blink in (the )?bio of (the )?manufacturer\b/gi, " ");
+  v = v.replace(/\b(wa|tg|tt|ig|snap|imo|x)\s*:\s*(waist|button|large|state|thank god)\b/gi, " ");
   // Deep check 2026-12-21 honest product phrases (were blocked):
   v = v.replace(/\b(twitter (bird|logo)|telegram app|discord server|instagram (dress|shirt|shoes|bag|cap|hoodie|book)|tiktok (dress|shirt|shoes|bag|cap|hoodie|book|leggings))\b/gi, " ");
   // 2026-12-19: Cyrillic lookalikes ("whаtsapp richard") folded.
@@ -42,12 +51,15 @@ export function hasContactDetails(text) {
   if (/\b[\w-]+\.[a-z]{2,}\/\S+/i.test(v)) return true;
   // Night deep check 2026-12-21: spaced/misspelled platforms, Signal/
   // IMO, bio pointers, brace-obfuscated email, bank details in public.
-  const squashed = lower.replace(/\b(w\s*h\s*a\s*t\s*s\s*a\s*p\s*p|t\s*e\s*l\s*e\s*g\s*r\s*a\s*m)\b/g,
+  const squashed = lower.replace(/\b(w\s*h\s*a\s*t\s*s\s*a\s*p\s*p|w\s*a\s*t\s*s\s*a\s*p\s*p|t\s*e\s*l\s*e\s*g\s*r\s*a\s*m)\b/g,
     (m) => m.replace(/\s+/g, ""));
   if (/\b(whatsapp|telegram|whatsappp|watsapp|wh4tsapp|whatsap|tele\s*gram|signal|imo)\s*[:@-]\s*@?[\w.]{2,}/i.test(squashed)) return true;
   if (/\b(whatsapp|telegram|whatsappp|watsapp|wh4tsapp|signal|imo)\s+(me\s+)?@?[\w.]*\d[\w.]*/i.test(squashed)) return true;
   if (/\b(signal|imo) me\b/i.test(squashed)) return true;
   if (/\b[\w.]{3,}\s+on\s+(signal|imo)\b/i.test(squashed)) return true;
+  if (/\b(tele\s+gram|whats\s+app|insta\s+gram|tik\s+tok)\s+@?[\w.]{2,}/i.test(lower)) return true; // 2026-12-23 spaced platforms
+  if (/\b(i\s+g|w\s+a|t\s+g)\s+@?[\w.]*\d[\w.]*/i.test(lower)) return true;
+  if (/\bsee\s+(my\s+)?bio\b/i.test(lower)) return true;
   if (/\b(number|phone|contact|details)\s+(is\s+)?in\s+(my\s+)?(bio|profile)\b/i.test(lower)) return true;
   if (/\bcheck\s+(my\s+)?(bio|profile)\s+for\s+(my\s+)?(number|phone|contact)\b/i.test(lower)) return true;
   if (/\b(move|continue|meet|talk|chat)\s+(to|on|outside)\s+(whatsapp|telegram|instagram|the app|this app|app)\b/i.test(lower)
@@ -87,12 +99,13 @@ export function hasContactDetails(text) {
   // "my whatsapp is richard123", "dm me on whatsapp". Product words
   // pass: "WhatsApp phone case", "Instagram ring light" (no digit,
   // no connector).
-  if (/\b(whatsapp|whats app|whats-app|watsapp|telegram|instagram|insta|snapchat|snap|tiktok|ig|wa|tg|tt)\s*[:@-]\s*@?[\w.]{2,}/i.test(v)) return true;
+  if (/\b(whatsapp|whats app|whats-app|watsapp|telegram|instagram|insta|snapchat|snap|tiktok|ig|wa|tg|tt)\s*[:@-]\s*@?[\w.]{2,}/i.test(v)
+      && !/\b(ig|instagram|tiktok)\s*:\s*(instagram|tiktok)\s+(themed|style)\b/i.test(v)) return true;
   if (/\b(whatsapp|whats app|telegram|instagram|insta|snapchat|tiktok)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(v)) return true;
   // Handle with no digit/colon ("my ig is richardopene") — product
   // words after the platform name pass ("instagram ring light").
   for (const handle of v.matchAll(/\b(?:my\s+)?(ig|instagram|insta|telegram|tiktok|snapchat|snap|whatsapp|whats app|tg|tt|wa|facebook|fb|twitter|discord)\s+(?:is\s+)?@?([\w.]{3,})/gi)) {
-    if (!/^(phone|case|cover|ring|light|themed|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here|bird|logo|app|tutorial|server|hoodie|cap|book|leggings|top|skirt|gown|sneakers)$/i.test(handle[2])) return true;
+    if (!/^(phone|case|cover|ring|light|themed|instagram|tiktok|style|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here|bird|logo|app|tutorial|server|hoodie|cap|book|leggings|top|skirt|gown|sneakers)$/i.test(handle[2])) return true;
   }
   if (/\bsnap me\s+@?[\w.]{3,}/i.test(v)) return true;
   if (/@[\w.]{3,}\s+on the gram\b/i.test(v)) return true;
@@ -114,5 +127,47 @@ export function hasContactDetails(text) {
   if (/\bwww\s+[\w-]+\s+(com|net|org|ng)\b/i.test(v)) return true;
   if (/\b(let'?s|lets|talk|chat|message|text|call|reach me|contact me)\b[^.]{0,20}\boutside\b/i.test(v)) return true;
   if (/\b(phone number|number|contact|handle)\s+(is\s+)?in my (profile|bio)\b/i.test(v)) return true;
+  // Night 2026-12-23 bypasses: "my x is richard123", bare linktree,
+  // "see profile for number". Product words still pass.
+  if (/\bmy x is\s+@?(?!(xs|s|m|l|xl|xxl|xxxl|small|medium|large)\b)[\w.]{3,}/i.test(v)) return true; // size text passes
+  if (/\b(linktree|linktr|beacons)\b/i.test(v)) return true;
+  if (/\b(see|check)\s+(my\s+)?(profile|bio)\s+(for|to get)\s+(my\s+)?(number|phone|contact|handle|whatsapp)\b/i.test(v)) return true;
+  // 2026-12-24 bypasses: misspelled platform + bare handle, discord
+  // server invite (exemption above removed "discord server" only),
+  // search/same-name pointers, profile link, fee-avoidance, split phone.
+  if (/\b(whatsappp|watsap|watsapp|whatsap|wh4tsapp)\s+@?[\w.]{3,}/i.test(v)) return true;
+  if (/\bjoin my (discord|telegram|whatsapp)\b/i.test(v)) return true;
+  if (/\b(search|find)\s+[\w.]{3,}\s+on\s+(insta|instagram|ig|tiktok|whatsapp|telegram|facebook|twitter|x|snapchat|discord)\b/i.test(v)) return true;
+  if (/\bsame name on (insta|instagram|ig|tiktok|whatsapp|telegram|facebook|twitter|x|snapchat|discord)\b/i.test(v)) return true;
+  if (/\b(link|links)\s+in\s+(my\s+)?profile\b/i.test(lower)) return true;
+  if (/\bmy bio has it\b/i.test(lower)) return true;
+  if (/\b(pay direct|deal direct|direct deal|outside (the )?app|off app)\b[^.]{0,30}\b(save|cheaper|no fee|no fees|less|discount)\b/i.test(lower)) return true;
+  if (/\b(no fees?|save (the )?[0-9]+ ?(percent|%|fee))\b[^.]{0,30}\b(direct|outside|off app|transfer)\b/i.test(lower)) return true;
+  if (/\btransfer to my (opay|palmpay|moniepoint|kuda|gtb|gtbank|access|uba|zenith|first bank)\b/i.test(lower)) return true;
+  if (/\b(number|phone) ends( in| with)?\s*\d{3,}/i.test(lower)) return true;
+  // Night 2026-12-24: bank-first details, slang platforms, profile
+  // pointers, email fragments. Honest phrases exempted first.
+  const honest = lower
+    .replace(/\baccount number of pages\b[^.]{0,20}/g, " ")
+    .replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/g, " ")
+    .replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/g, " ")
+    .replace(/\blink in (the )?bio of (the )?manufacturer\b/g, " ");
+  if (/\b(opay|palmpay|moniepoint|kuda|gtbank|gtb|access bank|uba|zenith|first bank)\b[^.]{0,15}\d[\d\s-]{7,}\d/i.test(honest)) return true;
+  if (/\b(pay|send|transfer) to\s+\d[\d\s-]{7,}\d/i.test(honest)) return true;
+  if (/\b(send|pay|transfer) to (my )?(opay|palmpay|moniepoint|kuda|gtbank|gtb|access|uba|zenith)\s+[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(transfer|pay) first\b[^.]{0,20}\b(ship|send|deliver|release)\b/i.test(honest)) return true;
+  if (/\b(pay|deal|chat|talk|move|continue)\b[^.]{0,15}\boutside( the app| app)?\b[^.]{0,20}\b(cheaper|save|no fee|less|discount)\b/i.test(honest)) return true;
+  if (/\bdeal outside( the)? app\b/i.test(honest)) return true;
+  if (/\bno (service )?fee\b[^.]{0,20}\b(direct|outside|off app)\b/i.test(honest)) return true;
+  if (/\b(zap|tgram|tele)(\s+me\b|\s*[:@]\s*@?[\w.]{3,}|\s+is\s+@?[\w.]{3,}|\s+@?[\w.]*\d[\w.]*)/i.test(honest)) return true;
+  if (/\b(whatsapp|watsapp|whatsap)\s+@?[\w.]{3,}/i.test(squashed)) return true;
+  if (/\bmy (zap|tele|tgram) is\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\bgreen app\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(check|see) (my )?profile\b/i.test(honest)) return true;
+  if (/\b(profile|bio) has (my )?(details|number|contact|it)\b/i.test(honest)) return true;
+  if (/\blink on (my )?profile\b/i.test(honest)) return true;
+  if (/\bsearch my name (everywhere|online|on)\b/i.test(honest)) return true;
+  if (/[\w.+-]+\s*(\[at\]|\(at\))\s*(gmail|yahoo|outlook|hotmail)\b/i.test(honest)) return true;
+  if (/\b(gmail|yahoo|outlook|hotmail)\s+(?!app\b|account\b|login\b)[\w.]{3,}/i.test(honest)) return true;
   return false;
 }

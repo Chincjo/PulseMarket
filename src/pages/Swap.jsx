@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { formatMoney } from "../lib/fees";
-import { createListingRow, maxPriceFor, removeUploadedListingMedia, sellerLabelFor, uploadListingPhotos } from "../lib/listings";
+import { createListingRow, maxPriceFor, removeUploadedListingMedia, sellerLabelFor, uploadListingPhotos, visibleTo } from "../lib/listings";
 import { DAMAGE_LEVELS, estimateSwapValue, fetchSwapListingsChecked, isOverpriced, officialSwapEstimate, uploadSwapVideo } from "../lib/swap";
 import { assertSellerClearOfDebt } from "../lib/shipping";
 import { isSupabaseConfigured } from "../lib/supabase";
@@ -346,7 +346,7 @@ export default function Swap({ verification }) {
         {swapsState === "ok" && swaps.length === 0 && (
           <p className="text-sm text-neutral-500">No swap items yet — post the first one above.</p>
         )}
-        {swaps.map((l) => (
+        {swaps.filter((l) => l.seller_id === user?.id || visibleTo(l, state, country)).map((l) => (
           <Link key={l.id} to={`/listing/${l.id}`} className="flex gap-3 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
             {l.photos?.[0]
               ? <img src={l.photos[0]} alt="" className="h-20 w-20 rounded-xl object-cover" />

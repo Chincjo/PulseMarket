@@ -169,7 +169,7 @@ export default function Profile({ user, verification }) {
       <Group title="Seller ID">
         <div className="space-y-3 px-[18px] py-4">
           <p className="text-sm text-neutral-600 dark:text-neutral-300">
-            Pick one public ID like <b>@richardshop</b>. Buyers can search it, and you use the same ID in PulseHub. No phone or email inside it.
+            Pick one public ID like <b>@richardshop</b>. Buyers can search it, and you use the same ID in <a className="font-bold underline" href="/pulsehub/">PulseHub</a>. No phone or email inside it.
           </p>
           {savedSellerId ? <p className="text-sm font-bold text-brown">Your Seller ID: @{savedSellerId}</p> : null}
           <div className="flex items-center rounded-[14px] border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-[#0F172A]">

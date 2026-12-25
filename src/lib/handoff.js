@@ -604,7 +604,7 @@ export async function fetchLockedHandoffs() {
       .order("created_at", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
-    all.push(...(data || []));
+    all.push(...(data || []).map(stripDeliveryPin));
     if (!data || data.length < PAGE) break;
   }
   return all;

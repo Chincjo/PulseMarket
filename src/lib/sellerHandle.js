@@ -23,7 +23,9 @@ export function validateSellerHandle(value) {
     return "Seller ID cannot look like a phone number.";
   const squashed = handle.replace(/_/g, "");
   if (RESERVED_HANDLES.has(handle) || RESERVED_HANDLES.has(squashed)
-      || /pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(squashed))
+      || /pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(squashed)
+      || /(^|_)(admin|security|escrow|wallet|payment|refund)($|_)/.test(handle) // 2026-12-24 anchored
+      || /(^|_)(admin1|theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(handle))
     return "That Seller ID is reserved or looks like PulseMarket. Choose your own shop name.";
   return "";
 }

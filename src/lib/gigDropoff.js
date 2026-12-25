@@ -11,15 +11,37 @@ export async function fetchGigDropoff(orderId) {
   if (error) { if (!missing(error)) console.error("[PulseMarket] gig dropoff:", error.message); return null; }
   return data;
 }
+export async function clearGigDirectPay(orderId) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data, error } = await supabase.rpc("clear_gig_direct_pay", { p_order_id: orderId });
+  if (error) throw new Error(/clear_gig|PGRST202/i.test(error.message||"")||error.code==="PGRST202" ? "Undo GIG needs milestone-90 first — Richard approves it before it runs." : error.message);
+  return Array.isArray(data) ? data[0] : data;
+}
+// Page through queue rows and drop ended orders BEFORE counting
+// toward the 200 — dead rows used to fill the limit and hide live
+// ones behind them. Stops at 200 live rows or 25 pages.
+async function liveQueue(table, statuses, orderSelect, isLive) {
+  const out = [];
+  for (let from = 0; from < 5000 && out.length < 200; from += 200) {
+    const { data, error } = await supabase.from(table).select("*")
+      .in("status", statuses).order("created_at").range(from, from + 199);
+    if (error) { if (!missing(error)) throw error; return []; }
+    const page = data || [];
+    if (!page.length) break;
+    const { data: orders } = await supabase.from("orders").select(orderSelect)
+      .in("id", page.map((r) => r.order_id));
+    const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
+    out.push(...page.map((r) => ({ ...r, order: byId[r.order_id] || null }))
+      .filter((r) => r.order && isLive(r.order.status)));
+    if (page.length < 200) break;
+  }
+  return out.slice(0, 200);
+}
 export async function fetchGigQueue() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from("gig_dropoffs").select("*").in("status", ["requested", "assigned", "paid"]).order("created_at");
-  if (error) { if (!missing(error)) throw error; return []; }
-  const ids = (data || []).map((r) => r.order_id);
-  if (!ids.length) return [];
-  const { data: orders } = await supabase.from("orders").select("id,code,buyer_id,seller_id,item_price,shipping_fee,handling_fee,currency,ship_to_state,status").in("id", ids);
-  const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
-  return (data || []).map((r) => ({ ...r, order: byId[r.order_id] || null }));
+  return liveQueue("gig_dropoffs", ["requested", "assigned", "paid"],
+    "id,code,buyer_id,seller_id,item_price,shipping_fee,handling_fee,currency,ship_to_state,status,frozen",
+    (s) => !["cancelled", "refunded", "released"].includes(s));
 }
 export async function requestGigDropoff(order, { area, city, state }) {
   if (!supabase) throw new Error("Supabase is not configured.");
@@ -28,6 +50,10 @@ export async function requestGigDropoff(order, { area, city, state }) {
   return Array.isArray(data) ? data[0] : data;
 }
 export async function assignGigDropoff(row, f) {
+  if (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()) throw new Error("Add the park name, address and city.");
+  const cost = f.actualCost === "" ? null : Number(f.actualCost);
+  if (cost !== null && (!Number.isInteger(cost) || cost < 0 || cost > 10000000)) throw new Error("Actual GIG cost must be a whole naira amount.");
+  if (f.paid && cost === null) throw new Error("Enter the actual GIG cost Richard paid.");
   const { data, error } = await supabase.rpc("assign_gig_dropoff", {
     p_order_id: row.order_id, p_park_name: f.parkName.trim(), p_park_address: f.parkAddress.trim(),
     p_park_city: f.parkCity.trim(), p_booking_ref: f.bookingRef.trim() || null,
@@ -36,7 +62,9 @@ export async function assignGigDropoff(row, f) {
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet — SQL88 still needs approval." : error.message);
   const saved = Array.isArray(data) ? data[0] : data;
   notifyUser(row.seller_id, { kind: "checkpoint", title: "Your GIG drop-off park is ready",
-    body: `Drop your parcel at ${saved.park_name}, ${saved.park_city}. PulseMarket paid GIG — do not pay at the park. Show code ${saved.drop_code}${saved.booking_ref ? ` and booking ${saved.booking_ref}` : ""}.`,
+    body: saved.paid_at
+      ? `Drop your parcel at ${saved.park_name}, ${saved.park_city}. PulseMarket paid GIG — do not pay at the park. Show code ${saved.drop_code}${saved.booking_ref ? ` and booking ${saved.booking_ref}` : ""}.`
+      : `Your GIG park is ${saved.park_name}, ${saved.park_city}. Wait — PulseMarket has not paid GIG yet. Do not drop or pay until we tell you GIG is paid. Show code ${saved.drop_code}.`,
     link: `/tracking/${row.order_id}`, orderId: row.order_id });
   return saved;
 }
@@ -73,15 +101,9 @@ export async function saveGigDelivery(orderId, d) {
 }
 export async function fetchGigDeliveryQueue() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from("gig_deliveries").select("*")
-    .in("status", ["requested","assigned","home_confirmed"]).order("created_at");
-  if (error) { if (!missing(error)) throw error; return []; }
-  const ids = (data || []).map((r) => r.order_id);
-  if (!ids.length) return [];
-  const { data: orders } = await supabase.from("orders")
-    .select("id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status").in("id", ids);
-  const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
-  return (data || []).map((r) => ({ ...r, order: byId[r.order_id] || null }));
+  return liveQueue("gig_deliveries", ["requested", "assigned", "home_confirmed"],
+    "id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status",
+    (s) => ["held", "shipped"].includes(s));
 }
 export async function assignGigDelivery(row, f) {
   const { data, error } = await supabase.rpc("assign_gig_delivery", {

@@ -1,10 +1,12 @@
 import { supabase } from "./supabase";
 import { hasContactDetails } from "./contactGuard";
+import { hasFakeTrustMark } from "./listings";
 const timed = (p) => Promise.race([p, new Promise((_, rej) =>
   setTimeout(() => rej(new Error("Network is slow — please try again.")), 15000))]);
 
+// "bought" removed 2026-12-24: no comments SQL enforces a completed
+// order yet, so anyone could claim it. Re-add only with that check.
 export const COMMENT_KINDS = [
-  { id: "bought", label: "I bought this" },
   { id: "want", label: "I want to buy" },
   { id: "opinion", label: "Just my opinion" },
 ];
@@ -25,7 +27,7 @@ export function commentProblem(text) {
   const lower = ` ${body.toLowerCase().replace(/[^a-z0-9 ]/g, " ")} `;
   if (BLOCKED.some((w) => new RegExp(`\b${w}\b`).test(lower))) // boundaries: "hate your price" is not abuse
     return "Please remove harsh or hateful words. Share your opinion respectfully.";
-  if (/(?:✓|✔|✅|☑|🛡|🏆)/.test(body.normalize("NFKC")) || /\b(verified|trusted|top|official)\s+(seller|store|shop)\b/i.test(body))
+  if (hasFakeTrustMark(body)) // 2026-12-24 same check as listings/ratings
     return "Do not put verified ticks or seller badges in comments — PulseMarket shows the real badge itself.";
   if (hasContactDetails(body))
     return "Keep chat inside PulseMarket — no phone numbers, links or other apps in comments.";
@@ -47,6 +49,7 @@ export async function fetchListingComments(listingId) {
 }
 
 export async function postListingComment({ listingId, userId, kind, body }) {
+  if (kind === "bought") throw new Error("The bought label is off until PulseMarket can check completed orders.");
   if (!COMMENT_KINDS.some((k) => k.id === kind)) throw new Error("Choose a comment type first.");
   const problem = commentProblem(body);
   if (problem) throw new Error(problem);
@@ -62,10 +65,16 @@ export async function postListingComment({ listingId, userId, kind, body }) {
   return data;
 }
 
+const reporting = new Set(); // double-tap guard (2026-12-24)
 export async function reportListingComment(commentId, userId) {
   if (!supabase) throw new Error("Reporting is being switched on.");
-  const { error } = await timed(supabase
-    .from("listing_comment_reports")
-    .insert({ comment_id: commentId, reporter_id: userId })).catch(() => ({ error: true }));
-  if (error) throw new Error("Could not report this comment. Please try again.");
+  const key = `${commentId}:${userId}`;
+  if (reporting.has(key)) return;
+  reporting.add(key);
+  try {
+    const { error } = await timed(supabase
+      .from("listing_comment_reports")
+      .insert({ comment_id: commentId, reporter_id: userId })).catch(() => ({ error: true }));
+    if (error) throw new Error("Could not report this comment. Please try again.");
+  } finally { reporting.delete(key); }
 }

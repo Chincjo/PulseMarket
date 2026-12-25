@@ -238,7 +238,9 @@ export async function fetchRatingsForSeller(sellerId, { before } = {}) {
     // the same instant could otherwise repeat or be skipped across
     // pages (the `lte` cursor + dedupe only covers one page).
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  if (before && typeof before === "object" && before.id && /^[0-9a-f-]{36}$/i.test(before.id)) {
+    query = query.or(`created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id})`);
+  } else if (before) query = query.lte("created_at", before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch ratings for seller");

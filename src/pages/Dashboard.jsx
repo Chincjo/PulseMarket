@@ -211,7 +211,7 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more listings" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await withTimeout(fetchMyListingsChecked(user.id, { before: last.created_at }));
+      const res = await withTimeout(fetchMyListingsChecked(user.id, { before: { created_at: last.created_at, id: last.id } }));
       if (mounted.current) {
         if (res.failed) {
           setError("Could not load more listings. Check your connection and try again.");
@@ -340,7 +340,7 @@ export default function Dashboard() {
 
   async function duplicate(listing) {
     if (busyRef.current) return;
-    if (listing.status === "sold" && !window.confirm("This item is marked sold. Duplicate it only if you have another one to sell — continue?")) return;
+    if (!window.confirm(listing.status === "sold" ? "This item is marked sold. Duplicate it only if you have another one to sell — continue?" : "Duplicate this listing only if you have another one of this item — two live copies of one item can sell twice. Continue?")) return;
     busyRef.current = listing.id;
     setError("");
     setBusyId(listing.id);

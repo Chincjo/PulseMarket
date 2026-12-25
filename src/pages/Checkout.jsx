@@ -967,9 +967,9 @@ export default function Checkout() {
               </label>
             )}
             <div className="mix-trust space-y-2 p-4">
-              <p className="text-sm font-bold">Where should GIG bring it?</p>
-              <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them. We use your area to find your nearest GIG park.</p>
-              {[["city","City","e.g. Port Harcourt"],["area","Area","e.g. Choba"],["address","Delivery address","House / street / landmark"],["phone","Phone for GIG","e.g. 0803 000 0000"]].map(([k,label,ph]) => (
+              <p className="text-sm font-bold">{/gig/i.test(listingTransport || "") ? "Where should GIG bring it?" : "Where should the transport bring it?"}</p>
+              <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them.{/gig/i.test(listingTransport || "") ? " We use your area to find your nearest GIG park." : " The team confirms the exact transport cost with the seller before the parcel is sent."}</p>
+              {[["city","City","e.g. Port Harcourt"],["area","Area","e.g. Choba"],["address","Delivery address","House / street / landmark"],["phone","Phone for delivery","e.g. 0803 000 0000"]].map(([k,label,ph]) => (
                 <label key={k} className="block text-sm font-semibold">{label}
                   <input value={buyerDelivery[k]} maxLength={k === "address" ? 240 : 80} placeholder={ph}
                     inputMode={k === "phone" ? "tel" : undefined} autoComplete={k === "phone" ? "tel" : k === "address" ? "street-address" : undefined}
@@ -977,14 +977,16 @@ export default function Checkout() {
                 </label>
               ))}
               <div className="grid grid-cols-2 gap-2">
-                {[["pickup","🏢 GIG park pickup","We show your nearest park + pickup code"],["home","🏠 Home delivery","Team confirms with GIG first — not promised yet"]].map(([v,t,d]) => (
+                {[["pickup",/gig/i.test(listingTransport || "") ? "🏢 GIG park pickup" : "🏢 Park / office pickup",/gig/i.test(listingTransport || "") ? "We show your nearest park + pickup code" : "Team confirms the pickup place + code"],["home","🏠 Home delivery","Team confirms first — not promised yet"]].map(([v,t,d]) => (
                   <button key={v} type="button" onClick={() => setBuyerDelivery({ ...buyerDelivery, preference: v })}
                     className={optionCls(buyerDelivery.preference === v)}>{t}<span className="block text-xs font-normal text-neutral-500">{d}</span></button>
                 ))}
               </div>
             </div>
             <WeightBreakdown listing={listing} className="text-sm"/>
-            <p className="text-sm">Shipping money goes to PulseMarket for GIG booking — PulseMarket pays GIG, seller only drops the parcel at the nearest GIG park and does not pay at the park.</p>
+            {/gig/i.test(listingTransport || "")
+              ? <p className="text-sm">Shipping money goes to PulseMarket for GIG booking — PulseMarket pays GIG, seller only drops the parcel at the nearest GIG park and does not pay at the park.</p>
+              : <p className="text-sm">Shipping shown is an estimate with handling. The team confirms the exact {listingTransport || "transport"} cost with the seller before the parcel is sent, and any difference is settled openly.</p>}
             {zone?.blocked ? (
               <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
                 The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced — we never guess it. Ask the seller to edit the listing and add the weight, or meet in person.
@@ -1054,7 +1056,7 @@ export default function Checkout() {
       )}
 
       <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || shippingBlocked || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
-        {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : `Reserve — Put on Hold${deliveryMethod === "shipping" && !zone ? "" : ` · ${totalLabel}`}`}
+        {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : `Reserve — Put on Hold${deliveryMethod === "shipping" && (!zone || zone.teamConfirmed) ? ` · ${formatMoney(fees.total, listingCurrency)} + shipping to confirm` : ` · ${totalLabel}`}`}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">
         Reserving holds this item for you. {paymentMethod === "cash" ? "You pay nothing now." : "You will get the transfer instructions on the next screen — the PulseMarket team shares the account details by email."}

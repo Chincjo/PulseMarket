@@ -25,7 +25,7 @@ export default function ShareButton({ listing, tier = null, variant = "full", la
     if (mode === "menu") {
       if (variant === "icon") {
         const r = btnRef.current?.getBoundingClientRect();
-        setMenu(r ? { x: Math.min(r.right - 176, innerWidth - 184), y: r.bottom + 8 } : { x: 16, y: 80 });
+        setMenu(r ? { x: Math.max(8, Math.min(r.right - 176, innerWidth - 184)), y: Math.max(8, Math.min(r.bottom + 8, innerHeight - 260)) } : { x: 16, y: 80 });
       } else setMenu({});
     }
   });
