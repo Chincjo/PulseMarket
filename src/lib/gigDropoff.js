@@ -54,6 +54,14 @@ export async function assignGigDropoff(row, f) {
   const cost = f.actualCost === "" ? null : Number(f.actualCost);
   if (cost !== null && (!Number.isInteger(cost) || cost < 0 || cost > 10000000)) throw new Error("Actual GIG cost must be a whole naira amount.");
   if (f.paid && (cost === null || cost <= 0)) throw new Error("Enter the actual GIG cost Richard paid (over ₦0).");
+  // Night check 2026-12-26: never pay GIG with no buyer delivery
+  // address/phone on file — the parcel would ship blind.
+  if (f.paid) {
+    const { data: del, error: delErr } = await supabase.from("gig_deliveries")
+      .select("order_id").eq("order_id", row.order_id).maybeSingle();
+    if (delErr) throw new Error("Could not check the buyer delivery address — try again.");
+    if (!del) throw new Error("No buyer delivery address on file for this order — ask the buyer to add it before paying GIG.");
+  }
   const { data, error } = await supabase.rpc("assign_gig_dropoff", {
     p_order_id: row.order_id, p_park_name: f.parkName.trim(), p_park_address: f.parkAddress.trim(),
     p_park_city: f.parkCity.trim(), p_booking_ref: f.bookingRef.trim() || null,

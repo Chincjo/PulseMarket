@@ -200,12 +200,12 @@ export default function OrderDetail() {
     // Entry guard: `busy` only disables the buttons AFTER a
     // re-render, so two taps in the same tick (or two different
     // buttons) both used to fire the same money action twice.
-    if (busyRef.current) return;
+    if (busyRef.current) return false;
     busyRef.current = action;
     setError("");
     setNotice("");
     setBusy(action);
-    let work;
+    let work; let timedOut = false;
     try {
       // Morning deep check 2026-12-08: money actions used to await
       // with no ceiling — a hung connection left the button on its
@@ -283,28 +283,27 @@ export default function OrderDetail() {
             : "Saved — but the page could not refresh. Try reloading to see the latest status."
         );
       }
+      return true;
     } catch (err) {
       // Morning deep check 2026-12-08: on a timeout the action
       // may still have landed server-side — re-read the order
       // before the user can retry, and say so, instead of a
       // bare connection error that invites a double apply.
       if (err?.message === "Timed out") {
-        // 2026-12-18: hold the busy lock until the action itself
-        // settles — freeing it on timeout let a second conflicting
-        // action (Cancel while Confirm writes the hold) start.
-        await work.catch(() => {});
-        const refreshFailed = await load(true);
-        setError(
-          refreshFailed
-            ? "The connection timed out — check your connection and reload before trying again."
-            : "The connection timed out — the page refreshed to the latest status. Check it before trying again."
-        );
-      } else {
-        setError(err?.message || "Something went wrong. Please try again.");
+        // Night check 2026-12-26: awaiting a hung action here
+        // showed "Saving…" forever. Say so now, hold the busy
+        // lock until it settles in the background, then refresh.
+        timedOut = true;
+        setError("The connection timed out — the action may still land. Wait a moment, then reload before trying again.");
+        work.catch(() => {}).finally(async () => {
+          busyRef.current = ""; setBusy(""); await load(true).catch(() => {});
+        });
+        return false;
       }
+      setError(err?.message || "Something went wrong. Please try again.");
+      return false; // 2026-12-26: PIN box clears only on success
     } finally {
-      busyRef.current = "";
-      setBusy("");
+      if (!timedOut) { busyRef.current = ""; setBusy(""); }
     }
   }
 
@@ -667,7 +666,7 @@ export default function OrderDetail() {
                 (order.delivery_method === "shipping" && order.status === "shipped" && pinInput.length !== 6) ||
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
-              onClick={() => run("delivered", () => confirmDelivery(order.id, user.id, pinInput)).then(() => setPinInput(""))}
+              onClick={() => run("delivered", () => confirmDelivery(order.id, user.id, pinInput)).then((ok) => { if (ok !== false) setPinInput(""); })}
             >
               {busy === "delivered" ? "Saving…" : "Confirm delivery — I received the item"}
             </PrimaryButton>

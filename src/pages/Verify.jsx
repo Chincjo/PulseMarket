@@ -214,6 +214,7 @@ export default function Verify({ onVerified, initialVerification }) {
   // the submit / account handlers below — see the comment at the
   // first use. One ref covers all of them: no two may run at once.
   const inFlightRef = useRef(false);
+  const pickTokenRef = useRef(new Map()); // night check 2026-12-26: stale preview race
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   // 16+ attestation (2026-12-16): students 16+, no DOB collected.
   const [adult, setAdult] = useState(false);
@@ -414,13 +415,16 @@ export default function Verify({ onVerified, initialVerification }) {
     }
     setFormError("");
     setFile(f);
+    const token = (pickTokenRef.current.get(setPreview) || 0) + 1;
+    pickTokenRef.current.set(setPreview, token);
     const r = new FileReader();
-    r.onload = () => setPreview(r.result);
+    r.onload = () => { if (pickTokenRef.current.get(setPreview) === token) setPreview(r.result); };
     // Morning deep check 2026-12-02: a failed read used to show no
     // error and no preview, yet the file was attached — so the submit
     // button enabled with no visible photo. A failed read clears the
     // file and says so.
     r.onerror = () => {
+      if (pickTokenRef.current.get(setPreview) !== token) return;
       setFormError("Could not read that photo — try picking it again.");
       e.target.value = "";
       setPreview(null);
@@ -451,9 +455,12 @@ export default function Verify({ onVerified, initialVerification }) {
     }
     setFormError("");
     setFile(f);
+    const token = (pickTokenRef.current.get(setPreview) || 0) + 1;
+    pickTokenRef.current.set(setPreview, token);
     const r = new FileReader();
-    r.onload = () => setPreview(r.result);
+    r.onload = () => { if (pickTokenRef.current.get(setPreview) === token) setPreview(r.result); };
     r.onerror = () => {
+      if (pickTokenRef.current.get(setPreview) !== token) return;
       setFormError("Could not read that photo — try picking it again.");
       e.target.value = "";
       setPreview(null);

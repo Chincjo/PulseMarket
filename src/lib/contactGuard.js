@@ -170,7 +170,7 @@ export function hasContactDetails(text) {
   if (/\bdeal outside( the)? app\b/i.test(honest)) return true;
   if (/\bno (service )?fee\b[^.]{0,20}\b(direct|outside|off app)\b/i.test(honest)) return true;
   if (/\b(zap|tgram|tele)(\s+me\b|\s*[:@]\s*@?[\w.]{3,}|\s+is\s+@?[\w.]{3,}|\s+@?[\w.]*\d[\w.]*)/i.test(honest)) return true;
-  if (/\b(whatsapp|watsapp|whatsap)\s+@?(?!(phone|case|cover|themed|style|worthy|app)\b)[\w.]{3,}/i.test(squashed)) return true; // product words pass
+  if (/\b(whatsapp|watsapp|whatsap)\s+@?(?!(phone|case|cover|themed|style|worthy|app|shirt|shoes|dress|bag|hoodie|top|skirt|trouser|trousers|jacket|sneakers|cap)\b)[\w.]{3,}/i.test(squashed)) return true; // product words pass
   if (/\bmy (zap|tele|tgram) is\s+@?[\w.]{3,}/i.test(honest)) return true;
   if (/\bgreen app\s+@?(?!(themed|style|shirt|dress)\b)[\w.]{3,}/i.test(honest)) return true;
   if (/\b(check|see) (my )?profile\b/i.test(honest)) return true;
@@ -178,7 +178,7 @@ export function hasContactDetails(text) {
   if (/\blink on (my )?profile\b/i.test(honest)) return true;
   if (/\bsearch my name (everywhere|online|on)\b/i.test(honest)) return true;
   if (/[\w.+-]+\s*(\[at\]|\(at\))\s*(gmail|yahoo|outlook|hotmail)\b/i.test(honest)) return true;
-  if (/\b(gmail|yahoo|outlook|hotmail)\s+(?!app\b|account\b|login\b)[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(gmail|yahoo|outlook|hotmail)\s*[:@]?\s*(is\s+)?(?!app\b|account\b|login\b)[\w.]{3,}/i.test(honest)) return true; // 2026-12-26: "gmail: name" / "gmail is name" slipped
   // Night 2026-12-25 bypasses: leet/misspelled platforms, separator
   // variants, bare signal/imo handle, pointers. Product words pass.
   const plat = "(?:wh4ts4pp|what5app|wha7sapp|wassap|wazap|wasap|whatapp|whats[-_./=]app|w\\.h\\.a\\.t\\.s\\.a\\.p\\.p|telegr4m|te1egram|inst4gram|1nstagram|snapch4t|tikt0k|faceb00k|disc0rd)";

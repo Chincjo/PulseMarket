@@ -588,7 +588,11 @@ export default function Checkout() {
       if (freshRes.failed) {
         throw new Error("Could not check the price — check your connection and try again.");
       }
-      const freshListing = freshRes.row || listing;
+      // Morning deep check 2026-12-26: a deleted listing re-reads
+      // as no row — falling back to the stale copy compared it to
+      // itself and marched on to a confusing downstream refusal.
+      if (!freshRes.row) throw new Error("This item is no longer available.");
+      const freshListing = freshRes.row;
       // Night deep check 2026-12-07: the morning fix read `conv`
       // here — but `conv` is not in scope in reserve() (it only
       // exists in the load effect and retryConversation), so any

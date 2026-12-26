@@ -181,7 +181,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
         title: type === "item" ? title.trim() : null,
         description: desc.trim() || null, photos,
         moneyAmount: type === "money" ? Number(money) : null,
-        topUpAmount: type === "item" ? Number(topUp) || 0 : 0,
+        topUpAmount: type === "item" && myEstimate > 0 ? Number(topUp) || 0 : 0, // night check: hidden top-up must not send
         offerEstimate: type === "item" ? myEstimate : 0, currency,
       });
       setDone("Your offer was sent — the owner has been notified. It expires in 48 hours if they do not respond.");
@@ -344,6 +344,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
                   </div>
                 ) : null}
                 {isOwner && o.status === "pending" && !expired
+                  && listing.status === "active"
                   && !offers.some((x) => x.status === "accepted") && (
                   <div className="mt-2 flex gap-2">
                     <PrimaryButton disabled={busy} onClick={() => act(o, "accepted")}>Accept</PrimaryButton>

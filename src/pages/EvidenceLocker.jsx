@@ -327,16 +327,15 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     setError("");
     setNotice("");
     setBusy(true);
-    try {
-      const row = await withTimeout(
-        uploadEvidence(order.id, {
+    const work = uploadEvidence(order.id, {
           kind,
           mediaType: "video",
           fileOrBlob: clip.blob,
           durationSeconds: clip.durationSeconds,
           sessionId: clip.sessionId,
-        })
-      );
+        });
+    try {
+      const row = await withTimeout(work);
       resetClip();
       setNotice(
         row.verified
@@ -345,11 +344,17 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
       );
       onUploaded({ silent: true });
     } catch (err) {
+      // Night check 2026-12-26: awaiting a hung upload here hung
+      // "Saving…" forever. Show the error now; keep the busy lock
+      // until the upload settles in the background (no duplicate),
+      // then refresh so a late success appears.
       setError(err?.message || "Could not save this video.");
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
+      work.then(() => onUploaded({ silent: true }), () => {})
+        .finally(() => { busyRef.current = false; setBusy(false); });
+      return;
     }
+    busyRef.current = false;
+    setBusy(false);
   }
 
   async function uploadPhoto(file) {
@@ -373,22 +378,27 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
     setError("");
     setNotice("");
     setBusy(true);
-    try {
-      const row = await withTimeout(
-        uploadEvidence(order.id, {
+    const work = uploadEvidence(order.id, {
           kind,
           mediaType: "photo",
           fileOrBlob: file,
-        })
-      );
+        });
+    try {
+      const row = await withTimeout(work);
       setNotice(row.verified ? "Saved — verified ✓" : "Saved.");
       onUploaded({ silent: true });
     } catch (err) {
+      // Night check 2026-12-26: awaiting a hung upload here hung
+      // "Saving…" forever. Show the error now; keep the busy lock
+      // until the upload settles in the background (no duplicate),
+      // then refresh so a late success appears.
       setError(err?.message || "Could not save this photo.");
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
+      work.then(() => onUploaded({ silent: true }), () => {})
+        .finally(() => { busyRef.current = false; setBusy(false); });
+      return;
     }
+    busyRef.current = false;
+    setBusy(false);
   }
 
   return (

@@ -350,9 +350,11 @@ export default function Dashboard() {
       await reload();
     } catch (err) {
       if (/timed out/i.test(err?.message || "")) {
-        await work.catch(() => {}); // hold busy until it settles — no second copy
-        await reload().catch(() => {});
+        // Night check 2026-12-26: don't await a hung duplicate —
+        // say so now, hold the busy lock until it settles.
         setError("That took too long — the copy may already exist. Check your listings before duplicating again.");
+        work.catch(() => {}).finally(() => { busyRef.current = null; setBusyId(null); reload().catch(() => {}); });
+        return;
       } else setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {
       busyRef.current = null;

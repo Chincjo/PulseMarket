@@ -2121,6 +2121,8 @@ export async function fetchShippingProofQueue() {
     .not("receipt_photo", "is", null)
     .is("shipping_proof_approved_at", null)
     .eq("shipping_advance_released", false)
+    .eq("gig_direct_pay", false) // night check 2026-12-26: GIG orders never earn the 50% advance
+    .eq("frozen", false)
     .order("shipping_proof_at", { ascending: true })
     .limit(200);
   if (error) throw error;

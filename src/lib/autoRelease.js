@@ -315,6 +315,12 @@ export async function runReservationExpirySweep(user) {
     const isCash = order.payment_method === "cash";
     const windowMs = (isCash ? CASH_EXPIRY_HOURS : RESERVATION_EXPIRY_HOURS) * 60 * 60 * 1000;
     if (new Date(order.created_at).getTime() > serverNowMs - windowMs) continue;
+    // Night check 2026-12-26: a reserved shipping order still at
+    // shipping_fee=0 is waiting for the TEAM to price the carrier
+    // fee — the buyer cannot pay the exact total yet, so the 48h
+    // clock must not cancel them for our delay.
+    if (order.delivery_method === "shipping" && !isCash
+        && !(Number(order.shipping_fee) > 0)) continue;
     if (order.frozen) {
       result.skipped.push({
         code: order.code,

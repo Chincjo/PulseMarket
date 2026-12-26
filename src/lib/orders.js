@@ -29,7 +29,7 @@ import { feeBreakdown, formatMoney } from "./fees";
 import { graceFeeWaived, refreshGraceCache } from "./grace";
 import { fetchListing, fetchVerificationRowChecked, agreedPriceLive, liveAgreedTerms, updateListing } from "./listings";
 import { isListingExpired } from "./plans";
-import { universityState } from "./data";
+import { ngnRateFor, universityState } from "./data";
 import { handoffComplete, logSecurityEvent } from "./handoff";
 import { notifyUser } from "./notifications";
 import { saveGigDelivery, validBuyerDelivery } from "./gigDropoff";
@@ -236,7 +236,10 @@ export async function setConfirmedShippingFee(orderId, fee, user) {
   }
   // Night check 2026-12-14: cap in the order's currency — a flat
   // 100,000 blocked legit NGN carrier quotes over ₦100k forever.
-  const feeCap = (order.currency || "NGN") === "NGN" ? 2000000 : 100000;
+  // Night check 2026-12-26: match the DB cap round(2000000/rate)
+  // in every currency — flat 100,000 blocked legit low-value-
+  // currency fees and allowed what the RPC rejects elsewhere.
+  const feeCap = Math.round(2000000 / (ngnRateFor(order.currency || "NGN") || 1));
   if (n > feeCap) {
     throw new Error("That shipping fee looks too high — check the amount and try again.");
   }

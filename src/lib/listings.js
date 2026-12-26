@@ -539,6 +539,7 @@ export async function fetchVerificationRowChecked(userId) {
       studentEmail: data.student_email,
       studentId: data.student_id,
       status: data.status,
+      flagged: data.flagged === true, // night check 2026-12-26: Home gates grace on this
       inviteCode: data.invite_code,
       submittedAt: data.created_at,
       // Storage paths in the private verification-ids bucket (see
