@@ -4,12 +4,20 @@
 // separators, fullwidth digits, +44/+1 numbers, "richard @ gmail .
 // com", "whatsapp richard123", example.xyz). One helper now.
 // Client gate only — the DB mirror is milestone-73.sql (draft).
-const WORD_DIGITS = { zero: "0", oh: "0", nought: "0", nil: "0", one: "1", two: "2", three: "3", four: "4",
+const WORD_DIGITS = { zero: "0", oh: "0", nought: "0", naught: "0", nil: "0", one: "1", two: "2", three: "3", four: "4",
   five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
 
 export function hasContactDetails(text) {
-  let v = String(text || "").normalize("NFKC")
-    .split("").filter((c) => ![0x200b,0x200c,0x200d,0xfeff,0x2060,0x00ad,0x034f,0x061c,0xfe0f,0x20e3].includes(c.charCodeAt(0))).join("") // zero-width / keycap marks
+  let v = String(text || "").normalize("NFKD") // NFKD so combining marks split off and strip below
+    // Night 2026-12-25: strip ALL format/combining marks (zero-width,
+    // soft hyphen, word joiner, combining accents inside platform
+    // names) and fold Greek/IPA lookalikes + negative-circled digits.
+    .replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, "")
+    .replace(/\p{M}/gu, "")
+    .replace(/[αɑа]/g, "a").replace(/[εе]/g, "e").replace(/[ιі]/g, "i")
+    .replace(/[οо]/g, "o").replace(/[ρр]/g, "p").replace(/[τт]/g, "t")
+    .replace(/[χх]/g, "x").replace(/[ᴡ]/g, "w").replace(/[ɢ]/g, "g")
+    .replace(/[⓿❶-❾➊-➒]/g, (c) => "0123456789123456789"["⓿❶❷❸❹❺❻❼❽❾➊➋➌➍➎➏➐➑➒".indexOf(c)])
     .replace(/。/g, ".")
     .replace(/[٠-٩۰-۹०-९০-৯]/g, (c) => String(c.charCodeAt(0) % 0x10)); // Arabic-Indic/Persian/Devanagari/Bengali digits
   // Asking to stay in-app is honest, not a bypass.
@@ -23,7 +31,7 @@ export function hasContactDetails(text) {
   v = v.replace(/\bhandle\s*:\s*(leather|strong|wooden|metal|plastic)\b/gi, " ");
   v = v.replace(/\b(username (print|printed)|my username is printed)\b/gi, " ");
   v = v.replace(/\b(chat|message) me outside (school|lecture|class|work) hours( here| in this app)?\b/gi, " ");
-  v = v.replace(/\baccount number of pages\b[^.]{0,25}/gi, " ");
+  v = v.replace(/\baccount number of pages\b/gi, " "); // 2026-12-25: no trailing swallow (ate a phone)
   v = v.replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/gi, " ");
   v = v.replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/gi, " ");
   v = v.replace(/\blink in (the )?bio of (the )?manufacturer\b/gi, " ");
@@ -80,16 +88,18 @@ export function hasContactDetails(text) {
   if (/[\w-]+\s*(\(dot\)|\[dot\])\s*(com|net|org|ng)\b/i.test(v)) return true;
   // Phone: fold spelled digits, collapse any separator between digit
   // groups, then Nigerian + international (+country) shapes.
-  const spelled = lower.replace(/(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)(?=\d)/g,
-    (w) => WORD_DIGITS[w]).replace(/(\d)(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
+  const spelled = lower.replace(/(zero|oh|nought|naught|nil|one|two|three|four|five|six|seven|eight|nine)(?=\d)/g,
+    (w) => WORD_DIGITS[w]).replace(/(\d)(zero|oh|nought|naught|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
     (m, d, w) => d + WORD_DIGITS[w])
-    .replace(/\b(zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
+    .replace(/\b(zero|oh|nought|naught|nil|one|two|three|four|five|six|seven|eight|nine)\b/g,
     (w) => WORD_DIGITS[w])
     .replace(/(\d)\s*[li]\s*(\d)/g, "$11$2").replace(/(\d)\s*[li]\s*(\d)/g, "$11$2"); // 0803 l23…
   // No regex lookbehind (old Safari <16.4 blanks the whole app).
   // Night deep check 2026-12-20: a letter split inside the number
   // ("0803a1234567") walked past — collapse digit-letter-digit too.
-  const digits = spelled.replace(/(\d)o(?=\d)/g, "$10").replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
+  const joined = spelled.replace(/(\d)\s*(?:and|then|plus|x)\s*(?=\d)/g, "$1")
+    .replace(/(\d)\s*(?:and|then|plus|x)\s*(?=\d)/g, "$1"); // 2026-12-25: "0803 and 123 and 4567"
+  const digits = joined.replace(/(\d)o(?=\d)/g, "$10").replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
     .replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
     .replace(/\bo(?=[789][01]\d{8}\b)/g, "0");
   if (/(\+?234|0)[789][01]\d{8}/.test(digits)) return true;
@@ -148,7 +158,7 @@ export function hasContactDetails(text) {
   // Night 2026-12-24: bank-first details, slang platforms, profile
   // pointers, email fragments. Honest phrases exempted first.
   const honest = lower
-    .replace(/\baccount number of pages\b[^.]{0,20}/g, " ")
+    .replace(/\baccount number of pages\b/g, " ")
     .replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/g, " ")
     .replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/g, " ")
     .replace(/\blink in (the )?bio of (the )?manufacturer\b/g, " ");
@@ -160,14 +170,27 @@ export function hasContactDetails(text) {
   if (/\bdeal outside( the)? app\b/i.test(honest)) return true;
   if (/\bno (service )?fee\b[^.]{0,20}\b(direct|outside|off app)\b/i.test(honest)) return true;
   if (/\b(zap|tgram|tele)(\s+me\b|\s*[:@]\s*@?[\w.]{3,}|\s+is\s+@?[\w.]{3,}|\s+@?[\w.]*\d[\w.]*)/i.test(honest)) return true;
-  if (/\b(whatsapp|watsapp|whatsap)\s+@?[\w.]{3,}/i.test(squashed)) return true;
+  if (/\b(whatsapp|watsapp|whatsap)\s+@?(?!(phone|case|cover|themed|style|worthy|app)\b)[\w.]{3,}/i.test(squashed)) return true; // product words pass
   if (/\bmy (zap|tele|tgram) is\s+@?[\w.]{3,}/i.test(honest)) return true;
-  if (/\bgreen app\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\bgreen app\s+@?(?!(themed|style|shirt|dress)\b)[\w.]{3,}/i.test(honest)) return true;
   if (/\b(check|see) (my )?profile\b/i.test(honest)) return true;
   if (/\b(profile|bio) has (my )?(details|number|contact|it)\b/i.test(honest)) return true;
   if (/\blink on (my )?profile\b/i.test(honest)) return true;
   if (/\bsearch my name (everywhere|online|on)\b/i.test(honest)) return true;
   if (/[\w.+-]+\s*(\[at\]|\(at\))\s*(gmail|yahoo|outlook|hotmail)\b/i.test(honest)) return true;
   if (/\b(gmail|yahoo|outlook|hotmail)\s+(?!app\b|account\b|login\b)[\w.]{3,}/i.test(honest)) return true;
+  // Night 2026-12-25 bypasses: leet/misspelled platforms, separator
+  // variants, bare signal/imo handle, pointers. Product words pass.
+  const plat = "(?:wh4ts4pp|what5app|wha7sapp|wassap|wazap|wasap|whatapp|whats[-_./=]app|w\\.h\\.a\\.t\\.s\\.a\\.p\\.p|telegr4m|te1egram|inst4gram|1nstagram|snapch4t|tikt0k|faceb00k|disc0rd)";
+  if (new RegExp("\\b" + plat + "\\s*[:@=/.-]?\\s*@?[\\w.]{2,}").test(honest)) return true;
+  if (/\b(whatsapp|telegram|instagram|ig|wa|tg)\s*[=/]\s*@?[\w.]{2,}/i.test(honest)) return true;
+  if (/\b(i\.g|w\.a)\s+@?[\w.]{2,}/i.test(honest)) return true;
+  if (/\b(signal|imo)\s+(is\s+)?@?[\w.]{3,}/i.test(honest) && !/\b(signal|imo)\s+(is\s+)?(weak|strong|lost|app|only)\b/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+on\s+(whatsapp|signal|imo)\b/i.test(honest)) return true;
+  if (/\bgreen app\s*[:@-]\s*@?[\w.]{2,}/i.test(honest)) return true;
+  if (/\b(find|search) me on\b/i.test(honest)) return true;
+  if (/\bsame name everywhere\b/i.test(honest)) return true;
+  if (/\b(opay|palmpay|moniepoint|kuda)\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\be-?mail\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
   return false;
 }

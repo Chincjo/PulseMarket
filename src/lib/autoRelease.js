@@ -203,9 +203,15 @@ export async function runAutoReleaseCheck(user) {
     // release_part / other dispute blocks release in the DB (M86) —
     // do not retry hourly in silence; flag it for the team instead.
     if (supabase) {
-      const { data: lastDispute } = await supabase.from("disputes")
+      const { data: lastDispute, error: disputeErr } = await supabase.from("disputes")
         .select("resolution_outcome").eq("order_id", order.id).eq("status", "resolved")
         .order("resolved_at", { ascending: false }).limit(1).maybeSingle();
+      if (disputeErr) {
+        // Night deep check 2026-12-25: fail closed — an unreadable
+        // dispute outcome must never look like "no dispute".
+        result.skipped.push({ code: order.code, reason: "Could not check the dispute outcome — auto-release skipped this time." });
+        continue;
+      }
       if (["refund_return", "release_part", "other"].includes(lastDispute?.resolution_outcome)) {
         result.skipped.push({ code: order.code, reason: `Dispute resolved as ${lastDispute.resolution_outcome} — team must finish the money by hand, auto-release will not.` });
         continue;

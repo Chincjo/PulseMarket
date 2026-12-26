@@ -149,9 +149,12 @@ export default function Invite() {
         const area = document.createElement("textarea");
         area.value = code;
         document.body.appendChild(area);
-        area.select();
-        if (!document.execCommand("copy")) throw new Error("copy failed");
-        document.body.removeChild(area);
+        try {
+          area.select();
+          if (!document.execCommand("copy")) throw new Error("copy failed");
+        } finally {
+          document.body.removeChild(area);
+        }
       }
       setCopied(true);
     } catch {

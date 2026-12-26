@@ -184,6 +184,11 @@ function Shell() {
     if (
       location.pathname === "/" ||
       location.pathname === "/signin" ||
+      location.pathname === "/signup" ||
+      location.pathname === "/forgot-password" ||
+      location.pathname === "/privacy" ||
+      location.pathname === "/terms" ||
+      location.pathname === "/copyright" ||
       location.pathname === "/verify"
     ) {
       return;

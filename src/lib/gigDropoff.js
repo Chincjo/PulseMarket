@@ -53,7 +53,7 @@ export async function assignGigDropoff(row, f) {
   if (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()) throw new Error("Add the park name, address and city.");
   const cost = f.actualCost === "" ? null : Number(f.actualCost);
   if (cost !== null && (!Number.isInteger(cost) || cost < 0 || cost > 10000000)) throw new Error("Actual GIG cost must be a whole naira amount.");
-  if (f.paid && cost === null) throw new Error("Enter the actual GIG cost Richard paid.");
+  if (f.paid && (cost === null || cost <= 0)) throw new Error("Enter the actual GIG cost Richard paid (over ₦0).");
   const { data, error } = await supabase.rpc("assign_gig_dropoff", {
     p_order_id: row.order_id, p_park_name: f.parkName.trim(), p_park_address: f.parkAddress.trim(),
     p_park_city: f.parkCity.trim(), p_booking_ref: f.bookingRef.trim() || null,
@@ -61,6 +61,7 @@ export async function assignGigDropoff(row, f) {
   });
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet — SQL88 still needs approval." : error.message);
   const saved = Array.isArray(data) ? data[0] : data;
+  if (!saved) throw new Error("GIG park saved but the reply was empty — refresh the queue before tapping again.");
   notifyUser(row.seller_id, { kind: "checkpoint", title: "Your GIG drop-off park is ready",
     body: saved.paid_at
       ? `Drop your parcel at ${saved.park_name}, ${saved.park_city}. PulseMarket paid GIG — do not pay at the park. Show code ${saved.drop_code}${saved.booking_ref ? ` and booking ${saved.booking_ref}` : ""}.`
@@ -114,6 +115,7 @@ export async function assignGigDelivery(row, f) {
   });
   if (error) throw new Error(missing(error) ? "Buyer delivery is not switched on yet — SQL88 still needs approval." : error.message);
   const saved = Array.isArray(data) ? data[0] : data;
+  if (!saved) throw new Error("Buyer place saved but the reply was empty — refresh the queue before tapping again.");
   notifyUser(row.buyer_id, { kind: "checkpoint",
     title: saved.status === "ready" ? "Your parcel is ready at GIG" : "Your GIG delivery place is set",
     body: saved.mode === "home"

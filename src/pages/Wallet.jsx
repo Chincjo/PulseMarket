@@ -81,6 +81,10 @@ export default function Wallet() {
   useEffect(() => {
     let cancelled = false;
     if (!user) {
+      // Night deep check 2026-12-25: clear the previous account's
+      // money on sign-out/switch — it used to stay on screen.
+      setBalances({ byCurrency: {} }); setLedger([]); setShowWithdraw(false);
+      setBalanceFailed(false); setLedgerFailed(false);
       setLoading(false);
       return;
     }
@@ -223,7 +227,7 @@ export default function Wallet() {
                 </p>
                 <button
                   type="button"
-                  disabled={available <= 0}
+                  disabled={available <= 0 || balanceFailed}
                   onClick={() => setShowWithdraw(true)}
                   className="pressable mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-brown px-10 text-[15px] font-bold text-white shadow-[0_2px_10px_rgb(11_60_109/0.25)] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none dark:disabled:bg-neutral-800"
                 >
