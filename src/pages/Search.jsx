@@ -145,8 +145,8 @@ export default function Search({ verification }) {
   // is ignored instead of silently filtering everything out. Both
   // ends are capped at ₦50,000,000 — the same ceiling as an offer —
   // so a mistyped extra zero cannot hide every listing.
-  const minNum = min === "" ? null : Math.min(MAX_PRICE_NAIRA, Math.max(0, Math.floor(Number(min) || 0)));
-  const maxNum = max === "" ? null : Math.min(MAX_PRICE_NAIRA, Math.max(0, Math.floor(Number(max) || 0)));
+  const bound = (s) => { const n = Math.floor(Number(s)); return s === "" || !Number.isFinite(n) || n < 0 ? null : Math.min(MAX_PRICE_NAIRA, n); };
+  const minNum = bound(min); const maxNum = bound(max);
   const priceRangeBad = minNum !== null && maxNum !== null && minNum > maxNum;
   // A ?category= from a link that names no real category matches
   // nothing — say so plainly instead of showing an empty page.

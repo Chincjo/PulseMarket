@@ -86,8 +86,8 @@ export default function ForgotPassword() {
           <input
             ref={emailRef}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onInput={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setSentTo(""); }}
+            onInput={(e) => { setEmail(e.target.value); setSentTo(""); }}
             type="email"
             name="email"
             autoComplete="email"

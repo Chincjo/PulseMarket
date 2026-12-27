@@ -3,12 +3,15 @@
 // disputes outside the app; this only summarises where things stand.
 const at = (order, ...keys) => keys.map((k) => order?.[k]).find(Boolean) || null;
 
-export function moneyJourney(order, role = "buyer") {
+export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
   if (!order) return { mode: "empty", steps: [], current: -1, action: null };
   const cash = order.payment_method === "cash";
   const meetup = order.delivery_method === "meetup";
   const ended = ["cancelled", "refunded"].includes(order.status);
   const paused = Boolean(order.frozen || order.return_status === "opened");
+  // 2026-12-27: these resolved outcomes stop auto-release in the DB
+  // (team finishes by hand) — never promise the 48h release for them.
+  const manualFinish = ["refund_return", "release_part", "other"].includes(disputeOutcome);
 
   let steps, current;
   if (cash) {
@@ -48,7 +51,7 @@ export function moneyJourney(order, role = "buyer") {
     paid: "Next: PulseMarket team confirms the transfer arrived.",
     held: meetup ? "Next: buyer and seller meet and inspect." : role === "seller" ? "Next: you drop the parcel at the assigned park." : "Next: seller drops the parcel at the assigned park.",
     shipped: "Next: parcel moves. Buyer checks it on arrival.",
-    delivered: cash ? "Done. Cash was settled face to face." : "Next: seller is paid. If the buyer does nothing, held money auto-releases 48 hours after delivery.",
+    delivered: cash ? "Done. Cash was settled face to face." : manualFinish ? "Next: the PulseMarket team finishes this by hand — no automatic release." : "Next: seller is paid. If the buyer does nothing, held money auto-releases 48 hours after delivery.",
     released: "Done. Seller has been paid.",
     cancelled: "This order was cancelled.",
     refunded: "This order was refunded.",
@@ -58,13 +61,15 @@ export function moneyJourney(order, role = "buyer") {
     mode: cash ? "Cash · face to face" : meetup ? "Held money · meetup" : "Held money · shipping",
     steps: steps.map((s, i) => ({ ...s, state: ended ? "todo" : i < current ? "done" : i === current ? "current" : "todo" })),
     current, ended, paused,
-    pauseNote: order.frozen
+    pauseNote: manualFinish && !ended
+      ? "The team finishes this dispute outcome by hand — held money does not auto-release."
+      : order.frozen
       ? "Paused: a dispute is open, so the money stays frozen. Richard and the team review it — summary only here, nothing is settled automatically."
       : order.return_status === "opened"
         ? "Paused: a return is open, so release waits until the PulseMarket team resolves it."
         : null,
-    action: paused ? "Wait for the PulseMarket team. Do not confirm or release anything." : who,
-    autoReleaseNote: !cash && order.status === "delivered" && !paused
+    action: paused ? "Wait for the PulseMarket team. Do not confirm or release anything." : manualFinish && !ended ? "Wait for the PulseMarket team to finish this by hand." : who,
+    autoReleaseNote: !cash && order.status === "delivered" && !paused && !manualFinish
       ? "48-hour auto-release: if the buyer does not report a problem, held money releases to the seller 48 hours after delivery."
       : null,
   };

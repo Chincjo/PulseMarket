@@ -8,7 +8,7 @@ const missing = (e) => e?.code === "42P01" || e?.code === "PGRST202" || /gig_dro
 export async function fetchGigDropoff(orderId) {
   if (!supabase || !orderId) return null;
   const { data, error } = await supabase.from("gig_dropoffs").select("*").eq("order_id", orderId).maybeSingle();
-  if (error) { if (!missing(error)) console.error("[PulseMarket] gig dropoff:", error.message); return null; }
+  if (error) { if (missing(error)) return null; throw new Error("Could not check the GIG drop-off — try again."); }
   return data;
 }
 export async function clearGigDirectPay(orderId) {
@@ -28,8 +28,9 @@ async function liveQueue(table, statuses, orderSelect, isLive) {
     if (error) { if (!missing(error)) throw error; return []; }
     const page = data || [];
     if (!page.length) break;
-    const { data: orders } = await supabase.from("orders").select(orderSelect)
+    const { data: orders, error: ordersError } = await supabase.from("orders").select(orderSelect)
       .in("id", page.map((r) => r.order_id));
+    if (ordersError) throw ordersError; // never a silent empty queue
     const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
     out.push(...page.map((r) => ({ ...r, order: byId[r.order_id] || null }))
       .filter((r) => r.order && isLive(r.order.status)));
@@ -58,9 +59,11 @@ export async function assignGigDropoff(row, f) {
   // address/phone on file — the parcel would ship blind.
   if (f.paid) {
     const { data: del, error: delErr } = await supabase.from("gig_deliveries")
-      .select("order_id").eq("order_id", row.order_id).maybeSingle();
+      .select("order_id,buyer_city,buyer_area,buyer_address,buyer_phone,preference").eq("order_id", row.order_id).maybeSingle();
     if (delErr) throw new Error("Could not check the buyer delivery address — try again.");
     if (!del) throw new Error("No buyer delivery address on file for this order — ask the buyer to add it before paying GIG.");
+    if (!validBuyerDelivery({ city: del.buyer_city, area: del.buyer_area, address: del.buyer_address, phone: del.buyer_phone, preference: del.preference }))
+      throw new Error("The buyer delivery address/phone on file is not usable — ask the buyer to fix it before paying GIG.");
   }
   const { data, error } = await supabase.rpc("assign_gig_dropoff", {
     p_order_id: row.order_id, p_park_name: f.parkName.trim(), p_park_address: f.parkAddress.trim(),
@@ -97,10 +100,11 @@ export function validBuyerDelivery(d) {
 export async function fetchGigDelivery(orderId) {
   if (!supabase || !orderId) return null;
   const { data, error } = await supabase.from("gig_deliveries").select("*").eq("order_id", orderId).maybeSingle();
-  if (error) { if (!missing(error)) console.error("[PulseMarket] gig delivery:", error.message); return null; }
+  if (error) { if (missing(error)) return null; throw new Error("Could not check your delivery place — try again."); }
   return data;
 }
 export async function saveGigDelivery(orderId, d) {
+  if (!validBuyerDelivery(d)) throw new Error("Add your city, area, full delivery address and a valid phone number.");
   const { data, error } = await supabase.rpc("save_gig_delivery", {
     p_order_id: orderId, p_city: d.city.trim(), p_area: d.area.trim(),
     p_address: d.address.trim(), p_phone: d.phone.trim(), p_preference: d.preference,
@@ -111,7 +115,7 @@ export async function saveGigDelivery(orderId, d) {
 export async function fetchGigDeliveryQueue() {
   if (!supabase) return [];
   return liveQueue("gig_deliveries", ["requested", "assigned", "home_confirmed"],
-    "id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status",
+    "id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status,frozen",
     (s) => ["held", "shipped"].includes(s));
 }
 export async function assignGigDelivery(row, f) {

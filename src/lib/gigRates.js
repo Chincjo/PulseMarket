@@ -38,8 +38,8 @@ export function weightBreakdown(l={}) {
   const normal=validParcelWeightKg(l.item_weight_kg);
   const packaging=l.packaging_weight_kg==null?null:Number(l.packaging_weight_kg);
   const split=normal&&Number.isFinite(packaging)&&packaging>=0;
-  return {normal:split?normal:null,packaging:split?roundKg(packaging):null,
-    total:split?roundKg(normal+packaging):total,splitKnown:!!split};
+  return {normal:split?roundKg(normal):null,packaging:split?roundKg(packaging):null,
+    total:split?roundKg(roundKg(normal)+roundKg(packaging)):(total?roundKg(total):null),splitKnown:!!split};
 }
 export const fmtKg=(v)=>v==null?"—":`${roundKg(v)}kg`;
 export function weightLine(l) {
@@ -48,10 +48,11 @@ export function weightLine(l) {
     :`Total parcel weight ${fmtKg(w.total)} (normal/packaging split not added)`;
 }
 export function weightFields(v={}) {
-  if(v.totalOnly) return {item_weight_kg:null,packaging_weight_kg:null,parcel_weight_kg:validParcelWeightKg(v.total)};
+  if(v.totalOnly) { const t=validParcelWeightKg(v.total); return {item_weight_kg:null,packaging_weight_kg:null,parcel_weight_kg:t?roundKg(t):null}; }
   const n=validParcelWeightKg(v.normal), pk=(v.packaging===""||v.packaging==null)?NaN:Number(v.packaging); // 2026-12-24 blank packaging is missing, not 0kg (type 0 if truly none)
   if(!n||!Number.isFinite(pk)||pk<0) return {item_weight_kg:null,packaging_weight_kg:null,parcel_weight_kg:null};
-  return {item_weight_kg:roundKg(n),packaging_weight_kg:roundKg(pk),parcel_weight_kg:validParcelWeightKg(n+pk)};
+  // Parcel from the ROUNDED parts, so displayed total = charged step.
+  return {item_weight_kg:roundKg(n),packaging_weight_kg:roundKg(pk),parcel_weight_kg:validParcelWeightKg(roundKg(roundKg(n)+roundKg(pk)))};
 }
 
 // State -> GIG station, only where the mapping is clear. Capitals

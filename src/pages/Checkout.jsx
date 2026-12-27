@@ -520,7 +520,7 @@ export default function Checkout() {
       setError("Choose the state to ship to.");
       return;
     }
-    if (deliveryMethod === "shipping" && (!buyerDelivery.city.trim() || !buyerDelivery.area.trim() || !buyerDelivery.address.trim() || !/^\+?[0-9\s-]{7,20}$/.test(buyerDelivery.phone.trim()))) {
+    if (deliveryMethod === "shipping" && (buyerDelivery.city.trim().length < 2 || buyerDelivery.area.trim().length < 2 || buyerDelivery.address.trim().length < 2 || !/^\+?[0-9]{7,15}$/.test(buyerDelivery.phone.replace(/[\s-]/g, "")))) {
       setError("Add your delivery city, area, address and phone so we can find your nearest GIG park.");
       return;
     }
@@ -731,7 +731,10 @@ export default function Checkout() {
         }
         throw err;
       }
-      navigate(`/order/${order.id}`);
+      // Night 2026-12-27: if the private delivery-place save failed,
+      // send the buyer to Tracking where the form re-asks — never
+      // silently leave GIG without their address.
+      navigate(order.buyerDeliveryPending ? `/tracking/${order.id}` : `/order/${order.id}`);
     } catch (err) {
       setError(err?.message || "Could not reserve this item. Please try again.");
       reservingRef.current = false;

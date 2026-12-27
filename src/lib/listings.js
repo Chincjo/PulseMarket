@@ -1368,7 +1368,7 @@ export async function fetchBoostedListingsChecked(limit = 200) {
     .neq("listing_type", "swap")
     .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .gt("boosted_until", new Date().toISOString())
-    .order("boosted_until", { ascending: false })
+    .order("boosted_until", { ascending: true }) // soonest-expiring first: paid boosts must not fall past the cap
     .limit(Math.max(1, Math.min(200, Number(limit) || 200)));
   if (error) {
     dbError(error, "fetch boosted listings");
@@ -1433,6 +1433,10 @@ export async function fetchListing(id) {
 // "no longer available" on a network blip).
 export async function fetchListingChecked(id) {
   if (!supabase || !id) return { row: null, failed: true };
+  // Night 2026-12-27: a mistyped/non-UUID link errored in PostgREST
+  // and showed "try again" forever; it is simply not a listing.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+    return { row: null, failed: false };
   const { data, error } = await supabase
     .from("listings")
     .select("*")

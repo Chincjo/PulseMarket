@@ -36,6 +36,16 @@ import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 
 const BOOST_WARNING_HOURS = 24;
 
+// Dashboard's 15s ceiling pattern (2026-12-27): mark-all / load-more
+// used to hang on their busy labels forever on a dead connection.
+function withTimeout(promise, ms = 15000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Network timed out — check your connection and try again.")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 function timeAgo(iso) {
   if (!iso) return "";
   const seconds = Math.max(
@@ -239,9 +249,11 @@ export default function Notifications() {
     markAllRef.current = true;
     setBusy(true);
     try {
-      const ok = await markAllRead(user.id);
+      const ok = await withTimeout(markAllRead(user.id));
       if (ok) setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
       else setError("Could not mark all as read. Try again.");
+    } catch (err) {
+      setError(err?.message || "Could not mark all as read. Try again.");
     } finally {
       markAllRef.current = false;
       setBusy(false);
@@ -258,9 +270,9 @@ export default function Notifications() {
       // returned [] on error, so pagination silently ended and the
       // catch below never fired. A failed page shows an error and
       // keeps hasMore, so Load more stays available.
-      const { rows, failed } = await fetchNotificationsChecked(user.id, {
+      const { rows, failed } = await withTimeout(fetchNotificationsChecked(user.id, {
         before: items[items.length - 1].created_at,
-      });
+      }));
       if (failed) {
         setError("Could not load older notifications. Try again.");
         return;

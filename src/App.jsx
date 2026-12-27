@@ -147,6 +147,8 @@ function Shell() {
   // Web animations (Dec 2026): header shrink + back-to-top both
   // key off whether the page has scrolled past 24px.
   const [scrolled, setScrolled] = useState(false);
+  // New page starts at the top (instant; back-to-top stays smooth).
+  useEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
     onScroll();
@@ -424,7 +426,7 @@ function Shell() {
               setVerifyTimedOut(false);
             }
           } else {
-            saveVerification(null);
+            if (!cancelled) saveVerification(null);
             if (!cancelled) {
               setVerification(null);
               setVerifyTimedOut(false);
@@ -521,19 +523,22 @@ function Shell() {
       clearGraceOfferCache();
       return;
     }
+    let cancelled = false;
+    const uid = user.id;
     const refresh = () => {
-      Promise.all([refreshGraceCache(user.id), refreshGraceOfferCache(user.id)])
+      Promise.all([refreshGraceCache(uid), refreshGraceOfferCache(uid)])
         .then(() => {
-          setGraceUi({ row: getGraceCache(), offer: getGraceOfferCache(user.id), loaded: true });
+          if (!cancelled) setGraceUi({ row: getGraceCache(), offer: getGraceOfferCache(uid), loaded: true });
         })
         .catch(() => {});
     };
     refresh();
     const onFocus = () => {
-      if (!document.hidden) refresh();
+      if (!document.hidden && !cancelled) refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => {
+      cancelled = true;
       window.removeEventListener("focus", onFocus);
     };
   }, [user, location.pathname, graceClosedTick]);
@@ -618,7 +623,7 @@ function Shell() {
   // Legal pages (2026-12-16): public in every state — a visitor
   // must read Privacy/Terms/Copyright before joining, and a
   // suspended or unverified user must still reach them.
-  const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname.replace(/\/+$/, "") || "/"];
+  const legalKind = { "/privacy": "privacy", "/terms": "terms", "/copyright": "copyright" }[location.pathname.toLowerCase().replace(/\/+$/, "") || "/"];
   if (legalKind) {
     return (
       <div className="min-h-svh bg-[#F4F6F9] text-[#17233B] dark:bg-[#0F172A] dark:text-neutral-100">

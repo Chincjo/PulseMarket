@@ -36,6 +36,8 @@ export function hasContactDetails(text) {
   v = v.replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/gi, " ");
   v = v.replace(/\blink in (the )?bio of (the )?manufacturer\b/gi, " ");
   v = v.replace(/\b(wa|tg|tt|ig|snap|imo|x)\s*:\s*(waist|button|large|state|thank god)\b/gi, " ");
+  v = v.replace(/\bimo state\b/gi, " "); // Imo State is a place, not the app
+  v = v.replace(/\bsnap chat (dress|shirt|shoes|bag|cap|hoodie|book|top|skirt|gown|sneakers)\b/gi, " ");
   // Deep check 2026-12-21 honest product phrases (were blocked):
   v = v.replace(/\b(twitter (bird|logo)|telegram app|discord server|instagram (dress|shirt|shoes|bag|cap|hoodie|book)|tiktok (dress|shirt|shoes|bag|cap|hoodie|book|leggings))\b/gi, " ");
   // 2026-12-19: Cyrillic lookalikes ("whаtsapp richard") folded.
@@ -192,5 +194,37 @@ export function hasContactDetails(text) {
   if (/\bsame name everywhere\b/i.test(honest)) return true;
   if (/\b(opay|palmpay|moniepoint|kuda)\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
   if (/\be-?mail\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  // 2026-12-27 bypasses: handle-before-platform (snap/x/fb), bare
+  // x/viber/skype/wechat/kik/zap/tele + handle, whatsappme, search
+  // <name> everywhere, blue/camera app + handle. Product words pass
+  // ("blue camera bag", "search everywhere for quality", "x large").
+  if (/\b[\w.]{3,}\s+on\s+(snap|x|fb)\b/i.test(honest)) return true;
+  if (/\bx\s+@?(?!(large|small|medium|xl|xxl|box|ray|series|model|pro|max|ultra|phone|case|cover|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(viber|skype|wechat|kik)\s*(is\s+|[:@-]\s*)?@?(?!(phone|case|cover|app|themed|style|worthy|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|tutorial)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(zap|tele)\s+(is\s+)?@?(?!(lens|photo|stain|cleaner|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bwhatsappme\b/i.test(honest)) return true;
+  if (/\bsearch\s+(?!everywhere\b|for\b)@?[\w.]{3,}\s+everywhere\b/i.test(honest)) return true;
+  if (/\b(blue|camera) app\s*[:@-]?\s*@?(?!(themed|style|tutorial|guide|icon|logo|print|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|filter|photo|picture|video)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  // Night 2026-12-27 bypasses: threads, spaced-letter platforms,
+  // ig variants, bank-name + account, off-app lures, name pointers.
+  if (/\bthreads\s*(is\s+|[:@-]\s*)?@?(?!(phone|case|cover|app|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|tutorial|dress|sewing|tailor)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+on\s+threads\b/i.test(honest)) return true;
+  const spaced = honest.replace(/\b(?:[a-z]\s+){2,}[a-z]\b/g, (m) => m.replace(/\s+/g, ""));
+  if (/\b(snapchat|snap|discord|instagram|telegram|tiktok|whatsapp|facebook)\s+@?[\w.]{3,}/i.test(spaced)
+      && !/\b(snapchat|instagram|tiktok|telegram|discord)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|server|themed|style|top|skirt|sneakers|ring|light|phone|case|cover|filter|photo|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|here|bird|logo|tutorial|leggings|gown)\b/i.test(spaced)) return true;
+  if (/\b(i\s+g|i_g|ig\.[a-z])\s*@?[\w.]{2,}/i.test(honest) && !/\big\.(com|ng)\b/i.test(honest)) return true;
+  if (/\bwhatsapp_[\w.]{2,}/i.test(honest)) return true;
+  if (/\b(face\s+book|tik-tok)\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+on\s+insta\b/i.test(honest)) return true;
+  if (/\b(access|firstbank|first bank|gtbank|uba|zenith|opay|palmpay|moniepoint|kuda)\s*[:]?\s*\d[\d\s-]{7,}\d/i.test(honest)) return true;
+  if (/\bsend (money|payment) to\s+\d[\d\s-]{7,}\d/i.test(honest)) return true;
+  if (/\b(opay|palmpay|moniepoint|kuda)\s*:\s*@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(outside app|off app|continue outside|deal outside)\b/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+gmail\b/i.test(honest) && !/\bgmail\s+(app|account|login)\b/i.test(honest)) return true;
+  if (/\bgreen app me\b/i.test(honest)) return true;
+  if (/\bmy name everywhere\b/i.test(honest)) return true;
+  if (/\bgoogle\s+@?[\w.]{4,}\b/i.test(honest) && !/\bgoogle\s+(pixel|phone|maps|drive|photos|play|home|nest|watch|buds|tv|chrome|search|account|app|meet|docs|sheets|calendar|translate|assistant)\b/i.test(honest)) return true;
+  if (/\b[\w-]+\.(technology|museum|travel|pro|xyz|online|site|store|shop)\b/i.test(honest)) return true;
+  if (/[\w-]+\s*(\(dot\)|\[dot\]|\.)\s*(xyz|technology|museum|travel|pro|online|site)\b/i.test(honest)) return true;
   return false;
 }

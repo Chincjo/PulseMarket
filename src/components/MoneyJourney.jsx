@@ -31,7 +31,7 @@ function Shell({ children }) {
   );
 }
 
-export default function MoneyJourney({ order, role = "buyer", error = "" }) {
+export default function MoneyJourney({ order, role = "buyer", error = "", disputeOutcome = null }) {
   if (error) return (
     <Shell>
       <div className="mj-glass mj-head"><h2>Money Journey</h2></div>
@@ -45,7 +45,7 @@ export default function MoneyJourney({ order, role = "buyer", error = "" }) {
     </Shell>
   );
 
-  const j = moneyJourney(order, role);
+  const j = moneyJourney(order, role, disputeOutcome);
   const total = j.steps.length;
   const done = j.steps.filter((s) => s.state === "done").length;
   const pct = total ? Math.round((done / total) * 100) : 0; // done/total, so step 3 of 5 = 40%

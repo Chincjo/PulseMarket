@@ -2635,9 +2635,20 @@ export async function fetchStuckMoneyOrders(user) {
       if (listingsError) throw listingsError;
       listingStatus = new Map((listings || []).map((l) => [l.id, l.status]));
     }
+    // 2026-12-27: never queue mark-sold while another order on the
+    // listing is still open — flipping it sold would strand that deal.
+    let openListingIds = new Set();
+    if (releasedListingIds.length > 0) {
+      const { data: openOrders, error: openError } = await supabase
+        .from("orders").select("listing_id").in("listing_id", releasedListingIds)
+        .in("status", ["reserved", "paid", "held", "shipped", "delivered"]);
+      if (openError) throw openError;
+      openListingIds = new Set((openOrders || []).map((o) => o.listing_id));
+    }
     for (const order of page) {
       const kinds = kindsByOrder.get(order.id) || new Set();
-      if (order.status === "released" && listingStatus.get(order.listing_id) !== "sold") {
+      if (order.status === "released" && listingStatus.get(order.listing_id) !== "sold"
+          && !openListingIds.has(order.listing_id)) {
         stuck.push({
           order: withoutPin(order, null),
           problem: `The money was released to the seller, but the listing was never marked sold — it still says '${listingStatus.get(order.listing_id) || "missing"}', so it cannot be bought again.`,
@@ -2838,6 +2849,21 @@ export async function fetchStuckReservedListings(user) {
 // action is 'none' when the order has no half-finished move.
 // A stuck order behind an open return or a frozen dispute is
 // refused in plain words: the team resolves that first.
+// 2026-12-27: a sold-flip must refuse while any other order on the
+// listing is open, or that live deal is stranded on a sold listing.
+async function hasOpenOrderOnListing(listingId, excludeOrderId = null) {
+  // Night 2026-12-27: exclude the order being reconciled — a delivered
+  // cash order counted ITSELF as the other open order, so mark-sold
+  // always refused itself with a false reason.
+  let q = supabase.from("orders").select("id")
+    .eq("listing_id", listingId)
+    .in("status", ["reserved", "paid", "held", "shipped", "delivered"]);
+  if (excludeOrderId) q = q.neq("id", excludeOrderId);
+  const { data, error } = await q.limit(1);
+  if (error) throw new Error("Could not check other orders on this listing — try again.");
+  return (data || []).length > 0;
+}
+
 export async function reconcileOrder(orderId, user) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!isOwner(user)) {
@@ -2865,6 +2891,10 @@ export async function reconcileOrder(orderId, user) {
         action: "none",
         note: "The listing is already marked sold — nothing left to fix.",
       };
+    }
+    if (await hasOpenOrderOnListing(order.listing_id, order.id)) {
+      return { order: withoutPin(order, user?.id), action: "none",
+        note: "Another order on this listing is still open — the listing was NOT marked sold. Finish that order first." };
     }
     try {
       await updateListing(order.listing_id, { status: "sold" }, { system: true });
@@ -2901,6 +2931,10 @@ export async function reconcileOrder(orderId, user) {
         action: "none",
         note: "The listing is already marked sold — nothing left to fix.",
       };
+    }
+    if (await hasOpenOrderOnListing(order.listing_id, order.id)) {
+      return { order: withoutPin(order, user?.id), action: "none",
+        note: "Another order on this listing is still open — the listing was NOT marked sold. Finish that order first." };
     }
     try {
       await updateListing(order.listing_id, { status: "sold" }, { system: true });

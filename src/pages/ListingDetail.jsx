@@ -360,8 +360,8 @@ export default function ListingDetail() {
     if (lifeBusy || lifeRef.current) return;
     if (kind === "welcome-boost" && !window.confirm("Use your FREE welcome boost on this listing? It runs 7 days and cannot be undone.")) return;
     if (kind === "plan-boost" && !window.confirm("Use one included plan boost on this listing for 7 days?")) return;
-    if (listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
-        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
+    if (kind !== "renew" && listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
+        && !window.confirm(`This listing expires in ${Math.max(0, listingDaysLeft(listing))} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     lifeRef.current = true;
     setLifeBusy(true); setError("");
     try {
@@ -392,7 +392,7 @@ export default function ListingDetail() {
     // replaced with a synchronous ref — same one-tick hole as chat.
     if (boostRef.current) return;
     if (listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
-        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
+        && !window.confirm(`This listing expires in ${Math.max(0, listingDaysLeft(listing))} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     if (!window.confirm(`Request a ₦${amount} boost for 7 days? You pay into the PulseMarket account and the team confirms it arrived before the boost starts.`)) return;
     boostRef.current = true;
     setBoosting(true);
@@ -583,6 +583,7 @@ export default function ListingDetail() {
   // converts both ends.
   const parcelWeight = validParcelWeightKg(listing.parcel_weight_kg);
   const shippingEstimate = parcelWeight && parcelWeight <= 50
+    && listing.ships_to === "nationwide" && (listing.country || "Nigeria") === "Nigeria"
     ? (() => { const totals = [1, 2, 3, 4].map((z) => { const c = Math.max(1, Math.round(gigCarrierRateNgn(z, parcelWeight) / ngnRateFor(listingCurrency))); return c + Math.round(c * 0.05); });
         return `${formatMoney(Math.min(...totals), listingCurrency)}–${formatMoney(Math.max(...totals), listingCurrency)} depending on distance`; })()
     : null;
@@ -718,8 +719,10 @@ export default function ListingDetail() {
           <p className="mt-2 text-neutral-500">
             {shippingEstimate
               ? <>Shipping for this {parcelWeight}kg total parcel (includes handling): {shippingEstimate}. Exact shipping is shown at checkout.</>
-              : parcelWeight
+              : parcelWeight > 50
                 ? <>This parcel is over 50kg — the team confirms shipping before any money is held.</>
+                : parcelWeight
+                  ? <>Exact shipping is shown at checkout.</>
                 : <>The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced until they edit the listing and add it.</>}
           </p>
         ) : null}

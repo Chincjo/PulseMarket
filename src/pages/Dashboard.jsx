@@ -345,6 +345,7 @@ export default function Dashboard() {
     setError("");
     setBusyId(listing.id);
     const work = duplicateListing(listing);
+    let keepLock = false;
     try {
       await withTimeout(work);
       await reload();
@@ -352,13 +353,13 @@ export default function Dashboard() {
       if (/timed out/i.test(err?.message || "")) {
         // Night check 2026-12-26: don't await a hung duplicate —
         // say so now, hold the busy lock until it settles.
+        keepLock = true; // outer finally must not clear the held lock
         setError("That took too long — the copy may already exist. Check your listings before duplicating again.");
         work.catch(() => {}).finally(() => { busyRef.current = null; setBusyId(null); reload().catch(() => {}); });
         return;
       } else setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {
-      busyRef.current = null;
-      setBusyId(null);
+      if (!keepLock) { busyRef.current = null; setBusyId(null); }
     }
   }
 
@@ -372,7 +373,7 @@ export default function Dashboard() {
     if (kind === "plan-boost" && !window.confirm(`Use one included plan boost on "${listing.title}"? It runs 7 days and cannot be undone.`)) return;
     if (kind === "cancel-boost" && !window.confirm(`Cancel the pending boost request on "${listing.title}"? Only do this if you have NOT paid for it.`)) return;
     if (["boost", "plan-boost", "welcome-boost"].includes(kind) && listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
-        && !window.confirm(`This listing expires in ${listingDaysLeft(listing)} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
+        && !window.confirm(`This listing expires in ${Math.max(0, listingDaysLeft(listing))} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     if (kind === "boost" && !window.confirm(`Boost "${listing.title}" for ₦500 (7 days)? You pay into the PulseMarket account and the team starts it after confirming payment.`)) return;
     busyRef.current = listing.id;
     setBusyId(listing.id);

@@ -2,7 +2,7 @@
 // Balances come only from real money movements, per currency.
 // Withdrawals are paid manually by the PulseMarket team — asking
 // for one moves nothing; money leaves only when the team pays.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
 import { fetchLedgerChecked, getBalancesChecked } from "../lib/wallet";
@@ -77,8 +77,10 @@ export default function Wallet() {
   const [reloadKey, setReloadKey] = useState(0);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [copied, setCopied] = useState("");
+  const loadGenRef = useRef(0); // stale load-more guard (user switch)
 
   useEffect(() => {
+    loadGenRef.current += 1;
     let cancelled = false;
     if (!user) {
       // Night deep check 2026-12-25: clear the previous account's
@@ -140,11 +142,14 @@ export default function Wallet() {
   // Next page of the ledger, from the last row's created_at.
   async function loadMoreLedger() {
     if (!user || loadingMore || !ledgerHasMore || ledger.length === 0) return;
+    const uid = user.id; const gen = loadGenRef.current;
+    const stale = () => gen !== loadGenRef.current;
     setLoadingMore(true);
     try {
-      const { rows, failed } = await fetchLedgerChecked(user.id, {
+      const { rows, failed } = await fetchLedgerChecked(uid, {
         before: ledger[ledger.length - 1].createdAt,
       });
+      if (stale()) return;
       if (failed) {
         setLedgerFailed(true);
         return;
@@ -163,9 +168,9 @@ export default function Wallet() {
     } catch {
       // Night deep check 2026-11-30: a failed page read used to
       // throw an unhandled rejection from this button handler.
-      setLedgerFailed(true);
+      if (!stale()) setLedgerFailed(true);
     } finally {
-      setLoadingMore(false);
+      if (!stale()) setLoadingMore(false);
     }
   }
 

@@ -106,6 +106,18 @@ export default function OrderDetail() {
   // Entry guard for run(): `busy` is only a disabled prop AFTER a
   // re-render, so two taps in the same tick both fired.
   const busyRef = useRef("");
+  // 2026-12-27: generation token keyed by order id + user — a slow
+  // load for the previous order/account must never paint over the
+  // current one (PIN/notice/error reset on id change below).
+  const loadGenRef = useRef(0);
+  const loadKeyRef = useRef("");
+  const loadKey = `${id}:${user?.id || ""}`;
+  const [seenLoadKey, setSeenLoadKey] = useState(loadKey);
+  if (loadKey !== seenLoadKey) { // reset per-order inputs on id/user change
+    setSeenLoadKey(loadKey);
+    setPinInput(""); setNotice(""); setError(""); setCopied("");
+    setReceivedAmount(""); setTransferRef(""); setDisputeOutcome(null);
+  }
 
   const isBuyer = user && order && order.buyer_id === user.id;
   const isSeller = user && order && order.seller_id === user.id;
@@ -120,6 +132,10 @@ export default function OrderDetail() {
     !evidenceFailed;
 
   const load = useCallback(async (silent = false) => {
+    const gen = ++loadGenRef.current;
+    const key = `${id}:${user?.id || ""}`;
+    loadKeyRef.current = key;
+    const stale = () => gen !== loadGenRef.current || loadKeyRef.current !== key;
     // load() never sets loading true itself: loading starts true
     // for a first load, a retry sets it from the tap, and a
     // re-read after a money action (silent) must not flash the
@@ -131,6 +147,7 @@ export default function OrderDetail() {
       // code caught the failure, only logged it, and the page
       // below rendered "Order not found".
       const { row, failed } = await fetchOrderChecked(id);
+      if (stale()) return true;
       if (failed) {
         setLoadFailed(true);
         // A failed silent re-read (after a money action) must not
@@ -145,8 +162,11 @@ export default function OrderDetail() {
       if (row) {
         // Fail-soft (null on error): only used to hide a false
         // auto-release countdown; the DB blocks the move anyway.
-        setDisputeOutcome(await fetchLatestDisputeOutcome(row.id));
+        const outcome = await fetchLatestDisputeOutcome(row.id);
+        if (stale()) return true;
+        setDisputeOutcome(outcome);
         const item = await fetchListing(row.listing_id);
+        if (stale()) return true;
         setListing(item);
         // The lib's confirmDelivery refuses a shipping order without
         // the BUYER's verified unboxing video (kind 'unboxing',
@@ -154,6 +174,7 @@ export default function OrderDetail() {
         // does not count. Check it here so the button is disabled
         // with a hint instead of failing on tap.
         const { rows, failed } = await fetchEvidenceForOrderChecked(row.id);
+        if (stale()) return true;
         setEvidenceFailed(failed);
         setHasVerifiedUnboxing(
           (rows || []).some(
@@ -177,13 +198,15 @@ export default function OrderDetail() {
       console.error("[PulseMarket] order detail load:", err?.message || err);
       return false;
     } finally {
-      if (loadTimerRef.current) {
-        clearTimeout(loadTimerRef.current);
-        loadTimerRef.current = null;
+      if (!stale()) {
+        if (loadTimerRef.current) {
+          clearTimeout(loadTimerRef.current);
+          loadTimerRef.current = null;
+        }
+        setLoading(false);
       }
-      setLoading(false);
     }
-  }, [id]);
+  }, [id, user?.id]);
 
   useEffect(() => {
     armLoadTimer();
@@ -502,7 +525,7 @@ export default function OrderDetail() {
         </p>
       )}
 
-      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} />
+      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} disputeOutcome={disputeOutcome} />
 
       {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
       {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

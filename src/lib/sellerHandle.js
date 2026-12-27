@@ -19,13 +19,33 @@ export function validateSellerHandle(value) {
   const handle = normalizeSellerHandle(value);
   if (!/^[a-z0-9_]{3,24}$/.test(handle))
     return "Use 3 to 24 letters, numbers or _ only. Example: @richardshop";
-  if (/^[0-9_]+$/.test(handle) || /(^|_)(0|234)[789][01][0-9]{8}($|_)/.test(handle))
+  // Night 2026-12-27: phone anywhere in the ID (@shop8031234567,
+  // @call08031234567) publishes a WhatsApp contact in the public @ID.
+  if (/^[0-9_]+$/.test(handle) || /((0|234)[789][01][0-9]{8}|[789][01][0-9]{8})/.test(handle.replace(/_/g, "")))
     return "Seller ID cannot look like a phone number.";
-  const squashed = handle.replace(/_/g, "");
-  if (RESERVED_HANDLES.has(handle) || RESERVED_HANDLES.has(squashed)
+  // 2026-12-27: leetspeak folds before the reserved test (@adm1n,
+  // @0fficial, @supp0rt, @ver1fied, @r1chard); 1 reads as i and as
+  // l (@pu1semarket), so both folds are tested. Digit suffixes match
+  // the DB rule (@escrow1 rejected here too). @richardshop/@shop2024 pass.
+  const fold = (one) => handle.replace(/[01345678]/g, (c) => ({ 0: "o", 1: one, 3: "e", 4: "a", 5: "s", 6: "g", 7: "t", 8: "b" })[c]);
+  const reserved = (h) => {
+    const squashed = h.replace(/_/g, "");
+    const noTrail = squashed.replace(/[0-9]+$/, ""); // @adm1n1, @seller1, @root1
+    return RESERVED_HANDLES.has(h) || RESERVED_HANDLES.has(squashed) || RESERVED_HANDLES.has(noTrail)
+      // Night 2026-12-27: concatenation (@adminshop, @escrowshop,
+      // @helpdesk, @customerservice, @pulse, @pmteam) walked past
+      // segment anchoring. High-risk roots match anywhere.
+      || /admin|escrow|wallet|security|moderator|administrator|helpdesk|helpcenter|customerservice|supportdesk/.test(squashed)
+      || /^(pulse|pmteam|marketpulse|securewallet)$/.test(noTrail)
       || /pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(squashed)
-      || /(^|_)(admin|security|escrow|wallet|payment|payments|refund|team|staff|owner|system|help|mod|richard)(ng|s|official|team|support)?($|_)/.test(handle) // 2026-12-26: @escrowng/@admins slipped
-      || /(^|_)(admin1|theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(handle))
+      || /^(theadmin|admin[0-9]+|theteam|thestaff|theowner)$/.test(squashed)
+      || /(^|_)(admin|security|escrow|wallet|payment|payments|refund|team|staff|owner|system|help|mod|rio|richard)(ng|s|official|team|support)?[0-9]*($|_)/.test(h)
+      || /(^|_)(theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(h);
+  };
+  const base = handle.replace(/[0-9]+$/, "");
+  if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))
+      || reserved(base.replace(/[01345678]/g, (c) => ({ 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 6: "g", 7: "t", 8: "b" })[c]))
+      || reserved(base.replace(/[01345678]/g, (c) => ({ 0: "o", 1: "l", 3: "e", 4: "a", 5: "s", 6: "g", 7: "t", 8: "b" })[c])))
     return "That Seller ID is reserved or looks like PulseMarket. Choose your own shop name.";
   return "";
 }

@@ -5,30 +5,39 @@ import { assignGigDelivery, assignGigDropoff, clearGigDirectPay, fetchGigDeliver
 
 // 2026-12-24: GIG is Nigeria/NGN only — never show GIG wording on a
 // non-NGN, non-Nigeria, or non-GIG-courier order. Fail safe: NGN only.
-const gigOrder = (o) => (o.currency || "NGN") === "NGN"
+const gigOrder = (o) => Boolean(o.gig_direct_pay) || ((o.currency || "NGN") === "NGN"
   && (!o.ship_to_country || o.ship_to_country === "Nigeria")
   && (!o.country || o.country === "Nigeria")
-  && (!o.courier || /gig/i.test(o.courier));
+  && (!o.courier || /gig/i.test(o.courier))); // gig_direct_pay wins over courier text
 
 // Seller panel: request nearest park, then drop parcel. No exact home address.
 export function GigSellerPanel({ order }) {
   const [row, setRow] = useState(null);
   const [f, setF] = useState({ area: "", city: "", state: "" });
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => { fetchGigDropoff(order.id).then(setRow).catch((e) => setMsg(e.message)); }, [order.id]);
+  const [loadedFor, setLoadedFor] = useState(null); const [failedFor, setFailedFor] = useState(null);
+  const loaded = loadedFor === order.id; const loadFailed = failedFor === order.id;
+  useEffect(() => { let live = true;
+    fetchGigDropoff(order.id).then((r) => { if (live) { setRow(r); setLoadedFor(order.id); } })
+      .catch((e) => { if (live) { setMsg(e.message); setFailedFor(order.id); setLoadedFor(order.id); } });
+    return () => { live = false; }; }, [order.id]);
   if (!gigOrder(order) || order.delivery_method !== "shipping" || !["held", "shipped"].includes(order.status)) return null;
   const showForm = (!row || row.status === "cancelled") && order.status === "held";
   const run = async (fn, ok) => { setBusy(true); setMsg(""); try { setRow(await fn()); setMsg(ok); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
   return <section className="space-y-3 rounded-2xl border border-brown p-4">
     <h2 className="text-lg font-bold">GIG drop-off — PulseMarket pays GIG</h2>
     <p className="text-sm text-neutral-500">You only drop the parcel at the park we give you. Do not pay GIG at the park.</p>
-    {showForm ? <>
+    {!loaded ? <p className="text-sm text-neutral-500">Loading…</p>
+    : loadFailed ? <p className="text-sm">Could not load your GIG drop-off — refresh before requesting a park.</p>
+    : !row ? <p className="text-sm">This order already shipped without a GIG park request.</p>
+    : showForm ? <>
       {["area", "city", "state"].map((k) => <label key={k} className="block text-sm font-semibold capitalize">{k === "area" ? "Your area (not exact home address)" : k}
         <input className={`${inputCls} mt-1`} value={f[k]} maxLength={80} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
       <PrimaryButton className="w-full py-3" disabled={busy || !f.area.trim() || !f.city.trim() || !f.state.trim()}
         onClick={() => run(() => requestGigDropoff(order, f), "Request sent. We will find your nearest GIG park and pay GIG.")}>Request my GIG park</PrimaryButton>
-    </> : row.status === "requested" ? <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
-    : !row ? <p className="text-sm">This order already shipped without a GIG park request.</p> : <div className="space-y-2 text-sm">
+    </> : row.status === "cancelled" ? <p className="text-sm">GIG direct-pay was cancelled for this order — ship it yourself and add proof below.</p>
+    : row.status === "requested" ? <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
+    : <div className="space-y-2 text-sm">
         <p><b>Park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>
         <p><b>Show this code:</b> <span className="text-xl font-bold tracking-widest">{row.drop_code}</span>{row.booking_ref ? <> · Booking <b>{row.booking_ref}</b></> : null}</p>
         <p>{row.paid_at ? "✅ PulseMarket has paid GIG. Do not pay at the park." : "⏳ Wait — PulseMarket is paying GIG. Do not drop or pay yet."}</p>
@@ -93,8 +102,9 @@ export function GigAdminQueue() {
         {f.mode === "pickup" && [["parkName","Buyer park name"],["parkAddress","Buyer park address"],["parkCity","Buyer park city"]].map(([k,label]) =>
           <label key={k} className="block font-semibold">{label}<input className={`${inputCls} mt-1`} value={f[k]} onChange={(e) => set(key, r, true, k, e.target.value)} /></label>)}
         <label className="block font-semibold">Instructions for buyer<input className={`${inputCls} mt-1`} value={f.instructions} onChange={(e) => set(key, r, true, "instructions", e.target.value)} /></label>
-        <label className="flex gap-2"><input type="checkbox" checked={f.ready} onChange={(e) => set(key, r, true, "ready", e.target.checked)} /> Parcel ready for pickup</label>
-        <PrimaryButton className="w-full py-3" disabled={!!busyId || (f.mode === "pickup" && (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()))}
+        <label className="flex gap-2"><input type="checkbox" checked={f.ready} disabled={r.order?.frozen} onChange={(e) => set(key, r, true, "ready", e.target.checked)} /> Parcel ready for pickup</label>
+        {r.order?.frozen && <p className="font-semibold text-red-600">Frozen — a dispute is open. Do not assign a buyer place or mark ready until the team resolves it.</p>}
+        <PrimaryButton className="w-full py-3" disabled={!!busyId || r.order?.frozen || (f.mode === "pickup" && (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()))}
           onClick={() => runRow(key, async () => { try { await assignGigDelivery(r, f); setMsg("Buyer notified with delivery place."); load(); } catch (e) { setMsg(e.message); } })}>
           Save buyer place + notify buyer</PrimaryButton>
       </div>;
@@ -105,10 +115,22 @@ export function GigAdminQueue() {
 
 // Buyer panel: private location + assigned nearest park / pickup code.
 export function GigBuyerPanel({ order }) {
-  const [row, setRow] = useState(null); const [loaded, setLoaded] = useState(false);
-  const [f, setF] = useState({ city: "", area: "", address: "", phone: "", preference: "pickup" });
-  const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => { fetchGigDelivery(order.id).then((r) => { setRow(r); setLoaded(true); }).catch((e) => { setMsg(e.message); setLoaded(true); }); }, [order.id]);
+  const [row, setRow] = useState(null); const [loadedFor, setLoadedFor] = useState(null);
+  const blank = { city: "", area: "", address: "", phone: "", preference: "pickup" };
+  const [fState, setFState] = useState({ for: null, ...blank });
+  const f = fState.for === order.id ? fState : blank;
+  const setF = (next) => setFState({ ...next, for: order.id });
+  const [msgState, setMsgState] = useState({ for: null, text: "" });
+  const msg = msgState.for === order.id ? msgState.text : "";
+  const setMsg = (text) => setMsgState({ for: order.id, text });
+  const [busy, setBusy] = useState(false);
+  // Night 2026-12-27: keyed by order — order A's park/pickup code and
+  // typed address/phone must never show on order B.
+  const loaded = loadedFor === order.id;
+  useEffect(() => { let live = true;
+    fetchGigDelivery(order.id).then((r) => { if (live) { setRow(r); setLoadedFor(order.id); } })
+      .catch((e) => { if (live) { setRow(null); setMsgState({ for: order.id, text: e.message }); setLoadedFor(order.id); } });
+    return () => { live = false; }; }, [order.id]);
   if (!gigOrder(order) || order.delivery_method !== "shipping") return null;
   const save = async () => { setBusy(true); setMsg("");
     try { setRow(await saveGigDelivery(order.id, f)); setMsg("Saved privately. We will find your nearest GIG park."); }

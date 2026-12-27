@@ -25,6 +25,7 @@ import { fetchEvidenceForOrderChecked, useSignedEvidenceUrls } from "../lib/evid
 import { GigBuyerPanel, GigSellerPanel } from "../components/GigDropoffPanel";
 import { WeightBreakdown } from "../components/ParcelWeightField";
 import MoneyJourney from "../components/MoneyJourney";
+import { fetchLatestDisputeOutcome } from "../lib/orders";
 import {
   CHECKPOINT_LABELS,
   CHECKPOINT_STATUSES,
@@ -132,6 +133,7 @@ export default function Tracking() {
   const { orderId } = useParams();
   const { user } = useAuth();
   const [order, setOrder] = useState(null);
+  const [disputeOutcome, setDisputeOutcome] = useState(null);
   const [listing, setListing] = useState(null);
   const [checkpoints, setCheckpoints] = useState([]);
   // Milestone 20 (M-6): checkpoint, waybill and receipt photos
@@ -252,17 +254,23 @@ export default function Tracking() {
       setLoadFailed(false);
       if (result.order) {
         setOrder(result.order);
+        fetchLatestDisputeOutcome(result.order.id).then(setDisputeOutcome).catch(() => {});
         setCheckpoints(result.checkpoints || []);
-        const item = await fetchListing(result.order.listing_id);
+        // 2026-12-27: sub-reads in parallel, each with its own 15s
+        // ceiling — one hung read no longer stalls the rest, and an
+        // evidence timeout is evidenceFailed (not "no unboxing").
+        const [item, evidence, match] = await Promise.all([
+          withTimeout(fetchListing(result.order.listing_id)).catch(() => null),
+          withTimeout(fetchEvidenceForOrderChecked(result.order.id))
+            .catch(() => ({ rows: [], failed: true })),
+          user
+            ? withTimeout(fetchConversationForListing(result.order.listing_id, user.id)).catch(() => null)
+            : Promise.resolve(null),
+        ]);
         setListing(item);
-        // The lib's PIN confirm refuses a shipping order without
-        // the BUYER's verified unboxing video — check it here so
-        // the button is disabled with a hint instead of failing on
-        // tap (same pattern as OrderDetail).
-        const { rows, failed } = await fetchEvidenceForOrderChecked(result.order.id);
-        setEvidenceFailed(failed);
+        setEvidenceFailed(evidence.failed);
         setHasVerifiedUnboxing(
-          (rows || []).some(
+          (evidence.rows || []).some(
             (r) =>
               r.kind === "unboxing" &&
               r.media_type === "video" &&
@@ -270,22 +278,7 @@ export default function Tracking() {
               r.user_id === result.order.buyer_id
           )
         );
-        if (user) {
-          // One query for this order's chat — the old code loaded the
-          // whole conversation list (with a last-message + unread
-          // query per chat) just to find one chat id.
-          // Night deep check 2026-12-06: this lookup used to share
-          // the outer try, so a failed chat read painted "Could not
-          // load tracking" over an order that had already loaded —
-          // the tracking page was lost for a rider-chat link. The
-          // lookup fails on its own now: the link just stays hidden.
-          try {
-            const match = await fetchConversationForListing(result.order.listing_id, user.id);
-            if (match) setChatId(match.id);
-          } catch {
-            // Chat link only — the tracking page above already loaded.
-          }
-        }
+        if (match) setChatId(match.id);
       }
       return false;
     } catch (err) {
@@ -594,7 +587,7 @@ export default function Tracking() {
         {order.delivery_method==="shipping"&&listing?<WeightBreakdown listing={listing} className="mt-1 text-sm text-neutral-500"/>:null}
       </div>
 
-      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} />
+      <MoneyJourney order={order} role={isSeller ? "seller" : "buyer"} disputeOutcome={disputeOutcome} />
 
       {/* Night deep check 2026-12-09: a frozen order used to show a
           quiet page — every action (proof, checkpoints, rider, PIN,

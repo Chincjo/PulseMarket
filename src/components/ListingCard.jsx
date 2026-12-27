@@ -84,7 +84,9 @@ export function ListingCard({ listing, saved, onToggleSave, index = 0 }) {
             </span>
           ) : null}
           <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-            {listing.ships_to === "nationwide"
+            {!(listing.delivery_methods || []).includes("shipping")
+              ? "Meet in person"
+              : listing.ships_to === "nationwide"
               ? country !== "Nigeria"
                 ? "Ships worldwide"
                 : "Ships nationwide"
