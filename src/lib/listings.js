@@ -989,17 +989,35 @@ export async function replaceVerificationPhotos(userId, frontFile, backFile) {
 // Milestone 25 follow-up: this RPC assumes student ID front/back
 // photos and cannot be redefined (never-redefine list), so ordinary
 // users re-submit through resubmitFaceVerification below instead.
-export async function resubmitVerification(frontPath, backPath) {
+export async function resubmitVerification(frontPath, backPath, details = null) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!frontPath || !backPath) {
     throw new Error("Add a photo of the front and back of your student ID.");
   }
+  // Morning 2026-12-28: corrected university / student ID / student
+  // email travel with the resubmit (draft milestone-93). Before that
+  // SQL is live the new signature does not exist: fall back to the
+  // photos-only RPC only when nothing was corrected, otherwise stop
+  // plainly instead of silently discarding the correction.
   const { error } = await supabase.rpc("resubmit_verification", {
     p_front_url: frontPath,
     p_back_url: backPath,
+    p_university: details?.university || null,
+    p_student_id: details?.studentId || null,
+    p_student_email: details?.studentEmail ?? null,
   });
-  if (error) throw error;
-  return true;
+  if (!error) return true;
+  if (/could not find the function|schema cache|PGRST202/i.test(`${error.code || ""} ${error.message || ""}`)) {
+    if (details?.changed)
+      throw new Error("Correcting your student details is not switched on yet — email pulsemarketsupport@gmail.com and the team will fix them with you.");
+    const retry = await supabase.rpc("resubmit_verification", {
+      p_front_url: frontPath,
+      p_back_url: backPath,
+    });
+    if (retry.error) throw retry.error;
+    return true;
+  }
+  throw error;
 }
 
 // Milestone 25 follow-up — rejected ORDINARY user submits a new
@@ -1007,17 +1025,33 @@ export async function resubmitVerification(frontPath, backPath) {
 // resubmit_face_verification (milestone-25.sql) puts their row back
 // to 'pending review' with the new photo paths; it — not the app —
 // decides who may re-submit. The gov ID path may be null.
-export async function resubmitFaceVerification(facePath, govIdPath) {
+export async function resubmitFaceVerification(facePath, govIdPath, details = null) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!facePath) {
     throw new Error("Add a selfie photo.");
   }
+  // Morning 2026-12-28: corrected name / country / currency travel
+  // with the resubmit (draft milestone-93); same safe fallback as
+  // the student flow above.
   const { error } = await supabase.rpc("resubmit_face_verification", {
     p_face_path: facePath,
     p_gov_id_path: govIdPath || null,
+    p_full_name: details?.fullName || null,
+    p_country: details?.country || null,
+    p_currency: details?.currency || null,
   });
-  if (error) throw error;
-  return true;
+  if (!error) return true;
+  if (/could not find the function|schema cache|PGRST202/i.test(`${error.code || ""} ${error.message || ""}`)) {
+    if (details?.changed)
+      throw new Error("Correcting your name or country is not switched on yet — email pulsemarketsupport@gmail.com and the team will fix them with you.");
+    const retry = await supabase.rpc("resubmit_face_verification", {
+      p_face_path: facePath,
+      p_gov_id_path: govIdPath || null,
+    });
+    if (retry.error) throw retry.error;
+    return true;
+  }
+  throw error;
 }
 
 // Milestone 25 follow-up — an ordinary user still under review

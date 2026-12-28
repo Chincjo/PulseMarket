@@ -5,6 +5,7 @@ import { LegalLinks } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { fetchBlockedIds } from "../lib/chat";
 import { universityState } from "../lib/data";
+import { withTimeout } from "../lib/email";
 import {
   KIND_LABELS,
   NOTIFICATION_KINDS,
@@ -219,7 +220,7 @@ export default function Settings({ applyAppearance, verification: serverVerifica
     syncDevicePref(kind, next);
     setPrefsNote("");
     try {
-      const saved = await setNotificationPrefs({ [kind]: next });
+      const saved = await withTimeout(setNotificationPrefs({ [kind]: next }));
       if (!saved) {
         setServerPrefs(prevPrefs);
         syncDevicePref(kind, current);

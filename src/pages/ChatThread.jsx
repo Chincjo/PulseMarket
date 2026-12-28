@@ -288,11 +288,18 @@ export default function ChatThread({ verification }) {
         // load, so a change lands within a poll; the value is only
         // stored when it actually changed, so the poll does not
         // re-render every time.
-        if (agreedPriceLive(conv.agreed_price, conv.agreed_terms) && conv.listing_id) {
+        // Morning 2026-12-28: read the live listing for every chat,
+        // not only live deals — the header showed the title/price
+        // snapshot from when the chat started after seller edits.
+        if (conv.listing_id) {
           fetchListingChecked(conv.listing_id)
             .then(({ row }) => {
               if (cancelled || !row) return;
               const deal = {
+                title: row.title,
+                price: row.price,
+                currency: row.currency,
+                status: row.status,
                 delivery_methods: row.delivery_methods,
                 ships_to: row.ships_to,
                 courier: row.courier,
@@ -613,7 +620,7 @@ export default function ChatThread({ verification }) {
       } catch (err) {
         if (err?.message === "Timed out") {
           setError("The connection timed out — your answer may have gone through. Check the chat before answering again.");
-          const conv = await fetchConversation(id).catch(() => null);
+          const conv = await withTimeout(fetchConversation(id)).catch(() => null);
           if (conv) setConversation(conv);
           refreshMessages();
           return;
@@ -628,7 +635,7 @@ export default function ChatThread({ verification }) {
       // out of this handler (unhandled rejection, no message shown)
       // even though the offer had already been updated — the next
       // 10s poll repairs the display, so swallow it here.
-      const conv = await fetchConversation(id).catch(() => null);
+      const conv = await withTimeout(fetchConversation(id)).catch(() => null);
       if (conv) setConversation(conv);
       refreshMessages();
     } finally {
@@ -754,7 +761,7 @@ export default function ChatThread({ verification }) {
       blockRef.current = true;
       setBlocking(true);
       try {
-        if (await unblockUser(user.id, otherId)) {
+        if (await withTimeout(unblockUser(user.id, otherId)).catch(() => false)) {
           setBlockedIds((b) => b.filter((x) => x !== otherId));
         } else {
           // Night deep check 2026-12-06: unblockUser returns false
@@ -772,7 +779,7 @@ export default function ChatThread({ verification }) {
     blockRef.current = true;
     setBlocking(true);
     try {
-      if (await blockUser(user.id, otherId)) {
+      if (await withTimeout(blockUser(user.id, otherId)).catch(() => false)) {
         setBlockedIds((b) => [...b, otherId]);
       } else {
         // Night deep check 2026-12-06: same as the unblock path
@@ -909,19 +916,19 @@ export default function ChatThread({ verification }) {
           </span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-bold">
-              {conversation.listing_title || "Listing"}
+              {listingDeal?.title || conversation.listing_title || "Listing"}
             </h1>
             <p className="text-sm font-bold text-brown">
               {formatMoney(
-                dealLive ? conversation.agreed_price : conversation.listing_price,
-                conversation.listing_currency || "NGN"
+                dealLive ? conversation.agreed_price : (listingDeal?.price ?? conversation.listing_price),
+                listingDeal?.currency || conversation.listing_currency || "NGN"
               )}
               {dealLive ? (
                 <span className="font-semibold text-neutral-500"> · agreed price</span>
               ) : (
                 <span className="font-semibold text-neutral-500">
                   {" "}· listed at{" "}
-                  {formatMoney(conversation.listing_price, conversation.listing_currency || "NGN")}
+                  {formatMoney(listingDeal?.price ?? conversation.listing_price, listingDeal?.currency || conversation.listing_currency || "NGN")}
                 </span>
               )}
             </p>
@@ -968,6 +975,11 @@ export default function ChatThread({ verification }) {
           <p className="mt-1 text-brown-dark/80">
             Paying through the app adds the 6% service fee (plus shipping if it is shipped) on top of this price.
           </p>
+          {listingDeal?.price != null && Number(listingDeal.price) < Number(conversation.agreed_price) ? (
+            <p className="mt-1 text-brown-dark/80">
+              The seller lowered the asking price below your agreed price — checkout charges the lower asking price.
+            </p>
+          ) : null}
           {agreedTermsDrifted(conversation.agreed_terms, listingDeal) ? (
             <p className="mt-1 text-brown-dark/80">
               The seller changed the delivery details since you agreed — your deal still uses the agreed terms.

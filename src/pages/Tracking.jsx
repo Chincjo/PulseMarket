@@ -159,6 +159,7 @@ export default function Tracking() {
   // loaded order to the retry screen). load() clears the timer when
   // it settles; a late fetch still heals the page.
   const loadTimerRef = useRef(null);
+  const loadGenRef = useRef(0); // morning 2026-12-28: stale-order guard
   function armLoadTimer() {
     if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
     loadTimerRef.current = setTimeout(() => {
@@ -238,9 +239,11 @@ export default function Tracking() {
     !evidenceFailed;
 
   const load = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     try {
       setLoadFailed(false);
       const result = await fetchTrackingChecked(orderId);
+      if (gen !== loadGenRef.current) return true;
       if (result.failed) {
         setLoadFailed(true);
         // A failed silent re-read (after a money action) must not
@@ -254,7 +257,7 @@ export default function Tracking() {
       setLoadFailed(false);
       if (result.order) {
         setOrder(result.order);
-        fetchLatestDisputeOutcome(result.order.id).then(setDisputeOutcome).catch(() => {});
+        fetchLatestDisputeOutcome(result.order.id).then((v) => { if (gen === loadGenRef.current) setDisputeOutcome(v); }).catch(() => {});
         setCheckpoints(result.checkpoints || []);
         // 2026-12-27: sub-reads in parallel, each with its own 15s
         // ceiling — one hung read no longer stalls the rest, and an
@@ -267,6 +270,7 @@ export default function Tracking() {
             ? withTimeout(fetchConversationForListing(result.order.listing_id, user.id)).catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (gen !== loadGenRef.current) return true;
         setListing(item);
         setEvidenceFailed(evidence.failed);
         setHasVerifiedUnboxing(
@@ -282,14 +286,16 @@ export default function Tracking() {
       }
       return false;
     } catch (err) {
-      setError(err?.message || "Could not load tracking. Try again.");
+      if (gen === loadGenRef.current) setError(err?.message || "Could not load tracking. Try again.");
       return true;
     } finally {
-      if (loadTimerRef.current) {
-        clearTimeout(loadTimerRef.current);
-        loadTimerRef.current = null;
+      if (gen === loadGenRef.current) {
+        if (loadTimerRef.current) {
+          clearTimeout(loadTimerRef.current);
+          loadTimerRef.current = null;
+        }
+        setLoading(false);
       }
-      setLoading(false);
     }
   }, [orderId, user]);
 
@@ -1264,7 +1270,7 @@ export default function Tracking() {
           </p>
         </section>
       )}
-      {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && order.payment_method !== "cash" && (
+      {isBuyer && order.delivery_method === "shipping" && ["shipped", "delivered"].includes(order.status) && !order.frozen && order.return_status !== "opened" && order.return_status !== "resolved" && order.return_status !== "rejected" && Number(order.return_withdrawals || 0) < 2 && order.payment_method !== "cash" && (
         <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="text-lg font-bold">Open a return</h2>
           <p className="text-sm text-neutral-500">
@@ -1324,7 +1330,9 @@ export default function Tracking() {
           )}
           {isBuyer && (
             <p className="mt-1 text-sm">
-              Before the team can refund you, they need proof the item came back — record a return photo in the{" "}
+              {order.status === "delivered"
+                ? "Before the team can refund you, they need proof the item came back — record a return photo in the "
+                : "Once the item arrives, record a return photo in the "}
               <Link to="/evidence" className="font-semibold text-brown underline">
                 Evidence Locker
               </Link>

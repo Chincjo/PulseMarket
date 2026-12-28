@@ -27,13 +27,13 @@ export function hasContactDetails(text) {
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
   // 2026-12-20 honest phrases: follow-me-here, product words.
   v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b/gi, " "); // 2026-12-23: no trailing swallow (hid @handles)
-  v = v.replace(/\b(snap button|facebook marketplace|handle is broken|handle broken|bag handle|leather handle|handle leather|handle strong|handle with care)\b/gi, " "); // 2026-12-24
+  v = v.replace(/\b(snap button|facebook marketplace|handle is broken|handle broken|bag handle|leather handle|handle leather|handle strong|handle with care|handle is leather)\b/gi, " "); // 2026-12-24
   v = v.replace(/\bhandle\s*:\s*(leather|strong|wooden|metal|plastic)\b/gi, " ");
   v = v.replace(/\b(username (print|printed)|my username is printed)\b/gi, " ");
   v = v.replace(/\b(chat|message) me outside (school|lecture|class|work) hours( here| in this app)?\b/gi, " ");
   v = v.replace(/\baccount number of pages\b/gi, " "); // 2026-12-25: no trailing swallow (ate a phone)
   v = v.replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/gi, " ");
-  v = v.replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/gi, " ");
+  v = v.replace(/\b(check|see|view) (my )?bio for (size|measurements|sizes)\b/gi, " ");
   v = v.replace(/\blink in (the )?bio of (the )?manufacturer\b/gi, " ");
   v = v.replace(/\b(wa|tg|tt|ig|snap|imo|x)\s*:\s*(waist|button|large|state|thank god)\b/gi, " ");
   v = v.replace(/\bimo state\b/gi, " "); // Imo State is a place, not the app
@@ -117,7 +117,7 @@ export function hasContactDetails(text) {
   // Handle with no digit/colon ("my ig is richardopene") — product
   // words after the platform name pass ("instagram ring light").
   for (const handle of v.matchAll(/\b(?:my\s+)?(ig|instagram|insta|telegram|tiktok|snapchat|snap|whatsapp|whats app|tg|tt|wa|facebook|fb|twitter|discord)\s+(?:is\s+)?@?([\w.]{3,})/gi)) {
-    if (!/^(phone|case|cover|ring|light|themed|instagram|tiktok|style|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here|bird|logo|app|tutorial|server|hoodie|cap|book|leggings|top|skirt|gown|sneakers)$/i.test(handle[2])) return true;
+    if (!/^(phone|case|cover|ring|light|themed|instagram|tiktok|style|worthy|dress|shirt|shoes|bag|watch|filter|print|green|blue|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|us|here|bird|logo|app|tutorial|server|hoodie|cap|book|leggings|top|skirt|gown|sneakers|hoodie|trouser|trousers|jacket)$/i.test(handle[2])) return true;
   }
   if (/\bsnap me\s+@?[\w.]{3,}/i.test(v)) return true;
   if (/@[\w.]{3,}\s+on the gram\b/i.test(v)) return true;
@@ -211,7 +211,7 @@ export function hasContactDetails(text) {
   if (/\b[\w.]{3,}\s+on\s+threads\b/i.test(honest)) return true;
   const spaced = honest.replace(/\b(?:[a-z]\s+){2,}[a-z]\b/g, (m) => m.replace(/\s+/g, ""));
   if (/\b(snapchat|snap|discord|instagram|telegram|tiktok|whatsapp|facebook)\s+@?[\w.]{3,}/i.test(spaced)
-      && !/\b(snapchat|instagram|tiktok|telegram|discord)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|server|themed|style|top|skirt|sneakers|ring|light|phone|case|cover|filter|photo|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|here|bird|logo|tutorial|leggings|gown)\b/i.test(spaced)) return true;
+      && !/\b(snapchat|instagram|tiktok|telegram|discord|whatsapp|facebook)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|server|themed|style|top|skirt|sneakers|ring|light|phone|case|cover|filter|photo|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|me|here|bird|logo|tutorial|leggings|gown)\b/i.test(spaced)) return true;
   if (/\b(i\s+g|i_g|ig\.[a-z])\s*@?[\w.]{2,}/i.test(honest) && !/\big\.(com|ng)\b/i.test(honest)) return true;
   if (/\bwhatsapp_[\w.]{2,}/i.test(honest)) return true;
   if (/\b(face\s+book|tik-tok)\s+@?[\w.]{3,}/i.test(honest)) return true;
@@ -226,5 +226,19 @@ export function hasContactDetails(text) {
   if (/\bgoogle\s+@?[\w.]{4,}\b/i.test(honest) && !/\bgoogle\s+(pixel|phone|maps|drive|photos|play|home|nest|watch|buds|tv|chrome|search|account|app|meet|docs|sheets|calendar|translate|assistant)\b/i.test(honest)) return true;
   if (/\b[\w-]+\.(technology|museum|travel|pro|xyz|online|site|store|shop)\b/i.test(honest)) return true;
   if (/[\w-]+\s*(\(dot\)|\[dot\]|\.)\s*(xyz|technology|museum|travel|pro|online|site)\b/i.test(honest)) return true;
+  // Morning 2026-12-28 bypasses: handle/photo pointers, direct-pay
+  // lure, payment-app handle, app slang. Product words still pass
+  // ("chat app tutorial", "green one dress").
+  if (/\b(my\s+)?handle\s+(at|is at)\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\bfind\s+@?[\w.]{3,}\s+everywhere\b/i.test(honest)) return true;
+  if (/\b(details|contact|number|phone|handle)\s+(is\s+)?in\s+(the\s+|my\s+)?(photo|picture|image)(?!\s+frame\b)\b/i.test(honest)) return true;
+  if (/\b(see|check)\s+(the\s+|my\s+)?(photo|picture|image)\s+for\s+(my\s+)?(details|contact|number|phone|handle)\b/i.test(honest)) return true;
+  if (/\bpay\s+(me\s+)?direct\b[^.]{0,30}\b(save|cheaper|no fee|no fees|less|discount)\b/i.test(honest)) return true;
+  if (/\b(opay|palmpay|moniepoint|kuda)\s+@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(green one|chat app|bank app)\s+@?(?!(app|account|login|tutorial|guide|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|phone|case|cover)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  // Morning 2026-12-28 (N-Z slice): bare transfer + account number,
+  // and name-before-platform for discord/imo/opay.
+  if (/\btransfer\s+\d[\d\s-]{7,}\d\b/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+(discord|imo|opay)\b(?!\s+(server|state|app|hoodie|shirt|dress|bag|cap|top|skirt|sneakers|themed|style)\b)/i.test(honest)) return true;
   return false;
 }

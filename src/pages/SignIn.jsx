@@ -333,7 +333,7 @@ export default function SignIn() {
     inFlightRef.current = true;
     setBusy(true); setError("");
     try {
-      await verifyMfa(mfaFactor.id, mfaCode);
+      await withTimeout(verifyMfa(mfaFactor.id, mfaCode));
       navigate("/");
     } catch {
       setError("That code did not work. Check your authenticator app and try again.");

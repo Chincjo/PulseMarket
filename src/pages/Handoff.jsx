@@ -179,7 +179,7 @@ export default function Handoff() {
       setLoadFailed(false);
       setOrder(row);
       if (row) {
-        const item = await fetchListing(row.listing_id);
+        const item = await withTimeout(fetchListing(row.listing_id)).catch(() => null);
         setListing(item);
         // Seller opening the handoff creates the one-time code —
         // unless the order is frozen (open dispute): no handoff
@@ -290,7 +290,7 @@ export default function Handoff() {
       // action itself had failed, overwriting a success. The action
       // above already ran; a stale status is fixed by the next load.
       try {
-        const st = await getHandoffStatus(orderId);
+        const st = await withTimeout(getHandoffStatus(orderId));
         setStatus(st);
         if (st?.code) {
           try {
@@ -384,7 +384,7 @@ export default function Handoff() {
       // best-effort — a failed refresh must not report the saved
       // photo as a failure.
       try {
-        const st = await getHandoffStatus(orderId);
+        const st = await withTimeout(getHandoffStatus(orderId));
         setStatus(st);
       } catch {
         // Refresh failed — the photo itself saved.

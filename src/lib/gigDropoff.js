@@ -3,17 +3,18 @@
 import { supabase } from "./supabase";
 import { notifyUser } from "./notifications";
 
+const timed = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Network timed out — check your connection and try again.")), 15000))]);
 const missing = (e) => e?.code === "42P01" || e?.code === "PGRST202" || /gig_dropoffs|gig_deliveries|request_gig|assign_gig|mark_gig|save_gig_delivery/i.test(e?.message || "");
 
 export async function fetchGigDropoff(orderId) {
   if (!supabase || !orderId) return null;
-  const { data, error } = await supabase.from("gig_dropoffs").select("*").eq("order_id", orderId).maybeSingle();
+  const { data, error } = await timed(supabase.from("gig_dropoffs").select("*").eq("order_id", orderId).maybeSingle());
   if (error) { if (missing(error)) return null; throw new Error("Could not check the GIG drop-off — try again."); }
   return data;
 }
 export async function clearGigDirectPay(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.rpc("clear_gig_direct_pay", { p_order_id: orderId });
+  const { data, error } = await timed(supabase.rpc("clear_gig_direct_pay", { p_order_id: orderId }));
   if (error) throw new Error(/clear_gig|PGRST202/i.test(error.message||"")||error.code==="PGRST202" ? "Undo GIG needs milestone-90 first — Richard approves it before it runs." : error.message);
   return Array.isArray(data) ? data[0] : data;
 }
@@ -23,13 +24,13 @@ export async function clearGigDirectPay(orderId) {
 async function liveQueue(table, statuses, orderSelect, isLive) {
   const out = [];
   for (let from = 0; from < 5000 && out.length < 200; from += 200) {
-    const { data, error } = await supabase.from(table).select("*")
-      .in("status", statuses).order("created_at").range(from, from + 199);
+    const { data, error } = await timed(supabase.from(table).select("*")
+      .in("status", statuses).order("created_at").range(from, from + 199));
     if (error) { if (!missing(error)) throw error; return []; }
     const page = data || [];
     if (!page.length) break;
-    const { data: orders, error: ordersError } = await supabase.from("orders").select(orderSelect)
-      .in("id", page.map((r) => r.order_id));
+    const { data: orders, error: ordersError } = await timed(supabase.from("orders").select(orderSelect)
+      .in("id", page.map((r) => r.order_id)));
     if (ordersError) throw ordersError; // never a silent empty queue
     const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
     out.push(...page.map((r) => ({ ...r, order: byId[r.order_id] || null }))
@@ -46,7 +47,7 @@ export async function fetchGigQueue() {
 }
 export async function requestGigDropoff(order, { area, city, state }) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.rpc("request_gig_dropoff", { p_order_id: order.id, p_area: area.trim(), p_city: city.trim(), p_state: state.trim() });
+  const { data, error } = await timed(supabase.rpc("request_gig_dropoff", { p_order_id: order.id, p_area: area.trim(), p_city: city.trim(), p_state: state.trim() }));
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet — SQL88 still needs approval." : error.message);
   return Array.isArray(data) ? data[0] : data;
 }
@@ -58,18 +59,18 @@ export async function assignGigDropoff(row, f) {
   // Night check 2026-12-26: never pay GIG with no buyer delivery
   // address/phone on file — the parcel would ship blind.
   if (f.paid) {
-    const { data: del, error: delErr } = await supabase.from("gig_deliveries")
-      .select("order_id,buyer_city,buyer_area,buyer_address,buyer_phone,preference").eq("order_id", row.order_id).maybeSingle();
+    const { data: del, error: delErr } = await timed(supabase.from("gig_deliveries")
+      .select("order_id,buyer_city,buyer_area,buyer_address,buyer_phone,preference").eq("order_id", row.order_id).maybeSingle());
     if (delErr) throw new Error("Could not check the buyer delivery address — try again.");
     if (!del) throw new Error("No buyer delivery address on file for this order — ask the buyer to add it before paying GIG.");
     if (!validBuyerDelivery({ city: del.buyer_city, area: del.buyer_area, address: del.buyer_address, phone: del.buyer_phone, preference: del.preference }))
       throw new Error("The buyer delivery address/phone on file is not usable — ask the buyer to fix it before paying GIG.");
   }
-  const { data, error } = await supabase.rpc("assign_gig_dropoff", {
+  const { data, error } = await timed(supabase.rpc("assign_gig_dropoff", {
     p_order_id: row.order_id, p_park_name: f.parkName.trim(), p_park_address: f.parkAddress.trim(),
     p_park_city: f.parkCity.trim(), p_booking_ref: f.bookingRef.trim() || null,
     p_actual_cost: f.actualCost === "" ? null : Number(f.actualCost), p_paid: Boolean(f.paid),
-  });
+  }));
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet — SQL88 still needs approval." : error.message);
   const saved = Array.isArray(data) ? data[0] : data;
   if (!saved) throw new Error("GIG park saved but the reply was empty — refresh the queue before tapping again.");
@@ -81,7 +82,7 @@ export async function assignGigDropoff(row, f) {
   return saved;
 }
 export async function markGigDropped(orderId) {
-  const { data, error } = await supabase.rpc("mark_gig_dropped", { p_order_id: orderId });
+  const { data, error } = await timed(supabase.rpc("mark_gig_dropped", { p_order_id: orderId }));
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet." : error.message);
   return Array.isArray(data) ? data[0] : data;
 }
@@ -99,16 +100,16 @@ export function validBuyerDelivery(d) {
 }
 export async function fetchGigDelivery(orderId) {
   if (!supabase || !orderId) return null;
-  const { data, error } = await supabase.from("gig_deliveries").select("*").eq("order_id", orderId).maybeSingle();
+  const { data, error } = await timed(supabase.from("gig_deliveries").select("*").eq("order_id", orderId).maybeSingle());
   if (error) { if (missing(error)) return null; throw new Error("Could not check your delivery place — try again."); }
   return data;
 }
 export async function saveGigDelivery(orderId, d) {
   if (!validBuyerDelivery(d)) throw new Error("Add your city, area, full delivery address and a valid phone number.");
-  const { data, error } = await supabase.rpc("save_gig_delivery", {
+  const { data, error } = await timed(supabase.rpc("save_gig_delivery", {
     p_order_id: orderId, p_city: d.city.trim(), p_area: d.area.trim(),
     p_address: d.address.trim(), p_phone: d.phone.trim(), p_preference: d.preference,
-  });
+  }));
   if (error) throw new Error(missing(error) ? "Buyer delivery saving is not switched on yet — SQL88 still needs approval. Add it again on tracking after it is on." : error.message);
   return Array.isArray(data) ? data[0] : data;
 }
@@ -119,12 +120,12 @@ export async function fetchGigDeliveryQueue() {
     (s) => ["held", "shipped"].includes(s));
 }
 export async function assignGigDelivery(row, f) {
-  const { data, error } = await supabase.rpc("assign_gig_delivery", {
+  const { data, error } = await timed(supabase.rpc("assign_gig_delivery", {
     p_order_id: row.order_id, p_mode: f.mode,
     p_park_name: f.parkName.trim() || null, p_park_address: f.parkAddress.trim() || null,
     p_park_city: f.parkCity.trim() || null, p_instructions: f.instructions.trim() || null,
     p_ready: Boolean(f.ready),
-  });
+  }));
   if (error) throw new Error(missing(error) ? "Buyer delivery is not switched on yet — SQL88 still needs approval." : error.message);
   const saved = Array.isArray(data) ? data[0] : data;
   if (!saved) throw new Error("Buyer place saved but the reply was empty — refresh the queue before tapping again.");

@@ -33,6 +33,7 @@ import { confirmDelivery } from "./orders";
 import { isOwnerEmail } from "./payments";
 import { formatMoney } from "./fees";
 import { notifyUser } from "./notifications";
+import { hasContactDetails } from "./contactGuard";
 
 // Evidence photos (waybill, receipt, checkpoint) live in the
 // evidence-media bucket created by Milestone 7, under <user-id>/,
@@ -933,6 +934,11 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
   if (note && String(note).trim().length > 280) {
     throw new Error("Keep the note under 280 characters.");
   }
+  // Morning 2026-12-28: checkpoint text reaches the buyer as an
+  // official parcel update — no contact lures in it.
+  if (hasContactDetails(`${location || ""} ${note || ""}`)) {
+    throw new Error("Do not put phone numbers or links in a parcel update — chat inside PulseMarket instead.");
+  }
   // Night deep check 2026-11-27: the database used to refuse
   // backwards checkpoints and a repeated 'delivered', but that
   // rank check was dropped in a later carried-forward rewrite
@@ -1269,6 +1275,13 @@ export async function openReturn(orderId, { reason, fault }) {
   // words; a dispute is the recourse, as the design intends.
   if (order.return_status === "rejected") {
     throw new Error("This return was already reviewed and rejected — report a problem from the order page if something is still wrong.");
+  }
+  // Morning 2026-12-28: open -> withdraw -> open could repeat for
+  // ever, holding the seller's money each time. One re-open after a
+  // withdrawal is allowed; after a second withdrawal the team must
+  // look at it (DB twin in draft milestone-93).
+  if (Number(order.return_withdrawals || 0) >= 2) {
+    throw new Error("This return was opened and withdrawn twice — email pulsemarketsupport@gmail.com with the order code and the team will look into it.");
   }
   // Night deep check 2026-12-04: a refund or release that already
   // moved — a crashed refund/close-out left the legs behind while

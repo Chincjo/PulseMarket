@@ -525,7 +525,15 @@ async function fetchConversationsImpl(userId, { before } = {}) {
   // Night deep check 2026-11-29: `<=` (not `<`) — two chats stamped
   // in the same instant straddled the page boundary and the second
   // one was never returned. Callers dedupe by id.
-  if (before) query = query.lte("last_message_at", before);
+  // Morning 2026-12-28: composite (last_message_at, id) cursor —
+  // a timestamp-only cursor repeated the same full page for ever
+  // when >100 chats shared the boundary instant.
+  if (before && typeof before === "object" && before.last_message_at
+      && /^[0-9a-f-]{36}$/i.test(before.id || "")
+      && !Number.isNaN(Date.parse(before.last_message_at))) {
+    const ts = new Date(before.last_message_at).toISOString();
+    query = query.or(`last_message_at.lt.${ts},and(last_message_at.eq.${ts},id.lt.${before.id})`);
+  } else if (before) query = query.lte("last_message_at", before);
   const { data, error } = await query.limit(100); // Bound: the chat list was the last unbounded list fetch.
   if (error) {
     dbError(error, "fetch conversations");

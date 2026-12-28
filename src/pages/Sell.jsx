@@ -35,12 +35,10 @@ const STEPS = ["Item", "Price", "Delivery", "Campus", "Photos", "Description", "
 // a hung debt check or photo upload left the seller on
 // "Publishing…" for ever, with the button disabled until a reload.
 // Race the two calls that can safely be retried against a clock.
-// The listing-row insert itself stays untimed on purpose: a timeout
-// there could fire after the row landed, and the retry would create
-// a second identical listing. (A photo-upload timeout can still
-// leave the in-flight upload landing afterwards — orphan photos in
-// the bucket, harmless storage the team can remove; the retry
-// uploads fresh copies.)
+// Morning 2026-12-28: the listing-row insert is timed too, but a
+// timeout there says check My listings before retrying (the row may
+// have landed). A timed-out photo upload is cleaned up when it
+// eventually lands, so retries do not orphan copies.
 function withTimeout(promise, ms = 15000) {
   let timer = null;
   const timeout = new Promise((_, reject) => {
@@ -338,6 +336,14 @@ export default function Sell({ verification }) {
     // try so a createListingRow failure can clean up the photos
     // already uploaded (see the catch below).
     let photoUrls = [];
+    const removeUrls = async (urls) => {
+      if (!urls?.length || !supabase?.supabaseUrl) return;
+      try {
+        const prefix = `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`;
+        const paths = urls.filter((u) => typeof u === "string" && u.startsWith(prefix)).map((u) => u.slice(prefix.length));
+        if (paths.length) await supabase.storage.from(LISTING_PHOTOS_BUCKET).remove(paths);
+      } catch { /* best effort */ }
+    };
     try {
       // Debt gate (Milestone 19): a seller who still owes money
       // from an earlier order must settle it with the team before
@@ -345,14 +351,20 @@ export default function Sell({ verification }) {
       // owed, which publish's catch shows as the error. It runs
       // before any photo upload, so a blocked seller uploads nothing.
       await withTimeout(assertSellerClearOfDebt(user.id));
-      photoUrls = photos.length
-        ? await withTimeout(uploadListingPhotos(user.id, photos), 60000)
-        : [];
+      if (photos.length) {
+        const upload = uploadListingPhotos(user.id, photos);
+        try {
+          photoUrls = await withTimeout(upload, 60000);
+        } catch (err) {
+          upload.then(removeUrls).catch(() => {});
+          throw err;
+        }
+      }
       // Night check 2026-12-14: seller_label is public on every card —
       // never derive it from the email (publishes the address prefix /
       // phone-number emails). Verified first name, else neutral.
       const sellerLabel = sellerLabelFor(verification);
-      const row = await createListingRow({
+      const row = await withTimeout(createListingRow({
         seller_id: user.id,
         seller_label: sellerLabel,
         title: name.trim(),
@@ -371,6 +383,10 @@ export default function Sell({ verification }) {
         meetup_spot: delivery === "meetup" ? spot : null,
         photos: photoUrls,
         status: "active",
+      }), 30000).catch((err) => {
+        if (/timed out/i.test(err?.message || ""))
+          throw new Error("Publishing timed out — check My listings before trying again, in case it already went live.");
+        throw err;
       });
       setPublished(row);
     } catch (err) {
@@ -380,19 +396,7 @@ export default function Sell({ verification }) {
       // only cleans up its own failures). Best-effort remove them
       // — a failed cleanup must never mask the original publish
       // error, so it is guarded and the error below is unchanged.
-      if (photoUrls.length > 0 && supabase?.supabaseUrl) {
-        try {
-          const prefix = `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`;
-          const paths = photoUrls
-            .filter((u) => typeof u === "string" && u.startsWith(prefix))
-            .map((u) => u.slice(prefix.length));
-          if (paths.length > 0) {
-            await supabase.storage.from(LISTING_PHOTOS_BUCKET).remove(paths);
-          }
-        } catch {
-          // Cleanup failed — the publish error below is what the seller sees.
-        }
-      }
+      if (!/check My listings/i.test(err?.message || "")) await removeUrls(photoUrls);
       const msg = err?.message || "";
       if (/relation .* does not exist|Could not find the table/i.test(msg)) {
         setError("Publishing is not switched on yet — the owner is setting up the listings database. Try again soon.");

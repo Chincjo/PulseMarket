@@ -766,6 +766,21 @@ export async function fetchEvidenceForOrderChecked(orderId) {
 // with more than 100 evidence rows silently lost the older ones
 // (their order sections said "No evidence for this order yet"
 // even though the recordings existed).
+
+// Morning deep check 2026-12-28: composite (created_at,id) cursor.
+// A timestamp-only <= cursor repeats the same full page forever when
+// more than one page shares an instant, hiding every older row.
+function beforeCursor(query, before) {
+  if (!before) return query;
+  const ts = typeof before === "object" ? before.created_at : before;
+  const id = typeof before === "object" ? before.id : null;
+  if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      && /^[0-9T:.+Z-]+$/.test(ts || "")) {
+    return query.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${id})`);
+  }
+  return query.lte("created_at", ts);
+}
+
 export async function fetchMyEvidence(userId, { before } = {}) {
   if (!supabase || !userId) return [];
   let query = supabase
@@ -778,7 +793,7 @@ export async function fetchMyEvidence(userId, { before } = {}) {
     // duplicates of the previous page and the caller's paging loop
     // never advanced. Same tiebreak as fetchMyOrders.
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch my evidence");
@@ -813,7 +828,7 @@ export async function fetchMyEvidenceChecked(userId, { before } = {}) {
     // fetchMyEvidence above — without it a page of same-instant
     // rows could repeat for ever.
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch my evidence");

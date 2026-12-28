@@ -40,7 +40,13 @@ export function validateSellerHandle(value) {
       || /pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(squashed)
       || /^(theadmin|admin[0-9]+|theteam|thestaff|theowner)$/.test(squashed)
       || /(^|_)(admin|security|escrow|wallet|payment|payments|refund|team|staff|owner|system|help|mod|rio|richard)(ng|s|official|team|support)?[0-9]*($|_)/.test(h)
-      || /(^|_)(theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(h);
+      || /(^|_)(theadmin|mod_team|(team|staff|owner|system|help|rio|richard)_ng)($|_)/.test(h)
+      // Morning 2026-12-28: anchored concatenations (@teamrio,
+      // @pmowner, @helpme, @staffonly) without blocking ordinary
+      // words like @teamworkshop / @helpfulshop / @modestshop.
+      || /^(team|staff|owner|system|help|payment|payments|refund|mod)(pm|rio|richard|only|me|ng|official|team|support|desk|center|centre)$/.test(noTrail)
+      || /^pm(team|staff|owner|system|help|payment|payments|refund|mod|rio|richard)$/.test(noTrail)
+      || /^(rio|richard)(pm|team|staff|owner|official|support)$/.test(noTrail);
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))

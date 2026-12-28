@@ -389,7 +389,8 @@ export default function Checkout() {
   // disabled both delivery buttons and left the buyer with no way
   // to check out at all. A snapshot with no methods falls back to
   // the live listing the same way.
-  const deliveryMethods = agreedTerms?.deliveryMethods ?? listing?.delivery_methods;
+  const rawDeliveryMethods = agreedTerms?.deliveryMethods ?? listing?.delivery_methods;
+  const deliveryMethods = Array.isArray(rawDeliveryMethods) && rawDeliveryMethods.length === 0 ? null : rawDeliveryMethods; // legacy [] = not set, like null
   const canMeet = !listing || !deliveryMethods ? true : deliveryMethods.includes("meetup");
   // Shipping only when the seller actually offers it. The old check
   // also allowed shipping for any nationwide listing, so a meetup-only
@@ -402,6 +403,7 @@ export default function Checkout() {
   // and confirms or corrects it (plus the plate / flight number)
   // when they submit shipping proof.
   const listingTransport = agreedTerms?.courier ?? listing?.courier ?? null;
+  const shippingUnavailable = canShip && !String(listingTransport || "").trim();
 
   // Night deep check 2026-11-29: the listing's own meetup spot may
   // not be in either spot list — without it as an option the select
@@ -676,7 +678,7 @@ export default function Checkout() {
       // state/country/currency/courier/methods were not — a seller
       // edit while checkout sat open could reserve at a higher
       // total than shown. Any terms change refreshes + refuses.
-      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.parcel_weight_kg, l.item_weight_kg, l.packaging_weight_kg, l.delivery_methods, l.ships_to, l.status]);
+      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.parcel_weight_kg, l.item_weight_kg, l.packaging_weight_kg, l.delivery_methods, l.ships_to, l.status, l.meetup_spot, l.university]);
       if (termsOf(freshListing) !== termsOf(listing)) {
         setListing(freshListing);
         throw new Error("The listing details changed — check the delivery options and total, then try again.");
@@ -933,13 +935,13 @@ export default function Checkout() {
           <span className="block text-xs font-normal text-neutral-500">Money held until you confirm at the meetup.</span>
         </button>
         <button
-          type="button" disabled={!canShip}
+          type="button" disabled={!canShip || shippingUnavailable}
           onClick={() => { deliveryTouchedRef.current = true; setPaymentMethod("held"); setDeliveryMethod("shipping"); }}
           className={optionCls(deliveryMethod === "shipping")}
         >
           📦 {shipLabel}
           <span className="float-right font-bold">{zone && !zone.teamConfirmed ? formatMoney(shippingFee, listingCurrency) : ""}</span>
-          <span className="block text-xs font-normal text-neutral-500">Sent with {listingTransport || "transport to be agreed"}. Money held until you confirm.</span>
+          <span className="block text-xs font-normal text-neutral-500">{shippingUnavailable ? "Seller has not named the transport yet — shipping cannot be reserved until they fix the listing." : `Sent with ${listingTransport}. Money held until you confirm.`}</span>
         </button>
         {/* Morning deep check 2026-12-14: no dead "outside your
             country — Soon" tile; buyer sees only the option that
@@ -1062,7 +1064,7 @@ export default function Checkout() {
         </p>
       )}
 
-      <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || shippingBlocked || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
+      <PrimaryButton onClick={reserve} busy={reserving} busyLabel="Please wait — reserving…" disabled={convPending || !user || convFailed || verifFailed || hiddenByState || shippingBlocked || (deliveryMethod === "shipping" && shippingUnavailable) || (paymentMethod === "cash" && !canMeet)} className="w-full py-3 text-base">
         {convPending ? "Checking your agreed price…" : paymentMethod === "cash" ? "Reserve this item" : `Reserve — Put on Hold${deliveryMethod === "shipping" && (!zone || zone.teamConfirmed) ? ` · ${formatMoney(fees.total, listingCurrency)} + shipping to confirm` : ` · ${totalLabel}`}`}
       </PrimaryButton>
       <p className="text-center text-xs text-neutral-500">

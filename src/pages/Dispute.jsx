@@ -281,6 +281,13 @@ export default function Dispute() {
     setClipError("");
     setClipNotice("");
     setClipBusy(true);
+    const work = uploadEvidence(orderId, {
+          kind: "dispute",
+          mediaType: "video",
+          fileOrBlob: clip.blob,
+          durationSeconds: clip.durationSeconds,
+          sessionId: clip.sessionId,
+        });
     try {
       // Morning deep check 2026-12-08: the clip upload used to
       // await with no ceiling — a hung connection left the button
@@ -289,16 +296,7 @@ export default function Dispute() {
       // On a timeout the clip may have saved, so refresh the
       // evidence list and say so instead of inviting a duplicate
       // upload.
-      const row = await withTimeout(
-        uploadEvidence(orderId, {
-          kind: "dispute",
-          mediaType: "video",
-          fileOrBlob: clip.blob,
-          durationSeconds: clip.durationSeconds,
-          sessionId: clip.sessionId,
-        }),
-        60000
-      );
+      const row = await withTimeout(work, 60000);
       resetClip();
       setClipNotice(
         row.verified
@@ -310,15 +308,21 @@ export default function Dispute() {
       await load(true);
     } catch (err) {
       if (err?.message === "Timed out") {
-        setClipError("The connection timed out — your video may have saved. Check the evidence list below before recording again.");
-        await load(true);
-      } else {
-        setClipError(err?.message || "Could not save this video.");
+        // Morning 2026-12-28: keep the lock until the upload really
+        // settles; a late success clears the clip/error so the same
+        // one-time session is never saved twice.
+        setClipError("The connection timed out — your video may still be saving. Wait here; do not record again yet.");
+        work.then(async (row) => {
+          setClipError(""); resetClip();
+          setClipNotice(row.verified ? "Saved — verified ✓" : `Saved, but not verified — ${row.verified_reason || "it did not pass the rule."}`);
+          await load(true);
+        }, () => {}).finally(() => { busyRef.current = ""; setClipBusy(false); });
+        return;
       }
-    } finally {
-      busyRef.current = "";
-      setClipBusy(false);
+      setClipError(err?.message || "Could not save this video.");
     }
+    busyRef.current = "";
+    setClipBusy(false);
   }
 
   async function handleSubmit(e) {
@@ -486,6 +490,17 @@ export default function Dispute() {
   // only claims a transfer, no money is held yet, and filing would
   // freeze the order so the transfer could never be confirmed. A
   // paid order that goes wrong goes to the team by email.
+  if (order.return_status === "opened") {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-6">
+        <h1 className="text-xl font-bold">Report a problem</h1>
+        <p className="mt-4 text-sm text-neutral-500">
+          A return is already open on this order — the PulseMarket team resolves the return first. File a dispute after that if something is still wrong.
+        </p>
+        <div className="mt-4"><Link to={`/order/${order.id}`}><GhostButton>Back to order</GhostButton></Link></div>
+      </div>
+    );
+  }
   const DISPUTABLE_STATUSES = ["held", "shipped", "delivered"];
   if (!DISPUTABLE_STATUSES.includes(order.status)) {
     return (

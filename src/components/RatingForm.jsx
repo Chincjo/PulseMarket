@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { fetchMyRatingForOrder, submitRating } from "../lib/ratings";
 import { PrimaryButton } from "./ui";
+import { withTimeout } from "../lib/email";
 
 function Stars({ value, onPick, disabled }) {
   return (
@@ -57,7 +58,7 @@ export default function RatingForm({ order, onSubmitted }) {
       // "Loading rating…" for ever — on error the form still shows
       // (the one-rating-per-order rule is enforced again on submit).
       try {
-        const mine = await fetchMyRatingForOrder(order.id);
+        const mine = await withTimeout(fetchMyRatingForOrder(order.id));
         if (alive) setExisting(mine);
       } catch {
         // keep existing null; the form stays usable
@@ -131,7 +132,7 @@ export default function RatingForm({ order, onSubmitted }) {
     setBusy(true);
     submitRef.current = true;
     try {
-      const rating = await submitRating(order.id, { stars, comment });
+      const rating = await withTimeout(submitRating(order.id, { stars, comment }));
       setExisting(rating);
       if (onSubmitted) onSubmitted(rating);
     } catch (err) {

@@ -773,7 +773,7 @@ export default function OrderDetail() {
                   // became 542550 — and an overpayment was accepted
                   // then, so it confirmed a wildly wrong amount.
                   // Keep digits and one decimal point (kobo, max 2
-                  // places); the lib floors it to whole naira.
+                  // places); the lib judges it exactly, kobo included.
                   onChange={(e) =>
                     setReceivedAmount(
                       e.target.value

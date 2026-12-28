@@ -178,7 +178,7 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more orders" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await withTimeout(fetchMyOrdersChecked(user.id, { before: last.created_at }));
+      const res = await withTimeout(fetchMyOrdersChecked(user.id, { before: { created_at: last.created_at, id: last.id } }));
       if (mounted.current) {
         if (res.failed) {
           setError("Could not load more orders. Check your connection and try again.");
@@ -672,10 +672,17 @@ export default function Dashboard() {
                     listing={d}
                     onCancel={() => setEditingId(null)}
                     onSave={async (patch) => {
-                      const updated = await withTimeout(updateListing(d.id, patch));
-                      if (updated && updated.price < d.price) notifyPriceDrop(updated, d.price);
-                      setEditingId(null);
-                      reload();
+                      // Morning 2026-12-28: edit-save takes the same
+                      // busy lock as duplicate/delete and waits for
+                      // the fresh list before unlocking.
+                      if (busyRef.current) throw new Error("Another listing action is still running — wait a moment.");
+                      busyRef.current = d.id; setBusyId(d.id);
+                      try {
+                        const updated = await withTimeout(updateListing(d.id, patch));
+                        if (updated && updated.price < d.price) notifyPriceDrop(updated, d.price);
+                        setEditingId(null);
+                        await reload();
+                      } finally { busyRef.current = null; setBusyId(null); }
                     }}
                   />
                 </div>

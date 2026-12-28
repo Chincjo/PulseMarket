@@ -147,9 +147,9 @@ export function MfaSettings() {
   const load = useCallback(() => mfaState().then(setState).catch(() => setState({ notOn: true, factors: [] })), []);
   useEffect(() => { load(); }, [load]);
   const verified = state?.factors?.find((f) => f.status === "verified");
-  async function run(fn, done) {
+  async function run(fn, done, clearEnroll = true) {
     if (busy) return; setBusy(true); setMsg("");
-    try { await fn(); setMsg(done); setEnroll(null); setCode(""); await load(); }
+    try { await fn(); setMsg(done); if (clearEnroll) setEnroll(null); setCode(""); await load(); }
     catch (err) { setMsg(err.message || "Could not finish. Try again."); }
     finally { setBusy(false); }
   }
@@ -181,7 +181,7 @@ export function MfaSettings() {
         </GhostButton>
       ) : (
         <PrimaryButton disabled={busy}
-          onClick={() => run(async () => setEnroll(await enrollMfa()), "Scan the QR code, then confirm the 6-digit code.")}>
+          onClick={() => run(async () => setEnroll(await enrollMfa()), "Scan the QR code, then confirm the 6-digit code.", false)}>
           Set up two-step login
         </PrimaryButton>
       )}

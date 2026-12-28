@@ -181,12 +181,12 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
     throw new Error("Keep the offer title under 120 characters, description under 1,000, and at most 4 photos.");
   const cap = Math.max(1, Math.round(50000000 / (ngnRateFor(currency || "NGN") || 1))); // 2026-12-24 currency-aware
   for (const n of [moneyAmount, topUpAmount, offerEstimate])
-    if (n != null && (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > cap))
-      throw new Error("That money amount does not look right.");
+    if (n != null && (!Number.isInteger(Number(n)) || Number(n) < 0 || Number(n) > cap))
+      throw new Error("That money amount does not look right — whole numbers only.");
   const { data, error } = await supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
     offer_title: title || null, offer_description: description || null,
-    offer_photos: photos || [], money_amount: moneyAmount ?? null,
+    offer_photos: photos || [], money_amount: offerType === "money" ? Number(moneyAmount) : null,
     top_up_amount: offerType === "item" && topUpAmount > 0 ? topUpAmount : null,
     offer_estimate: offerType === "item" && offerEstimate > 0 ? offerEstimate : null,
   }).select().single();

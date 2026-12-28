@@ -457,6 +457,7 @@ function Shell() {
           if (timer) clearTimeout(timer);
           verifyUserRef.current = user.id;
           verifyDoneRef.current = true;
+          setVerifyTimedOut(false); // 2026-12-28: finished check must not leave retry screen
           setVerifyCheckedFor(user.id);
           if (isFirstCheck) setVerifying(false);
         }

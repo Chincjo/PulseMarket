@@ -898,6 +898,21 @@ export async function fetchOrderChecked(id) {
 // without it a student with more than 200 orders silently sees
 // only the newest 200. The returned array carries `hasMore`
 // (true when a full page came back, so another page may exist).
+
+// Morning deep check 2026-12-28: composite (created_at,id) cursor.
+// A timestamp-only <= cursor repeats the same full page forever when
+// more than one page shares an instant, hiding every older row.
+function beforeCursor(query, before) {
+  if (!before) return query;
+  const ts = typeof before === "object" ? before.created_at : before;
+  const id = typeof before === "object" ? before.id : null;
+  if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      && /^[0-9T:.+Z-]+$/.test(ts || "")) {
+    return query.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${id})`);
+  }
+  return query.lte("created_at", ts);
+}
+
 export async function fetchMyOrders(userId, { before } = {}) {
   if (!supabase || !userId || !isUuid(userId)) return [];
   let query = supabase
@@ -910,7 +925,7 @@ export async function fetchMyOrders(userId, { before } = {}) {
   // in the same instant straddled the page boundary and the second
   // one was never returned, so a delivered order could silently
   // never auto-release. Callers dedupe by id.
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch my orders");
@@ -933,7 +948,7 @@ export async function fetchMyOrdersChecked(userId, { before } = {}) {
     .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch my orders");
@@ -1094,13 +1109,18 @@ export async function confirmReceipt(orderId, user, opts = {}) {
     throw new Error(`This order is ${order.status} — there is no transfer to confirm.`);
   }
   const rawReceived = Number(opts?.receivedAmount) || 0;
-  if (!Number.isInteger(rawReceived)) throw new Error("Enter the transfer amount in whole naira — no kobo decimals.");
-  const receivedAmount = rawReceived;
+  // Morning 2026-12-28: the form allows kobo decimals. Judge in
+  // minor units so 5,425.50 against a 5,425 total is an overpayment
+  // to return, never silently floored into an exact confirm.
+  const receivedCents = Math.round(rawReceived * 100);
+  if (!Number.isFinite(rawReceived) || Math.abs(rawReceived * 100 - receivedCents) > 0.001)
+    throw new Error("Enter the transfer amount with at most two decimal places.");
+  const receivedAmount = receivedCents / 100;
   const transferRef = String(opts?.transferRef || "").trim().slice(0, 120).replace(/[^A-Za-z0-9]/g, "").toUpperCase(); // 2026-12-13: ABC-123 = abc123
   if (receivedAmount <= 0) {
     throw new Error("Enter the amount that actually arrived in the bank transfer before confirming.");
   }
-  if (receivedAmount < order.total) {
+  if (receivedCents < order.total * 100) {
     throw new Error(
       `Only ${formatMoney(receivedAmount, order.currency || "NGN")} arrived, but this order needs ${formatMoney(order.total, order.currency || "NGN")} held — do not confirm until the buyer tops up the ${formatMoney(order.total - receivedAmount, order.currency || "NGN")} shortfall.`
     );
@@ -1111,7 +1131,7 @@ export async function confirmReceipt(orderId, user, opts = {}) {
   // so there was nothing to refund the excess from. Refuse it:
   // the team returns the extra by hand first, then confirms the
   // exact total.
-  if (receivedAmount > order.total) {
+  if (receivedCents > order.total * 100) {
     throw new Error(
       `More than needed arrived — ${formatMoney(receivedAmount, order.currency || "NGN")} came in, but this order needs ${formatMoney(order.total, order.currency || "NGN")} held. Return the ${formatMoney(receivedAmount - order.total, order.currency || "NGN")} extra to the buyer by hand first, then confirm the exact total.`
     );

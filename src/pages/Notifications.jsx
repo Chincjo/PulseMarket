@@ -271,7 +271,7 @@ export default function Notifications() {
       // catch below never fired. A failed page shows an error and
       // keeps hasMore, so Load more stays available.
       const { rows, failed } = await withTimeout(fetchNotificationsChecked(user.id, {
-        before: items[items.length - 1].created_at,
+        before: { created_at: items[items.length - 1].created_at, id: items[items.length - 1].id },
       }));
       if (failed) {
         setError("Could not load older notifications. Try again.");

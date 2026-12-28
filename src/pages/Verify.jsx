@@ -713,6 +713,11 @@ export default function Verify({ onVerified, initialVerification }) {
       }
       const rec = {
         ...baseRec("pending review"),
+        // Morning 2026-12-28: a rejected user may correct name /
+        // country; the corrected values are what gets submitted.
+        fullName: cleanName,
+        country: matchedCountry.name,
+        currency,
         inviteCode,
         referredBy,
         submittedAt: new Date().toISOString(),
@@ -728,7 +733,14 @@ export default function Verify({ onVerified, initialVerification }) {
           // Morning deep check 2026-12-08: the re-submit used to
           // await with no ceiling — a hung connection left the
           // user on "Submitting…" until reload.
-          await withTimeout(resubmitFaceVerification(photoPaths.facePath, photoPaths.govIdPath));
+          await withTimeout(resubmitFaceVerification(photoPaths.facePath, photoPaths.govIdPath, {
+            fullName: cleanName,
+            country: matchedCountry.name,
+            currency,
+            changed: cleanName !== (serverRow?.fullName || "")
+              || matchedCountry.name !== (serverRow?.country || "")
+              || currency !== (serverRow?.currency || ""),
+          }));
         } catch (err) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
@@ -1011,11 +1023,12 @@ export default function Verify({ onVerified, initialVerification }) {
         // server's values, not whatever was typed in the form —
         // otherwise the device copy claims a university the server
         // never recorded.
-        university: isResubmit ? serverRow?.university || university : university,
-        studentEmail: isResubmit
-          ? serverRow?.studentEmail || cleanStudentEmail
-          : cleanStudentEmail,
-        studentId: isResubmit ? serverRow?.studentId || cleanStudentId : cleanStudentId,
+        // Morning 2026-12-28: corrected details on a rejected
+        // resubmit are submitted, not silently replaced by the old
+        // server values.
+        university,
+        studentEmail: cleanStudentEmail,
+        studentId: cleanStudentId,
         status: "pending review",
         inviteCode,
         referredBy,
@@ -1031,7 +1044,14 @@ export default function Verify({ onVerified, initialVerification }) {
         // writes a status itself. If it fails, remove the new photos
         // again so they do not sit orphaned in the bucket.
         try {
-          await withTimeout(resubmitVerification(photoPaths.frontPath, photoPaths.backPath));
+          await withTimeout(resubmitVerification(photoPaths.frontPath, photoPaths.backPath, {
+            university,
+            studentId: cleanStudentId,
+            studentEmail: cleanStudentEmail,
+            changed: university !== (serverRow?.university || "")
+              || cleanStudentId !== (serverRow?.studentId || "")
+              || cleanStudentEmail !== (serverRow?.studentEmail || ""),
+          }));
         } catch (err) {
           // Morning deep check 2026-12-08: on a timeout the
           // re-submit may have landed — check the server row
@@ -1644,18 +1664,14 @@ export default function Verify({ onVerified, initialVerification }) {
     // email from before the format check) dead-ended the re-submit
     // with a disabled field the student could not change. Only lock
     // a field when its saved value still passes validation.
-    const uniLocked = isResubmitForm && UNIVERSITY_NAMES.includes(university);
-    const studentIdLocked =
-      isResubmitForm && studentId.trim().length >= 2 && studentId.trim().length <= 50;
-    const studentEmailLocked =
-      isResubmitForm &&
-      (!studentEmail.trim() ||
-        (EMAIL_RE.test(studentEmail.trim()) && studentEmail.trim().length <= 120));
-    const nameLocked =
-      isResubmitForm && fullName.trim().length >= 2 && fullName.trim().length <= 100;
-    const countryLocked =
-      isResubmitForm &&
-      COUNTRIES.some((c) => c.name.toLowerCase() === country.trim().toLowerCase());
+    // Morning 2026-12-28: rejected users can correct these details
+    // and the corrections save on resubmit (draft milestone-93), so
+    // the fields stay editable. Invite code stays locked below.
+    const uniLocked = false;
+    const studentIdLocked = false;
+    const studentEmailLocked = false;
+    const nameLocked = false;
+    const countryLocked = false;
     // Milestone 25: pick the account type first (unless this is a
     // re-submit, which keeps the type from the first submit).
     if (!isResubmitForm && !accountType) {
@@ -1726,7 +1742,7 @@ export default function Verify({ onVerified, initialVerification }) {
               ) : null}
               <br />
               Check your details and take a clear selfie, then submit again.
-              Your name, country and invite code stay the same.
+              Correct your name or country if they were wrong. Your invite code stays the same.
             </p>
           ) : (
             <p className="text-neutral-500">
@@ -1890,8 +1906,9 @@ export default function Verify({ onVerified, initialVerification }) {
             ) : null}
             <br />
             Check your details and take clear photos of both sides of
-            your student ID, then submit again. Your university,
-            student ID and invite code stay the same.
+            your student ID, then submit again. Correct your
+            university, student ID or student email if they were
+            wrong. Your invite code stays the same.
           </p>
         ) : (
           <p className="text-neutral-500">

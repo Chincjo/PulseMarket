@@ -276,6 +276,7 @@ function AdminPanel() {
   // still heals the page (load() clears the error when no list
   // failed). The team reloads the page to retry.
   const loadTimerRef = useRef(null);
+  const loadGenRef = useRef(0); // morning 2026-12-28: stale refresh guard
   function armLoadTimer() {
     if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
     loadTimerRef.current = setTimeout(() => {
@@ -331,6 +332,7 @@ function AdminPanel() {
   // either: the timer's "Could not load the team panel" error
   // belongs to the first load, not a post-action refresh.
   const load = useCallback(async (silent = false) => {
+    const gen = ++loadGenRef.current;
     if (!isOwner) {
       if (!silent) setLoading(false);
       return;
@@ -344,13 +346,14 @@ function AdminPanel() {
     // that loaded fine on their own. Each list now settles on its
     // own, and the banner names only the lists that actually failed.
     const [disputesRes, logRes, frozenRes, heldRes, lockedRes, lockedPinsRes] = await Promise.allSettled([
-      fetchAllDisputes(),
-      fetchSecurityLog(100),
-      fetchFrozenOrders(),
-      fetchHeldOrders(user),
-      fetchLockedHandoffs(),
-      fetchLockedPins(),
+      withTimeout(fetchAllDisputes()),
+      withTimeout(fetchSecurityLog(100)),
+      withTimeout(fetchFrozenOrders()),
+      withTimeout(fetchHeldOrders(user)),
+      withTimeout(fetchLockedHandoffs()),
+      withTimeout(fetchLockedPins()),
     ]);
+    if (gen !== loadGenRef.current) return;
     const failedLists = [];
     if (disputesRes.status === "fulfilled") setDisputes(disputesRes.value || []);
     else failedLists.push("disputes");
@@ -387,85 +390,111 @@ function AdminPanel() {
     // below), unlike the core lists above which keep theirs. The
     // lists start empty, so a first-load failure looks the same;
     // a re-read failure now keeps the list and shows the note.
-    try {
-      const pending = await withTimeout(fetchPendingVerifications());
-      setPendingVerifications(pending || []);
-      setPendingError("");
-    } catch (err) {
-      setPendingError(err?.message || "Could not load pending verifications.");
-    }
-    // Milestone 19, Decision 5: stuck shipped orders load
-    // separately too, for the same reason — a problem here must
-    // not blank the rest of the panel.
-    try {
-      const stale = await withTimeout(fetchStaleShippedOrders(user));
-      setStaleShipped(stale || []);
-      setStaleError("");
-    } catch (err) {
-      setStaleError(err?.message || "Could not load stuck shipped orders.");
-    }
-    // Milestone 19 follow-up: stuck money orders, same pattern.
-    try {
-      const stuck = await withTimeout(fetchStuckMoneyOrders(user));
-      setStuckMoney(stuck || []);
-      setStuckError("");
-    } catch (err) {
-      setStuckError(err?.message || "Could not load stuck money orders.");
-    }
-    // Night deep check 2026-12-10: stuck listings, same pattern.
-    try {
-      const stuck = await withTimeout(fetchStuckReservedListings(user));
-      setStuckListings(stuck || []);
-      setStuckListingsError("");
-    } catch (err) {
-      setStuckListingsError(err?.message || "Could not load stuck listings.");
-    }
-    // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
-    // pattern — a problem here must not blank the rest of the panel.
-    try {
-      const paid = await withTimeout(fetchPaidOrders(user));
-      setPaidOrders(paid || []);
-      setPaidError("");
-    } catch (err) {
-      setPaidError(err?.message || "Could not load paid orders.");
-    }
-    // Milestone 20 (M-2): pending boost purchase requests, same
-    // pattern. The table arrives with the Milestone 20 SQL; until
-    // then this shows a plain note instead of a queue.
-    try {
-      const boosts = await withTimeout(fetchBoostRequests());
-      setBoostRequests(boosts || []);
-      setBoostError("");
-    } catch (err) {
-      setBoostError(err?.message || "Could not load boost requests.");
-    }
-    // Night deep check 2026-12-07: every secondary list above has
-    // settled now (or failed with its own note) — the sections may
-    // show their real empty lines.
-    try {
-      const acc = await withTimeout(fetchAcceptedSwaps()).catch(() => ({ rows: [], notOn: true }));
-      setAcceptedSwaps(acc.rows || []);
-      setAcceptedSwapError(acc.notOn ? "Accepted-swap cancel is not switched on yet — milestone-72 has not run." : acc.error || "");
-      const swap = await withTimeout(fetchPendingSwapEstimates());
-      setSwapEstimates(swap.rows || []);
-      setSwapEstimateError(swap.notOn
-        ? "Swap estimates are not switched on yet — milestone-59 has not run."
-        : swap.error || "");
-    } catch (err) {
-      setSwapEstimateError(err?.message || "Could not load swap estimates.");
-    }
-    try {
-      const plans = await withTimeout(fetchPlanRequests());
-      setPlanRequests(plans || []); setPlanError("");
-    } catch (err) { setPlanError(err?.message || "Could not load plan requests."); }
-    try {
-      const proofs = await withTimeout(fetchShippingProofQueue());
-      setProofQueue(proofs || []); setProofError("");
-    } catch (err) { setProofError(err?.message || "Could not load shipping proofs."); }
-    try {
-      const emails = await withTimeout(fetchExpiryEmailQueue());
-      setExpiryEmails(emails || []); setExpiryEmailError("");
-    } catch (err) { setExpiryEmailError(err?.message || "Could not load expiry emails."); }
+    // Morning 2026-12-28: secondary lists load in parallel (was
+    // sequential 15s ceilings = panel locked for minutes after a
+    // money action). Each keeps its own error note.
+    await Promise.all([
+      (async () => {
+      try {
+        const pending = await withTimeout(fetchPendingVerifications());
+        if (gen === loadGenRef.current) setPendingVerifications(pending || []);
+        if (gen === loadGenRef.current) setPendingError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setPendingError(err?.message || "Could not load pending verifications.");
+      }
+      // Milestone 19, Decision 5: stuck shipped orders load
+      // separately too, for the same reason — a problem here must
+      // not blank the rest of the panel.
+      })(),
+      (async () => {
+      try {
+        const stale = await withTimeout(fetchStaleShippedOrders(user));
+        if (gen === loadGenRef.current) setStaleShipped(stale || []);
+        if (gen === loadGenRef.current) setStaleError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setStaleError(err?.message || "Could not load stuck shipped orders.");
+      }
+      // Milestone 19 follow-up: stuck money orders, same pattern.
+      })(),
+      (async () => {
+      try {
+        const stuck = await withTimeout(fetchStuckMoneyOrders(user));
+        if (gen === loadGenRef.current) setStuckMoney(stuck || []);
+        if (gen === loadGenRef.current) setStuckError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setStuckError(err?.message || "Could not load stuck money orders.");
+      }
+      // Night deep check 2026-12-10: stuck listings, same pattern.
+      })(),
+      (async () => {
+      try {
+        const stuck = await withTimeout(fetchStuckReservedListings(user));
+        if (gen === loadGenRef.current) setStuckListings(stuck || []);
+        if (gen === loadGenRef.current) setStuckListingsError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setStuckListingsError(err?.message || "Could not load stuck listings.");
+      }
+      // Milestone 20 (APP-9): paid-but-unconfirmed orders, same
+      // pattern — a problem here must not blank the rest of the panel.
+      })(),
+      (async () => {
+      try {
+        const paid = await withTimeout(fetchPaidOrders(user));
+        if (gen === loadGenRef.current) setPaidOrders(paid || []);
+        if (gen === loadGenRef.current) setPaidError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setPaidError(err?.message || "Could not load paid orders.");
+      }
+      // Milestone 20 (M-2): pending boost purchase requests, same
+      // pattern. The table arrives with the Milestone 20 SQL; until
+      // then this shows a plain note instead of a queue.
+      })(),
+      (async () => {
+      try {
+        const boosts = await withTimeout(fetchBoostRequests());
+        if (gen === loadGenRef.current) setBoostRequests(boosts || []);
+        if (gen === loadGenRef.current) setBoostError("");
+      } catch (err) {
+        if (gen === loadGenRef.current) setBoostError(err?.message || "Could not load boost requests.");
+      }
+      // Night deep check 2026-12-07: every secondary list above has
+      // settled now (or failed with its own note) — the sections may
+      // show their real empty lines.
+      })(),
+      (async () => {
+      try {
+        const acc = await withTimeout(fetchAcceptedSwaps()).catch(() => ({ rows: [], notOn: true }));
+        if (gen === loadGenRef.current) setAcceptedSwaps(acc.rows || []);
+        if (gen === loadGenRef.current) setAcceptedSwapError(acc.notOn ? "Accepted-swap cancel is not switched on yet — milestone-72 has not run." : acc.error || "");
+        const swap = await withTimeout(fetchPendingSwapEstimates());
+        if (gen === loadGenRef.current) setSwapEstimates(swap.rows || []);
+        if (gen === loadGenRef.current) setSwapEstimateError(swap.notOn
+          ? "Swap estimates are not switched on yet — milestone-59 has not run."
+          : swap.error || "");
+      } catch (err) {
+        if (gen === loadGenRef.current) setSwapEstimateError(err?.message || "Could not load swap estimates.");
+      }
+      })(),
+      (async () => {
+      try {
+        const plans = await withTimeout(fetchPlanRequests());
+        if (gen === loadGenRef.current) setPlanRequests(plans || []); setPlanError("");
+      } catch (err) { setPlanError(err?.message || "Could not load plan requests."); }
+      })(),
+      (async () => {
+      try {
+        const proofs = await withTimeout(fetchShippingProofQueue());
+        if (gen === loadGenRef.current) setProofQueue(proofs || []); setProofError("");
+      } catch (err) { setProofError(err?.message || "Could not load shipping proofs."); }
+      })(),
+      (async () => {
+      try {
+        const emails = await withTimeout(fetchExpiryEmailQueue());
+        if (gen === loadGenRef.current) setExpiryEmails(emails || []); setExpiryEmailError("");
+      } catch (err) { setExpiryEmailError(err?.message || "Could not load expiry emails."); }
+      })(),
+    ]);
+    if (gen !== loadGenRef.current) return;
     setSecondaryLoading(false);
   }, [isOwner, user]);
 
@@ -546,7 +575,7 @@ function AdminPanel() {
   async function handleTopup(swap, status) {
     if (actionRef.current) return;
     const words = { held: "mark the top-up money as received and held", released: "release the held top-up to the listing owner", refunded: "mark the top-up as returned to the offerer" }[status];
-    if (!window.confirm(`For "${swap.listing_title}": ${words}? Only do this after the money really moved by hand.`)) return;
+    if (!window.confirm(`For "${swap.listing_title}": ${words} (${formatMoney(swap.top_up_amount ?? swap.money_amount ?? 0, swap.currency || "NGN")})? Only do this after the money really moved by hand.`)) return;
     actionRef.current = `swap-topup-${swap.offer_id}`;
     setBusyAction(actionRef.current);
     try {
@@ -618,14 +647,14 @@ function AdminPanel() {
     setLoadingDispute(true);
     try {
       const [order, rows, ship, sent] = await Promise.all([
-        fetchOrder(dispute.order_id),
-        fetchEvidenceForOrder(dispute.order_id),
-        fetchReturnShipping(dispute.order_id),
+        withTimeout(fetchOrder(dispute.order_id)),
+        withTimeout(fetchEvidenceForOrder(dispute.order_id)),
+        withTimeout(fetchReturnShipping(dispute.order_id)),
         // Milestone 51: auxiliary reads — a failed one must not
         // brick the dispute review. The partial sum is display
         // only (the RPC enforces the cap); a failed flag read
         // leaves the state unknown and the buttons still work.
-        partialReleased(dispute.order_id).catch(() => null),
+        withTimeout(partialReleased(dispute.order_id)).catch(() => null),
       ]);
       if (request !== disputeRequest.current) return;
       setSelectedOrder(order);
@@ -639,7 +668,7 @@ function AdminPanel() {
       // The seller id is known only once the order loads — the
       // flag read runs after, with the same token check.
       if (order?.seller_id) {
-        const flagged = await fetchVerificationFlagged(order.seller_id).catch(() => null);
+        const flagged = await withTimeout(fetchVerificationFlagged(order.seller_id)).catch(() => "unknown");
         if (request !== disputeRequest.current) return;
         setSellerFlagged(flagged);
       }
@@ -723,7 +752,7 @@ function AdminPanel() {
     // only and its read is best-effort, so a failed read must not
     // block a real resolve with a plain wrong reason.
     if (resolutionOutcome === "release_part") {
-      const sent = await partialReleased(selectedOrder?.id).catch(() => null);
+      const sent = await withTimeout(partialReleased(selectedOrder?.id)).catch(() => null);
       if (sent === null) {
         actionRef.current = "";
         setError("Could not check how much of the money was already sent — check your connection and try again.");
@@ -999,7 +1028,7 @@ function AdminPanel() {
         notifyUser(ord.buyer_id, {
           kind: "order",
           title: "Shipping fee confirmed",
-          body: `Shipping for order ${ord.code} is ${formatMoney(newShipping, ord.currency)} (includes handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, ord.currency)}.${diff > 0 ? " Top up the difference so the team can book the parcel." : diff < 0 ? " The difference will be returned to you." : ""}`,
+          body: `Shipping for order ${ord.code} is ${formatMoney(newShipping, ord.currency)} (includes handling) — the new total is ${formatMoney(returnedTotal ?? newTotal, ord.currency)}.${diff > 0 ? ` Transfer the ${formatMoney(diff, ord.currency)} difference to the PulseMarket account (never directly to the seller), then tell the team so they can confirm it held and book the parcel.` : diff < 0 ? ` PulseMarket owes you ${formatMoney(-diff, ord.currency)} back — the team will return that difference.` : ""}`,
           link: `/order/${ord.id}`,
           orderId: ord.id,
         })
@@ -1035,15 +1064,14 @@ function AdminPanel() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
-    if (
-      !window.confirm(
-        flag
-          ? "Pause this seller's account? They cannot sell or list until the matter is settled."
-          : "Unpause this seller's account? They can sell and list again."
-      )
-    ) {
-      return;
-    }
+    let current;
+    try { current = await withTimeout(fetchVerificationFlagged(selectedOrder.seller_id)); }
+    catch { setError("Could not check the seller's account state — try again before pausing or unpausing."); return; }
+    setSellerFlagged(current);
+    if (current === flag) { setNotice(flag ? "This seller is already paused." : "This seller is already active."); return; }
+    if (!window.confirm(flag
+      ? `Pause seller ${selectedOrder.seller_id}? They cannot sell or list until the matter is settled.`
+      : `Unpause seller ${selectedOrder.seller_id}? They can sell and list again.`)) return;
     setError("");
     setNotice("");
     actionRef.current = `flag-${selectedOrder.seller_id}`;
@@ -1114,7 +1142,7 @@ function AdminPanel() {
     }
     if (
       !window.confirm(
-        `Confirm boost for this listing? The payment has arrived by hand — this marks the request paid and applies the boost.`
+        `Confirm boost ${boostRequestLabel(row)} for listing ${row.listing_id} (seller ${row.user_id || "unknown"})? The payment has arrived by hand — this marks the request paid and applies the boost.`
       )
     ) {
       return;
@@ -1142,8 +1170,8 @@ function AdminPanel() {
     }
     const label = row.plan_months === 12 ? "1 year" : `${row.plan_months} months`;
     if (!window.confirm(action === "activate"
-      ? `Activate the ${label} plan (${formatMoney(row.amount, "NGN")})? Confirm only after the payment has arrived by hand.`
-      : `Cancel this ${label} plan request?`)) return;
+      ? `Activate the ${label} plan (${formatMoney(row.amount, "NGN")}) for user ${row.user_id}? Confirm only after the payment has arrived by hand.`
+      : `Cancel this ${label} plan request for user ${row.user_id}?`)) return;
     setError(""); setNotice("");
     actionRef.current = `plan-${row.id}`; setBusyAction(`plan-${row.id}`);
     try {
@@ -1734,7 +1762,7 @@ function AdminPanel() {
     e.preventDefault();
     if (actionRef.current) { setError("Another team action is still running — wait a moment, then try again."); return; }
     if (!/^\d+$/.test(repayAmount.trim()) || Number(repayAmount) <= 0) { setError("Enter the repayment as a whole amount, no kobo."); return; }
-    if (!window.confirm(`Record repayment of ${repayAmount} for order ${repayOrderId.trim()}? Only record money the seller has actually paid back.`)) return;
+    if (!window.confirm(`Record repayment of ${Number(repayAmount).toLocaleString("en-NG")} (order currency) for order ${repayOrderId.trim()}? Only record money the seller has actually paid back.`)) return;
     actionRef.current = "record-repayment"; setError(""); setNotice(""); setBusyAction("record-repayment");
     try {
       await withTimeout(recordSellerRepayment(repayOrderId.trim(), repayAmount));
@@ -1850,7 +1878,7 @@ function AdminPanel() {
     }
     if (
       !window.confirm(
-        `Record ${formatMoney(amount, currency)} payout for this seller? Their available balance drops by that amount.`
+        `Record ${formatMoney(amount, currency)} payout for seller ${sellerId}? Their available balance drops by that amount.`
       )
     ) {
       return;
@@ -2397,7 +2425,9 @@ function AdminPanel() {
                           <p className="mt-1 text-xs text-neutral-500">
                             {sellerFlagged === null
                               ? "Loading the seller's account state…"
-                              : sellerFlagged
+                              : sellerFlagged === "unknown"
+                                ? "Could not check the seller's account state — reopen this dispute to try again."
+                                : sellerFlagged
                                 ? "Paused — the seller cannot sell or list until this is settled."
                                 : "Active — the seller can sell and list."}
                           </p>
@@ -2407,9 +2437,9 @@ function AdminPanel() {
                               <input id="flag-reason" type="text" className={`${inputCls} mt-1`} value={flagReason} onChange={(e) => setFlagReason(e.target.value.slice(0, 280))} placeholder="Seller not cooperating" />
                             </div>
                             {sellerFlagged ? (
-                              <PrimaryButton type="button" onClick={() => handleFlagSeller(false)} disabled={busyAction !== ""}>Unpause account</PrimaryButton>
+                              <PrimaryButton type="button" onClick={() => handleFlagSeller(false)} disabled={busyAction !== "" || sellerFlagged === null || sellerFlagged === "unknown"}>Unpause account</PrimaryButton>
                             ) : (
-                              <PrimaryButton type="button" onClick={() => handleFlagSeller(true)} disabled={busyAction !== ""}>Pause account</PrimaryButton>
+                              <PrimaryButton type="button" onClick={() => handleFlagSeller(true)} disabled={busyAction !== "" || sellerFlagged === null || sellerFlagged === "unknown"}>Pause account</PrimaryButton>
                             )}
                           </div>
                         </div>
@@ -2983,7 +3013,7 @@ function AdminPanel() {
                             if (actionRef.current) { setStuckError("Another team action is still running — wait a moment, then try again."); return; }
                             actionRef.current = `manual-${order.id}`;
                             setBusyAction(`manual-${order.id}`);
-                            try { await markManualReturnDone(order.id); await load(true); }
+                            try { await withTimeout(markManualReturnDone(order.id)); await load(true); }
                             catch (e) { setStuckError(e.message); }
                             finally { actionRef.current = ""; setBusyAction(""); }
                           }}>

@@ -150,12 +150,20 @@ export default function Swap({ verification }) {
       setTimeout(() => rej(new Error("Network timed out — check your connection and try again.")), ms))]);
     try {
       await timed(assertSellerClearOfDebt(user.id), 30000);
-      const photoUrls = await timed(uploadListingPhotos(user.id, photos));
+      const photoUpload = uploadListingPhotos(user.id, photos);
+      let photoUrls;
+      try { photoUrls = await timed(photoUpload); }
+      catch (err) { photoUpload.then((urls) => removeUploadedListingMedia(urls)).catch(() => {}); throw err; }
       uploaded = [...photoUrls];
-      const videoUrl = video ? await timed(uploadSwapVideo(user.id, video), 180000) : null;
-      if (videoUrl) uploaded.push(videoUrl);
+      let videoUrl = null;
+      if (video) {
+        const videoUpload = uploadSwapVideo(user.id, video);
+        try { videoUrl = await timed(videoUpload, 180000); }
+        catch (err) { videoUpload.then((url) => removeUploadedListingMedia([url])).catch(() => {}); throw err; }
+        if (videoUrl) uploaded.push(videoUrl);
+      }
       const label = sellerLabelFor(verification);
-      const row = await createListingRow({
+      const row = await timed(createListingRow({
         seller_id: user.id,
         seller_label: label,
         title: name.trim(),
@@ -176,10 +184,14 @@ export default function Swap({ verification }) {
         swap_estimate_status: "pending",
         swap_video_url: videoUrl,
         swap_wants: wants.trim() || null,
+      }), 30000).catch((err) => {
+        if (/timed out/i.test(err?.message || ""))
+          throw new Error("Posting timed out — check My listings before trying again, in case it already went live.");
+        throw err;
       });
       setPublished(row);
     } catch (err) {
-      await removeUploadedListingMedia(uploaded);
+      if (!/check My listings/i.test(err?.message || "")) await removeUploadedListingMedia(uploaded);
       const msg = err?.message || "";
       setError(/listing_type|swap_|schema cache|column/i.test(msg)
         ? "Swap is not switched on yet — the owner is setting it up. Try again soon."

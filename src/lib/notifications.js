@@ -253,6 +253,21 @@ export async function notifyUser(userId, { kind, title, body, link, orderId, con
 // created_at value from the last row) to fetch the next page —
 // without it a student with more than 100 notifications silently
 // sees only the newest 100. The returned array carries `hasMore`.
+
+// Morning deep check 2026-12-28: composite (created_at,id) cursor.
+// A timestamp-only <= cursor repeats the same full page forever when
+// more than one page shares an instant, hiding every older row.
+function beforeCursor(query, before) {
+  if (!before) return query;
+  const ts = typeof before === "object" ? before.created_at : before;
+  const id = typeof before === "object" ? before.id : null;
+  if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      && /^[0-9T:.+Z-]+$/.test(ts || "")) {
+    return query.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${id})`);
+  }
+  return query.lte("created_at", ts);
+}
+
 export async function fetchNotifications(userId, { before } = {}) {
   if (!supabase || !userId) return [];
   if (!(await userIdMatchesCaller(userId))) return [];
@@ -265,7 +280,7 @@ export async function fetchNotifications(userId, { before } = {}) {
     // the same instant could otherwise repeat or be skipped across
     // pages (the `lte` cursor + dedupe only covers one page).
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch notifications");
@@ -301,7 +316,7 @@ export async function fetchNotificationsChecked(userId, { before } = {}) {
     // Morning deep check 2026-12-04: id tiebreak — see
     // fetchNotifications above.
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(100);
   if (error) {
     dbError(error, "fetch notifications");

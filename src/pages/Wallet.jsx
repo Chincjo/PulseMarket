@@ -147,7 +147,7 @@ export default function Wallet() {
     setLoadingMore(true);
     try {
       const { rows, failed } = await fetchLedgerChecked(uid, {
-        before: ledger[ledger.length - 1].createdAt,
+        before: { created_at: ledger[ledger.length - 1].createdAt, id: ledger[ledger.length - 1].id },
       });
       if (stale()) return;
       if (failed) {

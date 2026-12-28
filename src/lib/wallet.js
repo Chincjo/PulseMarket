@@ -115,6 +115,21 @@ export async function getBalancesChecked(userId) {
 // `<` skipped the second leg of a move when it landed on the page
 // boundary. Callers dedupe by id, so the overlap row is never
 // shown twice.
+
+// Morning deep check 2026-12-28: composite (created_at,id) cursor.
+// A timestamp-only <= cursor repeats the same full page forever when
+// more than one page shares an instant, hiding every older row.
+function beforeCursor(query, before) {
+  if (!before) return query;
+  const ts = typeof before === "object" ? before.created_at : before;
+  const id = typeof before === "object" ? before.id : null;
+  if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      && /^[0-9T:.+Z-]+$/.test(ts || "")) {
+    return query.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${id})`);
+  }
+  return query.lte("created_at", ts);
+}
+
 export async function fetchLedgerChecked(userId, { before } = {}) {
   if (!supabase || !userId) return { rows: [], failed: true };
   let query = supabase
@@ -123,7 +138,7 @@ export async function fetchLedgerChecked(userId, { before } = {}) {
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false });
-  if (before) query = query.lte("created_at", before);
+  query = beforeCursor(query, before);
   const { data, error } = await query.limit(200);
   if (error) {
     dbError(error, "fetch wallet ledger");

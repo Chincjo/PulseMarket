@@ -2,7 +2,7 @@
 // Richard's design, 2026-12-06: a new user picks one box —
 // 2 days free, 3 days free, or 1 week free but only after placing
 // AND PAYING FOR an order over ₦15,000 (shown converted into the
-// user's own currency) within 24 hours of the pick — the week
+// user's own currency) within 7 days of the pick — the week
 // starts when that order is paid for. The pick is one per user,
 // ever, and the choice is final.
 //
@@ -52,9 +52,22 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
     setError("");
     setSavingId(box.id);
     let saved;
-    try { saved = await saveGraceChoice(user?.id, box.id); }
-    catch { saved = { error: "Could not save your pick — check your connection and try again." }; }
-    finally { setSavingId(null); savingRef.current = false; }
+    const savePromise = saveGraceChoice(user?.id, box.id);
+    try {
+      saved = await Promise.race([savePromise, new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out")), 15000))]);
+    } catch (err) {
+      if (err?.message === "Timed out") {
+        // One pick ever: keep the guard until the save settles so a
+        // second box cannot race a pick that may already have landed.
+        setError("This is taking longer than usual — your pick may still save. Wait a moment before tapping again.");
+        savePromise.then((late) => {
+          if (late?.row) setPicked(GRACE_BOXES.find((b) => b.id === late.row.box) || box);
+        }).catch(() => {}).finally(() => { setSavingId(null); savingRef.current = false; });
+        return;
+      }
+      saved = { error: "Could not save your pick — check your connection and try again." };
+    }
+    setSavingId(null); savingRef.current = false;
     if (saved.error || !saved.row) {
       setError(saved.error || "Could not save your pick — check your connection and try again.");
       return;
@@ -80,7 +93,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
             <h2 className="text-lg font-bold">You picked {picked.title}.</h2>
             <p className="mt-2 text-sm text-neutral-500">
               {picked.id === "week"
-                ? `You have 24 hours to place and pay for an order of ${thresholdLabel} or more — your 7 free days start when the team confirms that order's money is held. That order pays the normal fee.`
+                ? `You have 7 days to place an order of ${thresholdLabel} or more and get its money confirmed held — your 7 free days start then. That order pays the normal fee.`
                 : `Your ${picked.days} free days start now — no service fee until they end — held orders cost the item price plus shipping only.`}
             </p>
             <button
@@ -116,7 +129,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
                   <p className="text-base font-bold">{box.title}</p>
                   <p className="mt-1 text-sm text-neutral-500">
                     {box.id === "week"
-                      ? `Place and pay for an order of ${thresholdLabel} or more within 24 hours of picking this box — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.`
+                      ? `Place an order of ${thresholdLabel} or more and get its money confirmed held within 7 days of picking this box — your 7 fee-free days start then. That order pays the normal fee.`
                       : box.blurb}
                   </p>
                   {savingId === box.id && (

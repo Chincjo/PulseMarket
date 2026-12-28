@@ -349,7 +349,13 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
       // until the upload settles in the background (no duplicate),
       // then refresh so a late success appears.
       setError(err?.message || "Could not save this video.");
-      work.then(() => onUploaded({ silent: true }), () => {})
+      work.then((row) => {
+          // Morning 2026-12-28: late success clears the timeout
+          // error and the clip, so it cannot be saved twice.
+          setError(""); resetClip();
+          setNotice(row.verified ? "Saved — verified ✓" : `Saved, but not verified — ${row.verified_reason || "it did not pass the rule."}`);
+          onUploaded({ silent: true });
+        }, () => {})
         .finally(() => { busyRef.current = false; setBusy(false); });
       return;
     }
@@ -393,7 +399,11 @@ function UploadBox({ order, defaultKind, onUploaded, isBuyer }) {
       // until the upload settles in the background (no duplicate),
       // then refresh so a late success appears.
       setError(err?.message || "Could not save this photo.");
-      work.then(() => onUploaded({ silent: true }), () => {})
+      work.then((row) => {
+          setError("");
+          setNotice(row.verified ? "Saved — verified ✓" : "Saved.");
+          onUploaded({ silent: true });
+        }, () => {})
         .finally(() => { busyRef.current = false; setBusy(false); });
       return;
     }
@@ -589,8 +599,8 @@ export default function EvidenceLocker() {
       setEvidence(myEvidence.rows || []);
       setHasMoreEvidence(myEvidence.rows?.hasMore === true);
       if ((myEvidence.rows || []).length > 0) {
-        lastEvidenceCursorRef.current =
-          myEvidence.rows[myEvidence.rows.length - 1].created_at;
+        const lastRow = myEvidence.rows[myEvidence.rows.length - 1];
+        lastEvidenceCursorRef.current = { created_at: lastRow.created_at, id: lastRow.id };
       }
       // Item titles, in ONE query — the old code fetched one listing
       // per order (N+1), which made the locker crawl with many orders.
@@ -638,7 +648,7 @@ export default function EvidenceLocker() {
         // Night deep check 2026-12-01: same checked read as load()
         // above — the unchecked version returned [] on error, so a
         // failed page silently stopped paging with no error.
-        const { rows, failed } = await fetchMyOrdersChecked(user.id, { before: last.created_at });
+        const { rows, failed } = await fetchMyOrdersChecked(user.id, { before: { created_at: last.created_at, id: last.id } });
         if (failed) throw new Error("Could not load more orders. Try again.");
         // Night deep check 2026-11-29: dedupe by id, like the
         // evidence page below — the `lte` cursor returns the
@@ -663,11 +673,11 @@ export default function EvidenceLocker() {
       // is no visible row to page from, but the cursor still
       // points at the oldest row that ever landed.
       if (hasMoreEvidence && lastEvidenceCursorRef.current) {
-        const lastEvidence = { created_at: lastEvidenceCursorRef.current };
+        const lastEvidence = typeof lastEvidenceCursorRef.current === "object" ? lastEvidenceCursorRef.current : { created_at: lastEvidenceCursorRef.current };
         // Night deep check 2026-12-01: same checked read as load()
         // above — the unchecked version returned [] on error, so a
         // failed page silently stopped paging with no error.
-        const { rows, failed } = await fetchMyEvidenceChecked(user.id, { before: lastEvidence.created_at });
+        const { rows, failed } = await fetchMyEvidenceChecked(user.id, { before: lastEvidence });
         if (failed) throw new Error("Could not load more orders. Try again.");
         // Dedupe by id: two rows stamped in the same millisecond can
         // straddle the page boundary and come back twice.
@@ -676,7 +686,7 @@ export default function EvidenceLocker() {
           return [...prev, ...(rows || []).filter((r) => !seen.has(r.id))];
         });
         if ((rows || []).length > 0) {
-          lastEvidenceCursorRef.current = rows[rows.length - 1].created_at;
+          lastEvidenceCursorRef.current = { created_at: rows[rows.length - 1].created_at, id: rows[rows.length - 1].id };
         }
         setHasMoreEvidence(rows?.hasMore === true);
       }

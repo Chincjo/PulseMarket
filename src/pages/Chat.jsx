@@ -5,6 +5,7 @@ import { useAuth } from "../lib/auth";
 import { fetchConversationsChecked, fetchParticipantsVerified } from "../lib/chat";
 import { agreedPriceLive, displaySellerLabel } from "../lib/listings";
 import { formatMoney } from "../lib/fees";
+import { withTimeout } from "../lib/email";
 
 // Design 3 (Richard, 2026-12-13): WhatsApp-style stamp —
 // time today, "Yesterday", then the date.
@@ -65,6 +66,7 @@ export default function Chat({ verification }) {
   // many pages so a user who tapped "Load more" does not lose the
   // older chats on the next refresh.
   const pagesLoaded = useRef(1);
+  const loadingMoreRef = useRef(false);
 
   // Fetch `count` pages in order, using each page's last row as the
   // cursor for the next. Stops early when a page is short or its last
@@ -87,7 +89,8 @@ export default function Chat({ verification }) {
       rows = rows.concat((page.rows || []).filter((c) => !seen.has(c.id)));
       more = page.hasMore === true;
       if (!more || page.rows.length === 0) break;
-      before = page.rows[page.rows.length - 1]?.last_message_at || null;
+      const last = page.rows[page.rows.length - 1];
+      before = last?.last_message_at ? { last_message_at: last.last_message_at, id: last.id } : null;
       if (!before) {
         more = false;
         break;
@@ -98,18 +101,22 @@ export default function Chat({ verification }) {
 
   // Next page of chats, from the last row's last_message_at.
   async function loadMore() {
-    if (!user || loadingMore || !hasMore || conversations.length === 0) return;
-    const before = conversations[conversations.length - 1]?.last_message_at;
+    if (!user || loadingMore || loadingMoreRef.current || !hasMore || conversations.length === 0) return;
+    const last = conversations[conversations.length - 1];
+    const before = last?.last_message_at ? { last_message_at: last.last_message_at, id: last.id } : null;
     if (!before) {
       setHasMore(false);
       return;
     }
+    loadingMoreRef.current = true;
+    const gen = loadGenRef.current;
     setLoadingMore(true);
     try {
-      const page = await fetchConversationsChecked(user.id, { before });
+      const page = await withTimeout(fetchConversationsChecked(user.id, { before }));
       // Night deep check 2026-12-01: a failed page keeps the list
       // and the Load more button — the plain fetch returned [] on
       // error, so pagination silently ended.
+      if (gen !== loadGenRef.current) return;
       if (page.failed) {
         setRefreshError("Could not load older chats — check your connection. Your chats are still here.");
         return;
@@ -122,7 +129,11 @@ export default function Chat({ verification }) {
       });
       setHasMore(page.hasMore === true);
       pagesLoaded.current += 1;
+    } catch {
+      if (gen === loadGenRef.current)
+        setRefreshError("Could not load older chats — check your connection. Your chats are still here.");
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   }
@@ -195,8 +206,8 @@ export default function Chat({ verification }) {
         )];
         if (sellerIds.length > 0) {
           try {
-            const verified = await fetchParticipantsVerified(sellerIds);
-            if (!cancelled) {
+            const verified = await withTimeout(fetchParticipantsVerified(sellerIds));
+            if (!cancelled && gen === loadGenRef.current) {
               const bad = {};
               for (const id of sellerIds) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
@@ -218,8 +229,8 @@ export default function Chat({ verification }) {
         )];
         if (buyerIds.length > 0) {
           try {
-            const verified = await fetchParticipantsVerified(buyerIds);
-            if (!cancelled) {
+            const verified = await withTimeout(fetchParticipantsVerified(buyerIds));
+            if (!cancelled && gen === loadGenRef.current) {
               const bad = {};
               for (const id of buyerIds) {
                 if (id in verified && verified[id] !== true) bad[id] = true;
@@ -416,7 +427,7 @@ export default function Chat({ verification }) {
                               dealLive ? c.agreed_price : c.listing_price,
                               c.listing_currency || "NGN"
                             )}
-                            {dealLive ? " (agreed price)" : ""}
+                            {dealLive ? " (agreed price)" : " (price when chat started)"}
                             {isBuyer ? "" : " · You are the seller"}
                           </span>
                           {lapsed ? (

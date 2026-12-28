@@ -18,9 +18,9 @@ export async function saveSignupProfile(p) {
       p_age: p.age, p_level: p.level, p_university_id: p.universityId, p_department: p.department,
     }));
     if (!error) { try { await withTimeout(supabase.auth.updateUser({ data: { signup_profile: null } })); } catch { /* stored server-side already */ } return true; }
-    if (/already in use/i.test(error.message || "")) throw new Error(error.message);
+    if (/already in use|Check your student details/i.test(error.message || "")) throw new Error(error.message);
     return false;
-  } catch (e) { if (/already in use/i.test(e?.message || "")) throw e; return false; }
+  } catch (e) { if (/already in use|Check your student details/i.test(e?.message || "")) throw e; return false; }
 }
 
 // { status: 'pending'|'available'|'redeemed'|'none'|'not-on' }

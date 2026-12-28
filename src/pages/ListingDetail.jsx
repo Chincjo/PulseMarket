@@ -100,6 +100,10 @@ export default function ListingDetail() {
   // Milestone 25: the buyer's country, for cross-country visibility.
   const [buyerCountry, setBuyerCountry] = useState("");
   const [statusBusy, setStatusBusy] = useState(false);
+  // Morning 2026-12-28: one shared owner-action lock — delete could
+  // race duplicate/boost/edit through separate busy refs.
+  const ownerRef = useRef(false);
+  const [ownerBusy, setOwnerBusy] = useState(false);
   const [sellerRating, setSellerRating] = useState(null);
   // Night deep check 2026-11-29: the "Verified seller" badge used
   // to be hardcoded text — a seller whose verification later lapsed
@@ -357,12 +361,12 @@ export default function ListingDetail() {
 
   const lifeRef = useRef(false);
   async function doLife(kind) {
-    if (lifeBusy || lifeRef.current) return;
+    if (lifeBusy || lifeRef.current || ownerRef.current) return;
     if (kind === "welcome-boost" && !window.confirm("Use your FREE welcome boost on this listing? It runs 7 days and cannot be undone.")) return;
     if (kind === "plan-boost" && !window.confirm("Use one included plan boost on this listing for 7 days?")) return;
     if (kind !== "renew" && listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
         && !window.confirm(`This listing expires in ${Math.max(0, listingDaysLeft(listing))} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
-    lifeRef.current = true;
+    lifeRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setLifeBusy(true); setError("");
     try {
       if (kind === "renew") {
@@ -381,7 +385,7 @@ export default function ListingDetail() {
       }
     } catch (err) {
       setError(err?.message || "Could not do that. Try again.");
-    } finally { setLifeBusy(false); lifeRef.current = false; }
+    } finally { setLifeBusy(false); lifeRef.current = false; ownerRef.current = false; setOwnerBusy(false); }
   }
 
   async function doBoost(amount) {
@@ -390,11 +394,11 @@ export default function ListingDetail() {
     // only disables after re-render.
     // Night deep check 2026-11-30: the state-only guard above was
     // replaced with a synchronous ref — same one-tick hole as chat.
-    if (boostRef.current) return;
+    if (boostRef.current || ownerRef.current) return;
     if (listingDaysLeft(listing) !== null && listingDaysLeft(listing) < 7
         && !window.confirm(`This listing expires in ${Math.max(0, listingDaysLeft(listing))} day(s), before a 7-day boost ends. Renew it first (free) so no boost days are wasted. Boost anyway?`)) return;
     if (!window.confirm(`Request a ₦${amount} boost for 7 days? You pay into the PulseMarket account and the team confirms it arrived before the boost starts.`)) return;
-    boostRef.current = true;
+    boostRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setBoosting(true);
     setError("");
     try {
@@ -423,7 +427,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not boost this listing. Try again.");
     } finally {
-      boostRef.current = false;
+      boostRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setBoosting(false);
     }
   }
@@ -433,8 +437,8 @@ export default function ListingDetail() {
     // Morning deep check 2026-12-01 (M3): the state-only
     // statusBusy flag let two taps in the same tick both pass —
     // the synchronous statusRef below is the real guard.
-    if (statusBusy || statusRef.current) return;
-    statusRef.current = true;
+    if (statusBusy || statusRef.current || ownerRef.current) return;
+    statusRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setStatusBusy(true);
     setError("");
     try {
@@ -460,7 +464,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
-      statusRef.current = false;
+      statusRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setStatusBusy(false);
     }
   }
@@ -470,8 +474,8 @@ export default function ListingDetail() {
     // used to flip it live mid-order (see reactivateListing).
     // Morning deep check 2026-12-01 (M3): synchronous ref guard,
     // same one-tick hole as setStatus above.
-    if (statusBusy || statusRef.current) return;
-    statusRef.current = true;
+    if (statusBusy || statusRef.current || ownerRef.current) return;
+    statusRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setStatusBusy(true);
     setError("");
     try {
@@ -481,7 +485,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not update the listing. Try again.");
     } finally {
-      statusRef.current = false;
+      statusRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setStatusBusy(false);
     }
   }
@@ -501,8 +505,8 @@ export default function ListingDetail() {
     // twice, and the second call's error replaced the navigation.
     // Morning deep check 2026-12-01 (M3): synchronous ref guard,
     // same one-tick hole as setStatus above.
-    if (statusBusy || statusRef.current) return;
-    statusRef.current = true;
+    if (statusBusy || statusRef.current || ownerRef.current) return;
+    statusRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setStatusBusy(true);
     try {
       await deleteListing(id);
@@ -513,7 +517,7 @@ export default function ListingDetail() {
       setConfirmDelete(false);
       setError(err?.message || "Could not delete the listing. Try again.");
     } finally {
-      statusRef.current = false;
+      statusRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setStatusBusy(false);
     }
   }
@@ -522,9 +526,9 @@ export default function ListingDetail() {
     // Morning deep check 2026-12-01 (M3): the state-only
     // duplicating flag let two taps in the same tick create two
     // copies — the synchronous duplicateRef is the real guard.
-    if (duplicating || duplicateRef.current) return;
+    if (duplicating || duplicateRef.current || ownerRef.current) return;
     if (!window.confirm("Duplicate this listing only if you have another one of this item — two live copies of one item can sell twice. Continue?")) return;
-    duplicateRef.current = true;
+    duplicateRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setDuplicating(true);
     setError("");
     try {
@@ -533,7 +537,7 @@ export default function ListingDetail() {
     } catch (err) {
       setError(err?.message || "Could not duplicate the listing. Try again.");
     } finally {
-      duplicateRef.current = false;
+      duplicateRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setDuplicating(false);
     }
   }
@@ -856,6 +860,9 @@ export default function ListingDetail() {
               listing={listing}
               onCancel={() => setEditing(false)}
               onSave={async (patch) => {
+                if (ownerRef.current) throw new Error("Another listing action is still running — wait a moment.");
+                ownerRef.current = true; setOwnerBusy(true);
+                try {
                 const oldPrice = listing.price;
                 const updated = await updateListing(id, patch);
                 setListing(updated);
@@ -868,11 +875,12 @@ export default function ListingDetail() {
                 setPhoto(0);
                 setEditing(false);
                 setNotice("Your listing was updated.");
+                } finally { ownerRef.current = false; setOwnerBusy(false); }
               }}
             />
           ) : (
             <div className="flex flex-wrap gap-2">
-              <GhostButton
+              <GhostButton disabled={ownerBusy}
                 onClick={() => {
                   // Night deep check 2026-12-07: opening Edit
                   // disarms the delete confirm — the armed "Tap
@@ -887,7 +895,7 @@ export default function ListingDetail() {
               >
                 Edit
               </GhostButton>
-              <GhostButton onClick={doDuplicate} disabled={duplicating}>
+              <GhostButton onClick={doDuplicate} disabled={duplicating || ownerBusy}>
                 {duplicating ? "Duplicating…" : "Duplicate"}
               </GhostButton>
               {/* Night deep check 2026-12-02: "Mark sold" on an
@@ -897,11 +905,11 @@ export default function ListingDetail() {
                   failed. Reserved→sold IS trigger-allowed, so the
                   button lives on reserved listings instead. */}
               {listing.status === "active" ? (
-                <GhostButton disabled={statusBusy} onClick={() => setStatus("reserved")}>Mark reserved</GhostButton>
+                <GhostButton disabled={statusBusy || ownerBusy} onClick={() => setStatus("reserved")}>Mark reserved</GhostButton>
               ) : listing.status === "reserved" ? (
                 <>
-                  <GhostButton disabled={statusBusy} onClick={() => setStatus("sold")}>Mark sold</GhostButton>
-                  <GhostButton disabled={statusBusy} onClick={doReactivate}>Back to active</GhostButton>
+                  <GhostButton disabled={statusBusy || ownerBusy} onClick={() => setStatus("sold")}>Mark sold</GhostButton>
+                  <GhostButton disabled={statusBusy || ownerBusy} onClick={doReactivate}>Back to active</GhostButton>
                 </>
               ) : listing.status === "sold" ? null : (
                 // Morning deep check 2026-12-04: "sold" is terminal
@@ -909,9 +917,9 @@ export default function ListingDetail() {
                 // sold listing) — no "Back to active" on sold
                 // listings; the tap used to fail with a raw error.
                 // reactivateListing also refuses sold plainly.
-                <GhostButton disabled={statusBusy} onClick={doReactivate}>Back to active</GhostButton>
+                <GhostButton disabled={statusBusy || ownerBusy} onClick={doReactivate}>Back to active</GhostButton>
               )}
-              <GhostButton disabled={statusBusy} onClick={doDelete}>
+              <GhostButton disabled={statusBusy || ownerBusy} onClick={doDelete}>
                 {confirmDelete ? "Tap again to confirm delete" : "Delete"}
               </GhostButton>
             </div>
@@ -936,7 +944,7 @@ export default function ListingDetail() {
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {(isListingExpired(listing) || (listingDaysLeft(listing) !== null && listingDaysLeft(listing) <= 7)) ? (
-                <PrimaryButton onClick={() => doLife("renew")} disabled={lifeBusy}>
+                <PrimaryButton onClick={() => doLife("renew")} disabled={lifeBusy || ownerBusy}>
                   {lifeBusy ? "Renewing…" : "Renew free · 30 days"}
                 </PrimaryButton>
               ) : null}
@@ -970,7 +978,7 @@ export default function ListingDetail() {
                   <button
                     key={t.amount}
                     onClick={() => doBoost(t.amount)}
-                    disabled={boosting}
+                    disabled={boosting || ownerBusy}
                     className="flex w-full items-center justify-between rounded-xl border border-brown bg-brown-soft px-4 py-3 font-semibold text-brown-dark disabled:opacity-50"
                   >
                     <span>{t.label}</span>
@@ -998,17 +1006,17 @@ export default function ListingDetail() {
             ) : (
               <div className="mt-3 flex flex-wrap gap-2">
                 {welcomeBoost === "available" ? (
-                  <PrimaryButton onClick={() => doLife("welcome-boost")} disabled={lifeBusy}>
+                  <PrimaryButton onClick={() => doLife("welcome-boost")} disabled={lifeBusy || ownerBusy}>
                     Use free welcome boost · 7 days
                   </PrimaryButton>
                 ) : boostReadFailed ? (
                   <PrimaryButton disabled>Boost check failed — reload</PrimaryButton>
                 ) : planBoostsLeft(myPlan) > 0 ? (
-                  <PrimaryButton onClick={() => doLife("plan-boost")} disabled={lifeBusy}>
+                  <PrimaryButton onClick={() => doLife("plan-boost")} disabled={lifeBusy || ownerBusy}>
                     Use plan boost · {planBoostsLeft(myPlan)} left
                   </PrimaryButton>
                 ) : (
-                  <PrimaryButton onClick={() => setShowBoost(true)}>
+                  <PrimaryButton onClick={() => setShowBoost(true)} disabled={ownerBusy}>
                     Boost ₦500 · 7 days
                   </PrimaryButton>
                 )}

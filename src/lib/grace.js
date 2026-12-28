@@ -88,7 +88,7 @@ export const GRACE_BOXES = [
     id: "week",
     days: 7,
     title: "1 week free",
-    blurb: "Place and pay for an order over the amount below within 24 hours — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.",
+    blurb: "Place an order over the amount below and get its money confirmed held within 7 days — your 7 fee-free days start when the team confirms that order's money is held. That order pays the normal fee.",
     minOrderNgn: 15000,
   },
 ];
@@ -137,10 +137,10 @@ export function clearGraceCache() {
   refreshGen++; // 2026-12-15: a slow refresh must not reinstall after sign-out
 }
 
-// The two 24-hour clocks, in milliseconds. Both are 24 hours;
+// Offer clock is 24 hours; week-box activation is 7 days (M80).
 // kept as two names so the code says which clock it means.
 export const GRACE_OFFER_MS = 24 * 60 * 60 * 1000;
-export const GRACE_WEEK_USE_MS = 24 * 60 * 60 * 1000;
+export const GRACE_WEEK_USE_MS = 7 * 24 * 60 * 60 * 1000; // M80 server window
 
 // --- Offer cache: the grace_offers row (when the picker first
 // appeared). The ball countdown reads this; the picker reads it
@@ -193,10 +193,10 @@ export function graceOfferRemainingMs(offerRow, nowMs = Date.now()) {
   return Math.max(0, end - nowMs);
 }
 
-// The week-box use clock: 24h from the pick (chosen_at). True
+// The week-box use clock: 7 days from the pick (chosen_at). True
 // while a week-box pick is still usable — no window yet and the
-// 24h have not passed. The server trigger is the authority (it
-// only activates a payment within 24h of the pick); this is the
+// 7 days have not passed. The server trigger is the authority (it
+// activates when money is held within 7 days of the pick); this is the
 // display-side mirror so the app can say the pick is dead.
 export function graceWeekDeadlineMs(row) {
   if (!row || row.box !== "week" || !row.chosen_at) return null;
