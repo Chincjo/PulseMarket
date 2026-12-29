@@ -57,6 +57,7 @@ export default function ListingDetail() {
   const [myPlan, setMyPlan] = useState(null);
   const [welcomeBoost, setWelcomeBoost] = useState("");
   const [boostReadFailed, setBoostReadFailed] = useState(false);
+  const [boostChecking, setBoostChecking] = useState(true); // night 2026-12-28
   const [lifeBusy, setLifeBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Night deep check 2026-12-07: the two-tap delete confirm used
@@ -344,18 +345,23 @@ export default function ListingDetail() {
     }
   }
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
-    if (!user || !listing || listing.seller_id !== user.id) return;
+    if (!user || !listing || listing.seller_id !== user.id) { setBoostChecking(false); return; }
+    setBoostChecking(true); let alive = true;
     // Mirror Dashboard (2026-12-24): free welcome boost first, then
     // plan, paid last; a failed read must not flip free into paid.
     Promise.all([
       fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
       fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
     ]).then(([plans, bonus]) => {
+      if (!alive) return;
+      setBoostChecking(false);
       setMyPlan(currentPlan(plans.rows));
       setWelcomeBoost(bonus.status || "");
       setBoostReadFailed(Boolean(plans.failed || bonus.failed));
-    }).catch(() => setBoostReadFailed(true));
+    }).catch(() => { if (alive) { setBoostChecking(false); setBoostReadFailed(true); } });
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, listing?.id]);
 
@@ -1005,7 +1011,9 @@ export default function ListingDetail() {
               </p>
             ) : (
               <div className="mt-3 flex flex-wrap gap-2">
-                {welcomeBoost === "available" ? (
+                {boostChecking ? (
+                  <PrimaryButton disabled>Checking boosts…</PrimaryButton>
+                ) : welcomeBoost === "available" ? (
                   <PrimaryButton onClick={() => doLife("welcome-boost")} disabled={lifeBusy || ownerBusy}>
                     Use free welcome boost · 7 days
                   </PrimaryButton>

@@ -291,8 +291,15 @@ function Shell() {
   // existed, push the local record up so it follows them to other phones.
   // The device copy is always the fallback, so the app never locks a
   // verified student out because of a server hiccup.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      // Night 2026-12-28: re-arm the gate on sign-out — same person
+      // signing back in skipped the server check on stale approval.
+      verifyUserRef.current = null; verifyDoneRef.current = false;
+      setVerifyCheckedFor(null); setVerification(null); setVerifying(false); setVerifyTimedOut(false);
+      return;
+    }
     let cancelled = false;
     // First server check for this signer shows the loading screen;
     // later re-checks are silent background guards (see the refs
@@ -336,6 +343,7 @@ function Shell() {
           // storage, same as the push-up path below; the signer
           // re-submits through Verify.
           const local = getVerification();
+          if (local && local.userId === user.id) setVerification(local); // night 2026-12-28
           if (!local || local.userId !== user.id) {
             // (2026-12-12 morning check) Also when there is NO
             // device copy: the in-memory record may be the

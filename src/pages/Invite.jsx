@@ -71,7 +71,7 @@ export default function Invite() {
       // timer (it never entered the try), so guard here instead of
       // showing a load error to a signed-out visit.
       if (alive && user) {
-        setError("Could not load your invite code. Check your connection and try again.");
+        setError((prev) => prev || "Could not load your invite code. Check your connection and try again.");
         setLoading(false);
       }
     }, 15000);
@@ -86,7 +86,7 @@ export default function Invite() {
     return <p className="py-10 text-center text-sm text-neutral-500">Loading your invite code…</p>;
   }
 
-  if (error) {
+  if (error && !code) { // night 2026-12-28: loaded code stays visible
     return (
       <EmptyState
         title="Could not load your invite code"

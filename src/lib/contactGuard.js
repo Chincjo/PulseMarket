@@ -240,5 +240,18 @@ export function hasContactDetails(text) {
   // and name-before-platform for discord/imo/opay.
   if (/\btransfer\s+\d[\d\s-]{7,}\d\b/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+(discord|imo|opay)\b(?!\s+(server|state|app|hoodie|shirt|dress|bag|cap|top|skirt|sneakers|themed|style)\b)/i.test(honest)) return true;
+  // Night 2026-12-28 bypasses: more banks, dotted platforms,
+  // payment handles, direct-pay / dm-for-number lures.
+  const banks = "(wema|fidelity|stanbic( ibtc)?|union bank|sterling|ecobank|polaris|providus|jaiz|keystone|heritage|unity bank|suntrust|titan|globus|premium trust|optimus|parallex|signature|lotus)";
+  if (new RegExp("\\b" + banks + "\\b[^.]{0,20}\\d[\\d\\s-]{7,}\\d").test(honest)) return true;
+  if (new RegExp("\\d[\\d\\s-]{8,}\\d\\s+" + banks + "\\b").test(honest)) return true;
+  if (new RegExp("\\b(transfer|pay|send) to my " + banks + "\\b").test(honest)) return true;
+  const dotted = honest.replace(/\b(?:[a-z]\.){2,}[a-z]\b/g, (m) => m.replace(/\./g, ""))
+    .replace(/\b(tik|insta|whats|face|tele|snap)\.(tok|gram|app|book)\b/g, "$1$2");
+  if (/\b(tiktok|instagram|insta|whatsapp|facebook|telegram|snapchat)\s+@?[\w.]{3,}/i.test(dotted)
+      && !/\b(tiktok|instagram|insta|whatsapp|facebook|telegram|snapchat)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|themed|style|top|skirt|sneakers|ring|light|phone|case|cover)\b/i.test(dotted)) return true;
+  if (/\b(cash ?app|paypal|venmo|zelle|wise|revolut|payoneer|skrill|neteller)\s*(is\s+|[:@-]\s*)?@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|tutorial|guide|choice|decision|buy|move|one|words|man|woman)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bpay me direct(ly)?\b/i.test(honest)) return true;
+  if (/\b(dm|message|chat) (me )?for (my )?(number|phone|contact|whatsapp|details)\b/i.test(honest)) return true;
   return false;
 }

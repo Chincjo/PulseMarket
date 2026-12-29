@@ -92,15 +92,18 @@ export default function Dashboard() {
   // reload() is called from handlers as well as the effect, so it
   // guards against setting state after unmount itself.
   const mounted = useRef(true);
+  const reloadGenRef = useRef(0); // night 2026-12-28
 
   async function reload() {
     // A signed-out visitor used to stare at "Loading your orders…"
     // for ever: the early return left `loading` true, and the effect
     // never re-ran once auth had settled on no user.
     if (!user) {
-      if (mounted.current) setLoading(false);
+      reloadGenRef.current++;
+      if (mounted.current) { setListings([]); setOrders([]); setMyPlan(null); setWelcomeBoost(""); setSaveCounts({}); setLoading(false); }
       return;
     }
+    const gen = ++reloadGenRef.current;
     // Morning deep check 2026-12-04: ~15s ceiling (ChatThread's
     // pattern) — a hung fetch used to sit on "Loading your orders…"
     // for ever with no retry. The timer frees loading and shows the
@@ -134,14 +137,14 @@ export default function Dashboard() {
           { rows: [], failed: true }, { status: "", failed: true },
         ]), 15000)),
       ]);
-      if (mounted.current) {
+      if (mounted.current && gen === reloadGenRef.current) {
         setMyPlan(currentPlan(plansRes.rows));
         setWelcomeBoost(bonusRes.status || "");
         // 2026-12-19: failed plan/bonus read must not flip a free
         // boost into a paid one.
         setBoostReadFailed(Boolean(plansRes.failed || bonusRes.failed));
       }
-      if (mounted.current) {
+      if (mounted.current && gen === reloadGenRef.current) {
         if (listingsRes.failed || ordersRes.failed) {
           setLoadError("Could not load your listings and orders. Check your connection and try again.");
         } else {
@@ -149,7 +152,7 @@ export default function Dashboard() {
         }
         if (!listingsRes.failed) {
           setListings(listingsRes.rows);
-          fetchSaveCounts(listingsRes.rows.map((l) => l.id)).then(setSaveCounts);
+          fetchSaveCounts(listingsRes.rows.map((l) => l.id)).then((c) => { if (gen === reloadGenRef.current) setSaveCounts(c); }).catch(() => {});
           setHasMoreListings(listingsRes.rows.hasMore === true);
         }
         if (!ordersRes.failed) {

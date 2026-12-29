@@ -299,7 +299,10 @@ export default function Tracking() {
     }
   }, [orderId, user]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
+    // Night 2026-12-28: never show previous order under new URL.
+    setOrder((prev) => (prev && prev.id !== orderId ? null : prev));
     armLoadTimer();
     load();
     return () => {

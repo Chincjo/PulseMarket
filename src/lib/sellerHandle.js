@@ -46,7 +46,11 @@ export function validateSellerHandle(value) {
       // words like @teamworkshop / @helpfulshop / @modestshop.
       || /^(team|staff|owner|system|help|payment|payments|refund|mod)(pm|rio|richard|only|me|ng|official|team|support|desk|center|centre)$/.test(noTrail)
       || /^pm(team|staff|owner|system|help|payment|payments|refund|mod|rio|richard)$/.test(noTrail)
-      || /^(rio|richard)(pm|team|staff|owner|official|support)$/.test(noTrail);
+      || /^(rio|richard)(pm|team|staff|owner|official|support)$/.test(noTrail)
+      // Night 2026-12-28: @pmteamng/@pulse_ng/@teamshop/@rioshop/@paymentshop
+      || /^pm(team|staff|owner|support|official|help)(ng|s)?$/.test(noTrail)
+      || /^(pulse|pm)(ng|team|staff|owner|support|official|help|shop|store)$/.test(noTrail)
+      || /^(team|staff|rio|payment|payments|escrow|wallet|refund|support|official)(shop|store|ng)$/.test(noTrail);
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))

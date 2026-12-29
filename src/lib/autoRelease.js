@@ -151,8 +151,9 @@ export async function runAutoReleaseCheck(user) {
       });
       orders = orders.concat(fresh);
       if (rows?.hasMore !== true || rows.length === 0 || fresh.length === 0) break;
-      before = rows[rows.length - 1]?.created_at || null;
-      if (!before) break;
+      const lastRow = rows[rows.length - 1];
+      before = lastRow ? { created_at: lastRow.created_at, id: lastRow.id } : null; // night 2026-12-28 composite cursor
+      if (!before?.created_at) break;
     }
   } catch (err) {
     console.error("[PulseMarket] auto-release check:", err?.message || err);
@@ -283,8 +284,9 @@ export async function runReservationExpirySweep(user) {
       });
       orders = orders.concat(fresh);
       if (rows?.hasMore !== true || rows.length === 0 || fresh.length === 0) break;
-      before = rows[rows.length - 1]?.created_at || null;
-      if (!before) break;
+      const lastRow = rows[rows.length - 1];
+      before = lastRow ? { created_at: lastRow.created_at, id: lastRow.id } : null; // night 2026-12-28 composite cursor
+      if (!before?.created_at) break;
     }
   } catch (err) {
     console.error("[PulseMarket] reservation expiry sweep:", err?.message || err);

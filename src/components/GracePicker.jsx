@@ -61,8 +61,10 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
         // second box cannot race a pick that may already have landed.
         setError("This is taking longer than usual — your pick may still save. Wait a moment before tapping again.");
         savePromise.then((late) => {
-          if (late?.row) setPicked(GRACE_BOXES.find((b) => b.id === late.row.box) || box);
-        }).catch(() => {}).finally(() => { setSavingId(null); savingRef.current = false; });
+          if (late?.row) { setError(""); setPicked(GRACE_BOXES.find((b) => b.id === late.row.box) || box); }
+          else setError("Your pick did not save — check your connection and try again.");
+        }).catch(() => setError("Your pick did not save — check your connection and try again."))
+          .finally(() => { setSavingId(null); savingRef.current = false; });
         return;
       }
       saved = { error: "Could not save your pick — check your connection and try again." };
@@ -107,8 +109,7 @@ export default function GracePicker({ user, verification, onDone, onClose }) {
           <>
             <button
               type="button"
-              disabled={savingId !== null}
-              onClick={onClose}
+              onClick={onClose} // night 2026-12-28: timeout must not trap modal
               aria-label="Close — your offer keeps counting down"
               className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-lg leading-none text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
             >
