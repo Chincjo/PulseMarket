@@ -238,7 +238,7 @@ export default function Notifications() {
     // starts with "/" — and react-router would follow it out of
     // the app as a protocol-relative URL. Refuse those too.
     const link = String(item.link || "");
-    if (link.startsWith("/") && !link.startsWith("//") && !link.startsWith("/\\")) navigate(item.link);
+    const clean = link.replace(/[\t\n\r]/g, ""); if (clean.startsWith("/") && !clean.startsWith("//") && !clean.startsWith("/\\")) navigate(clean); // 2026-12-29: tab/newline protocol-relative
   }
 
   async function onMarkAllRead() {

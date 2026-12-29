@@ -1064,18 +1064,21 @@ function AdminPanel() {
       setError("Another team action is still running — wait a moment, then try again.");
       return;
     }
-    let current;
-    try { current = await withTimeout(fetchVerificationFlagged(selectedOrder.seller_id)); }
-    catch { setError("Could not check the seller's account state — try again before pausing or unpausing."); return; }
-    setSellerFlagged(current);
-    if (current === flag) { setNotice(flag ? "This seller is already paused." : "This seller is already active."); return; }
-    if (!window.confirm(flag
-      ? `Pause seller ${selectedOrder.seller_id}? They cannot sell or list until the matter is settled.`
-      : `Unpause seller ${selectedOrder.seller_id}? They can sell and list again.`)) return;
-    setError("");
-    setNotice("");
+    // Morning deep check 2026-12-29: take the guard BEFORE the
+    // first await — double-tap ran two flag actions and the first
+    // finally cleared the second's lock.
     actionRef.current = `flag-${selectedOrder.seller_id}`;
     setBusyAction(`flag-${selectedOrder.seller_id}`);
+    let current;
+    try { current = await withTimeout(fetchVerificationFlagged(selectedOrder.seller_id)); }
+    catch { actionRef.current = ""; setBusyAction(""); setError("Could not check the seller's account state — try again before pausing or unpausing."); return; }
+    setSellerFlagged(current);
+    if (current === flag) { actionRef.current = ""; setBusyAction(""); setNotice(flag ? "This seller is already paused." : "This seller is already active."); return; }
+    if (!window.confirm(flag
+      ? `Pause seller ${selectedOrder.seller_id}? They cannot sell or list until the matter is settled.`
+      : `Unpause seller ${selectedOrder.seller_id}? They can sell and list again.`)) { actionRef.current = ""; setBusyAction(""); return; }
+    setError("");
+    setNotice("");
     try {
       await withTimeout(setVerificationFlagged(selectedOrder.seller_id, flag, flagReason));
       setSellerFlagged(flag);

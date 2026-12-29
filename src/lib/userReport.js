@@ -7,7 +7,8 @@ const NOT_ON = "Export user report is not switched on yet — milestone-61 has n
 
 async function rpc(name, args) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.rpc(name, args);
+  const { data, error } = await Promise.race([supabase.rpc(name, args),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("Network is slow — please try again.")), 15000))]); // 2026-12-29: hung RPC spun forever
   if (error) {
     if (/function|does not exist|schema cache/i.test(error.message || "")) throw new Error(NOT_ON);
     throw new Error(error.message || "Export failed.");

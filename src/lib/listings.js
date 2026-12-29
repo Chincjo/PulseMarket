@@ -2140,6 +2140,19 @@ export async function duplicateListing(listing) {
     if (error) throw new Error("Could not check this listing — try again before duplicating it.");
     if ((data || []).some((o) => !o.owner_received_at || !o.offerer_received_at))
       throw new Error("This item has an accepted swap — finish that swap before duplicating it.");
+    // Morning deep check 2026-12-29: a live agreed bargain or pending
+    // swap offers also mean one physical item is spoken for —
+    // duplicating made a second sellable copy (double-sell).
+    const { data: liveRow, error: liveErr } = await supabase.from("listings")
+      .select("agreed_price, agreed_expires_at").eq("id", listing.id).maybeSingle();
+    if (liveErr) throw new Error("Could not check this listing — try again before duplicating it.");
+    if (liveRow?.agreed_price && liveRow.agreed_expires_at && new Date(liveRow.agreed_expires_at).getTime() > Date.now())
+      throw new Error("This item has a live agreed bargain — finish that deal before duplicating it.");
+    const { data: pend, error: pendErr } = await supabase.from("swap_offers")
+      .select("id").eq("listing_id", listing.id).eq("status", "pending").limit(1);
+    if (pendErr) throw new Error("Could not check this listing — try again before duplicating it.");
+    if (pend?.length)
+      throw new Error("This item has pending swap offers — finish or decline them before duplicating it.");
   }
   const copy = {
     seller_id: listing.seller_id,

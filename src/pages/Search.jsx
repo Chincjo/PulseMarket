@@ -229,8 +229,8 @@ export default function Search({ verification }) {
             <option key={c.code} value={c.name}>{c.name}</option>
           ))}
         </select>
-        <input value={min} onChange={(e) => setMin(e.target.value)} placeholder="Min ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
-        <input value={max} onChange={(e) => setMax(e.target.value)} placeholder="Max ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
+        <input value={min} onChange={(e) => setMin(e.target.value.slice(0, 12))} placeholder="Min ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
+        <input value={max} onChange={(e) => setMax(e.target.value.slice(0, 12))} placeholder="Max ₦ (approx. for foreign listings)" type="number" min="0" max={MAX_PRICE_NAIRA} className={inputCls} />
         <select value={sort} onChange={(e) => setSort(e.target.value)} className={inputCls}>
           <option value="newest">Newest first</option>
           <option value="price-low">Price: low to high</option>

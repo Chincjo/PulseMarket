@@ -681,7 +681,8 @@ export default function ChatThread({ verification }) {
       return;
     }
     const pickedAt = new Date(`${date}T${time}:00`);
-    if (!Number.isNaN(pickedAt.getTime()) && pickedAt < now) {
+    if (Number.isNaN(pickedAt.getTime())) { setError("Pick a valid time for the meetup."); return; } // 2026-12-29
+    if (pickedAt < now) {
       setError("That time is in the past — pick a later time today or another day.");
       return;
     }

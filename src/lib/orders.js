@@ -1761,7 +1761,12 @@ export async function releaseOrder(orderId, user) {
       throw new Error("The release did not go through — the money is still held. Check with the PulseMarket team before trying again.");
     }
     try {
-      await updateListing(order.listing_id, { status: "sold" }, { system: true });
+      // Morning deep check 2026-12-29: a release retry on an old
+      // order used to re-mark a legitimately relisted (active)
+      // item sold. Only flip a listing still reserved for this deal.
+      const cur = await fetchListing(order.listing_id).catch(() => null);
+      if (!cur || cur.status === "reserved")
+        await updateListing(order.listing_id, { status: "sold" }, { system: true });
     } catch (err) {
       console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
     }
@@ -3218,6 +3223,16 @@ export async function cancelOrder(orderId, user, opts = {}) {
     }
     const held = (data || []).reduce((sum, r) => sum + (r.amount || 0), 0);
     if (held !== 0) {
+      // Morning deep check 2026-12-29: confirmReceipt can flip
+      // paid->held between the status re-read above and this
+      // reversal. Reversing a HELD order here writes a lone
+      // refund/held leg, then held->cancelled is DB-refused and
+      // the money strands. Re-check right before writing.
+      const { data: nowRow, error: nowErr } = await supabase
+        .from("orders").select("status").eq("id", order.id).maybeSingle();
+      if (nowErr) throw new Error("Could not check this order — try again.");
+      if (nowRow && !["reserved", "paid", "cancelled"].includes(nowRow.status))
+        throw new Error(`This order is now ${nowRow.status} — it can no longer be cancelled here.`);
       // If a reversal was already written (the first cancel moved the
       // money back but the status update never landed), do not write
       // it again — the one-per-order refund index would refuse it and

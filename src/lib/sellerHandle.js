@@ -21,7 +21,7 @@ export function validateSellerHandle(value) {
     return "Use 3 to 24 letters, numbers or _ only. Example: @richardshop";
   // Night 2026-12-27: phone anywhere in the ID (@shop8031234567,
   // @call08031234567) publishes a WhatsApp contact in the public @ID.
-  if (/^[0-9_]+$/.test(handle) || /((0|234)[789][01][0-9]{8}|[789][01][0-9]{8})/.test(handle.replace(/_/g, "")))
+  if (/^[0-9_]+$/.test(handle) || /[0-9]{10,}/.test(handle.replace(/_/g, ""))) // 2026-12-29: foreign numbers too (@call14155551234)
     return "Seller ID cannot look like a phone number.";
   // 2026-12-27: leetspeak folds before the reserved test (@adm1n,
   // @0fficial, @supp0rt, @ver1fied, @r1chard); 1 reads as i and as
@@ -35,7 +35,7 @@ export function validateSellerHandle(value) {
       // Night 2026-12-27: concatenation (@adminshop, @escrowshop,
       // @helpdesk, @customerservice, @pulse, @pmteam) walked past
       // segment anchoring. High-risk roots match anywhere.
-      || /admin|escrow|wallet|security|moderator|administrator|helpdesk|helpcenter|customerservice|supportdesk/.test(squashed)
+      || /(^admin|admin$)/.test(squashed) || /escrow|wallet|security|moderator|administrator|helpdesk|helpcenter|customerservice|supportdesk/.test(squashed) // 2026-12-29: @badminton is a sport, not admin
       || /^(pulse|pmteam|marketpulse|securewallet)$/.test(noTrail)
       || /pulse(market|hub)|official|support|verified|trusted|topseller|whatsapp|telegram|instagram|tiktok|gmail|yahoo|outlook|hotmail/.test(squashed)
       || /^(theadmin|admin[0-9]+|theteam|thestaff|theowner)$/.test(squashed)
@@ -50,7 +50,11 @@ export function validateSellerHandle(value) {
       // Night 2026-12-28: @pmteamng/@pulse_ng/@teamshop/@rioshop/@paymentshop
       || /^pm(team|staff|owner|support|official|help)(ng|s)?$/.test(noTrail)
       || /^(pulse|pm)(ng|team|staff|owner|support|official|help|shop|store)$/.test(noTrail)
-      || /^(team|staff|rio|payment|payments|escrow|wallet|refund|support|official)(shop|store|ng)$/.test(noTrail);
+      || /^(team|staff|rio|payment|payments|escrow|wallet|refund|support|official)(shop|store|ng)$/.test(noTrail)
+      // Morning 2026-12-29: @helpmarket/@markethelp/@teammarket/
+      // @sellerteam/@therichard/@pmreal/@realpm walked past.
+      || /^(help|team|seller|support|official|real|the)?(market|pm)(help|team|support|official|real)?$/.test(noTrail) || /^(seller|help|support)(team|desk)$/.test(noTrail)
+      || /^(the)?(richard|rio)(real|official)?$/.test(noTrail) && noTrail !== "richardshop";
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))

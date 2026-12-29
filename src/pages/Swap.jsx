@@ -213,7 +213,7 @@ export default function Swap({ verification }) {
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <PrimaryButton onClick={() => navigate(`/listing/${published.id}`)}>View your swap item</PrimaryButton>
-          <GhostButton onClick={() => { setPublished(null); setName(""); setCondition(""); setCategory(""); setDamage(""); setNewPrice(""); setWants(""); setDescription(""); setPhotos([]); setVideo(null); setDelivery(""); setCourier(""); setShipsTo(""); setSpot(""); setPrice(""); setError(""); }}>Post another</GhostButton>
+          <GhostButton onClick={() => { setPublished(null); setName(""); setCondition(""); setCategory(""); setDamage(""); setNewPrice(""); setWants(""); setDescription(""); setPhotos([]); setVideo(null); setDelivery(""); setCourier(""); setShipsTo(""); setSpot(""); setPrice(""); setError(""); setParcelWeight({normal:"",packaging:"",total:"",totalOnly:false}); setRegion(""); }}>Post another</GhostButton>
         </div>
       </div>
     );

@@ -35,7 +35,7 @@ import { WeightBreakdown } from "../components/ParcelWeightField";
 
 function copyText(text, done) {
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(() => done(false));
+    navigator.clipboard.writeText(text).then(() => done(true)).catch(() => done(false)); // 2026-12-29: resolved undefined read as failure
   } else {
     done(false);
   }
@@ -803,7 +803,7 @@ export default function OrderDetail() {
               className="w-full py-3"
               busy={busy === "held"} busyLabel="Please wait — saving…"
               disabled={busy !== "" || order.frozen || !receivedAmount}
-              onClick={() => { if (!transferRef.trim() && !window.confirm("No transfer reference typed. Without it, the same transfer could be matched to two orders by mistake. Confirm receipt without a reference?")) return; run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then(() => { setReceivedAmount(""); setTransferRef(""); }); }}
+              onClick={() => { if (!transferRef.trim() && !window.confirm("No transfer reference typed. Without it, the same transfer could be matched to two orders by mistake. Confirm receipt without a reference?")) return; run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then((ok) => { if (ok) { setReceivedAmount(""); setTransferRef(""); } }); }}
             >
               Confirm receipt — money now held
             </PrimaryButton>
@@ -845,6 +845,7 @@ export default function OrderDetail() {
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
               onClick={async () => {
+                if (busy !== "") return; // 2026-12-29: pre-check await had no guard — double-tap ran two confirms
                 // Morning deep check 2026-12-11: release is
                 // irreversible and moves the whole held balance —
                 // every other irreversible money action asks first.

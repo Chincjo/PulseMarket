@@ -27,7 +27,7 @@ export function hasContactDetails(text) {
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
   // 2026-12-20 honest phrases: follow-me-here, product words.
   v = v.replace(/\bfollow me (for more|here|on pulsemarket)\b/gi, " "); // 2026-12-23: no trailing swallow (hid @handles)
-  v = v.replace(/\b(snap button|facebook marketplace|handle is broken|handle broken|bag handle|leather handle|handle leather|handle strong|handle with care|handle is leather)\b/gi, " "); // 2026-12-24
+  v = v.replace(/\b(snap button|facebook marketplace|handle is broken|handle broken|bag handle|leather handle|handle leather|handle strong|strong handle|handle and strap|handle with care|handle is leather)\b/gi, " "); // 2026-12-24
   v = v.replace(/\bhandle\s*:\s*(leather|strong|wooden|metal|plastic)\b/gi, " ");
   v = v.replace(/\b(username (print|printed)|my username is printed)\b/gi, " ");
   v = v.replace(/\b(chat|message) me outside (school|lecture|class|work) hours( here| in this app)?\b/gi, " ");
@@ -80,7 +80,7 @@ export function hasContactDetails(text) {
   // pointers that walked past ("bank: 0123456789", "link in bio",
   // "richard @ gmail com", "@ richardopene", "richard(dot)com").
   if (/\b(bank|acct|account|transfer to|pay into)\b[^.]{0,20}\d[\d\s-]{8,}\d/i.test(lower)) return true;
-  if (/\b\d[\d\s-]{8,}\d\s+(first bank|gtbank|gtb|access bank|opay|palmpay|moniepoint|uba|zenith|kuda)\b/i.test(lower)) return true;
+  if (/\b\d[\d\s-]{8,}\d\s+(first ?bank|gtbank|gtb|gt|access( bank)?|union( bank)?|opay|palmpay|moniepoint|uba|zenith|kuda)\b/i.test(lower)) return true; // 2026-12-29: bare access/firstbank/gt/union leaked
   if (/[\w.+-]+\s*@\s*(gmail|yahoo|outlook|hotmail)\s+(com|net|org)\b/i.test(v)) return true;
   if (/\b[\w.+-]+\s+at\s+(gmail|yahoo|outlook|hotmail)\b/i.test(v)) return true;
   if (/\b(my\s+)?(e-?mail|mail)\s+(is\s+)?[\w.+-]+\s+(gmail|yahoo|outlook|hotmail)\b/i.test(v)) return true;
@@ -132,7 +132,7 @@ export function hasContactDetails(text) {
   if (/\b[\w.]{3,}\s+on\s+(instagram|ig|tiktok|telegram|twitter|facebook|discord|snapchat)\b/i.test(v) && !/\b(ring light|phone case|themed|style)\b/i.test(v)) return true;
   if (/\b(find|follow|add|search) me\s+@?[\w.]{3,}/i.test(v)) return true;
   if (/\b(my\s+)?(handle|username|user name)\s*[:@-]?\s*(is\s+)?@?[\w.]{3,}/i.test(v)) return true;
-  if (/@[\w.]{4,}/.test(v) && !/@pulsemarket\b/i.test(v)) return true; // bare @handle
+  if ((v.match(/@[\w.]{4,}/g) || []).some((h) => h.toLowerCase() !== "@pulsemarket")) return true; // bare @handle; 2026-12-29: adding @pulsemarket used to shield a second handle
   if (/\b(discord|facebook|twitter|x|fb)\s*[:@]\s*@?[\w.]{2,}/i.test(v)) return true;
   if (/\b(x|twitter|discord|facebook)\s+handle\s+@?[\w.]{2,}/i.test(v)) return true;
   if (/\b[\w-]+\s+dot\s+(com|net|org|ng|io|co|me|ly|ee|xyz)\b/i.test(v)) return true;
@@ -199,7 +199,7 @@ export function hasContactDetails(text) {
   // <name> everywhere, blue/camera app + handle. Product words pass
   // ("blue camera bag", "search everywhere for quality", "x large").
   if (/\b[\w.]{3,}\s+on\s+(snap|x|fb)\b/i.test(honest)) return true;
-  if (/\bx\s+@?(?!(large|small|medium|xl|xxl|box|ray|series|model|pro|max|ultra|phone|case|cover|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bx\s+@?(?!(large|small|medium|xl|xxl|box|ray|series|model|pro|max|ultra|phone|case|cover|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|controller|console)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b(viber|skype|wechat|kik)\s*(is\s+|[:@-]\s*)?@?(?!(phone|case|cover|app|themed|style|worthy|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|tutorial)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b(zap|tele)\s+(is\s+)?@?(?!(lens|photo|stain|cleaner|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\bwhatsappme\b/i.test(honest)) return true;

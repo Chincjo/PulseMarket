@@ -25,7 +25,7 @@ export function commentProblem(text) {
   if (body.length < 2) return "Write a short comment first.";
   if (body.length > 500) return "Keep your comment under 500 characters.";
   const lower = ` ${body.toLowerCase().replace(/[^a-z0-9 ]/g, " ")} `;
-  if (BLOCKED.some((w) => new RegExp(`\b${w}\b`).test(lower))) // boundaries: "hate your price" is not abuse
+  if (BLOCKED.some((w) => new RegExp(`\\b${w}\\b`).test(lower))) // boundaries: "hate your price" is not abuse
     return "Please remove harsh or hateful words. Share your opinion respectfully.";
   if (hasFakeTrustMark(body)) // 2026-12-24 same check as listings/ratings
     return "Do not put verified ticks or seller badges in comments — PulseMarket shows the real badge itself.";

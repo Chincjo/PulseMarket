@@ -29,13 +29,13 @@ export function GigSellerPanel({ order }) {
     <p className="text-sm text-neutral-500">You only drop the parcel at the park we give you. Do not pay GIG at the park.</p>
     {!loaded ? <p className="text-sm text-neutral-500">Loading…</p>
     : loadFailed ? <p className="text-sm">Could not load your GIG drop-off — refresh before requesting a park.</p>
-    : !row ? <p className="text-sm">This order already shipped without a GIG park request.</p>
     : showForm ? <>
       {["area", "city", "state"].map((k) => <label key={k} className="block text-sm font-semibold capitalize">{k === "area" ? "Your area (not exact home address)" : k}
         <input className={`${inputCls} mt-1`} value={f[k]} maxLength={80} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
       <PrimaryButton className="w-full py-3" disabled={busy || !f.area.trim() || !f.city.trim() || !f.state.trim()}
         onClick={() => run(() => requestGigDropoff(order, f), "Request sent. We will find your nearest GIG park and pay GIG.")}>Request my GIG park</PrimaryButton>
-    </> : row.status === "cancelled" ? <p className="text-sm">GIG direct-pay was cancelled for this order — ship it yourself and add proof below.</p>
+    </> : !row ? <p className="text-sm">This order already shipped without a GIG park request.</p>
+    : row.status === "cancelled" ? <p className="text-sm">GIG direct-pay was cancelled for this order — ship it yourself and add proof below.</p>
     : row.status === "requested" ? <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
     : <div className="space-y-2 text-sm">
         <p><b>Park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>
@@ -51,8 +51,8 @@ export function GigSellerPanel({ order }) {
 
 // Admin/Rio queue: assign nearest park manually, record Richard's GIG payment.
 export function GigAdminQueue() {
-  const [rows, setRows] = useState([]); const [buyers, setBuyers] = useState([]); const [forms, setForms] = useState({}); const [msg, setMsg] = useState(""); const [busyId, setBusyId] = useState("");
-  const load = () => { fetchGigQueue().then(setRows).catch((e) => setMsg(e.message)); fetchGigDeliveryQueue().then(setBuyers).catch((e) => setMsg(e.message)); };
+  const [rows, setRows] = useState([]); const [buyers, setBuyers] = useState([]); const [forms, setForms] = useState({}); const [msg, setMsg] = useState(""); const [busyId, setBusyId] = useState(""); const [loading, setLoading] = useState(true);
+  const load = () => { Promise.allSettled([fetchGigQueue().then(setRows), fetchGigDeliveryQueue().then(setBuyers)]).then((r) => { const bad = r.find((x) => x.status === "rejected"); if (bad) setMsg(bad.reason?.message || "Could not load the GIG queue — refresh."); setLoading(false); }); };
   useEffect(() => { load(); }, []);
   // Night deep check 2026-12-25: first keystroke used to rebuild the
   // form from blanks with paid:true, wiping the row's saved park/cost
@@ -67,7 +67,7 @@ export function GigAdminQueue() {
     <h2 className="font-semibold">GIG drop-off queue ({rows.length})</h2>
     <p className="text-sm text-neutral-500">Richard pays GIG himself. Assign nearest park manually — no invented park list. Difference vs estimate is recorded for buyer top-up/refund.</p>
     {msg && <p className="text-sm">{msg}</p>}
-    {rows.length === 0 ? <p className="text-sm text-neutral-500">No GIG drop-off requests waiting.</p> : rows.map((r) => {
+    {loading && rows.length === 0 ? <p className="text-sm text-neutral-500">Loading GIG queue…</p> : rows.length === 0 ? <p className="text-sm text-neutral-500">No GIG drop-off requests waiting.</p> : rows.map((r) => {
       const f = forms[r.order_id] || defaultsFor(r, false);
       const est = (r.order?.shipping_fee || 0) - (r.order?.handling_fee || 0);
       return <div key={r.order_id} className="space-y-2 rounded-xl border p-3 text-sm">
