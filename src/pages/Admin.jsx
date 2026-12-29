@@ -478,20 +478,20 @@ function AdminPanel() {
       (async () => {
       try {
         const plans = await withTimeout(fetchPlanRequests());
-        if (gen === loadGenRef.current) setPlanRequests(plans || []); setPlanError("");
-      } catch (err) { setPlanError(err?.message || "Could not load plan requests."); }
+        if (gen === loadGenRef.current) { setPlanRequests(plans || []); setPlanError(""); }
+      } catch (err) { if (gen === loadGenRef.current) setPlanError(err?.message || "Could not load plan requests."); }
       })(),
       (async () => {
       try {
         const proofs = await withTimeout(fetchShippingProofQueue());
-        if (gen === loadGenRef.current) setProofQueue(proofs || []); setProofError("");
-      } catch (err) { setProofError(err?.message || "Could not load shipping proofs."); }
+        if (gen === loadGenRef.current) { setProofQueue(proofs || []); setProofError(""); }
+      } catch (err) { if (gen === loadGenRef.current) setProofError(err?.message || "Could not load shipping proofs."); }
       })(),
       (async () => {
       try {
         const emails = await withTimeout(fetchExpiryEmailQueue());
-        if (gen === loadGenRef.current) setExpiryEmails(emails || []); setExpiryEmailError("");
-      } catch (err) { setExpiryEmailError(err?.message || "Could not load expiry emails."); }
+        if (gen === loadGenRef.current) { setExpiryEmails(emails || []); setExpiryEmailError(""); }
+      } catch (err) { if (gen === loadGenRef.current) setExpiryEmailError(err?.message || "Could not load expiry emails."); }
       })(),
     ]);
     if (gen !== loadGenRef.current) return;

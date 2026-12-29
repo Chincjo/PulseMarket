@@ -11,6 +11,7 @@ import { formatMoney } from "../lib/fees";
 import { PLANS, cancelOwnPlanRequest, currentPlan, fetchMyPlans, planBoostsLeft, requestPlan } from "../lib/plans";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
+import { withTimeout } from "../lib/email";
 
 const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -63,7 +64,7 @@ export default function Plans() {
     setBusy(plan.months);
     setError(""); setNotice("");
     try {
-      await requestPlan(plan.months);
+      await withTimeout(requestPlan(plan.months)); // 2026-12-29: 15s ceiling
       setNotice(
         `Plan requested: ${plan.label} for ${formatMoney(plan.amount, "NGN")}. ` +
         "Pay into the PulseMarket account (ask support for the account details if you do not have them), " +
@@ -71,7 +72,10 @@ export default function Plans() {
       );
       await reload();
     } catch (err) {
-      setError(err?.message || "Could not request that plan. Try again.");
+      // On timeout the request may still have landed — check first.
+      setError(/timed out/i.test(err?.message || "")
+        ? "That timed out — your plan request may still have gone through. Refresh this page and check above before requesting again, so you do not request or pay twice."
+        : err?.message || "Could not request that plan. Try again.");
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -122,8 +126,10 @@ export default function Plans() {
           <GhostButton className="mt-2" disabled={busy !== null} onClick={async () => {
             if (busyRef.current || !window.confirm("Cancel this plan request?")) return;
             busyRef.current = true; setBusy("cancel");
-            try { await cancelOwnPlanRequest(); setNotice("Plan request cancelled."); await reload(); }
-            catch (err) { setError(err?.message || "Could not cancel that plan request."); }
+            try { await withTimeout(cancelOwnPlanRequest()); setNotice("Plan request cancelled."); await reload(); }
+            catch (err) { setError(/timed out/i.test(err?.message || "")
+              ? "That timed out — the cancellation may still have gone through. Refresh this page and check whether the request is still showing before cancelling again."
+              : err?.message || "Could not cancel that plan request."); }
             finally { busyRef.current = false; setBusy(null); }
           }}>Cancel request</GhostButton>
         </div>

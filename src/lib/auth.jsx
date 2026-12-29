@@ -108,7 +108,10 @@ export function AuthProvider({ children }) {
         // previous object when identity is unchanged.
         setUser((prev) => {
           const next = session?.user ?? null;
-          return prev && next && prev.id === next.id && prev.email === next.email ? prev : next;
+          // 2026-12-29: reuse the previous object only on
+          // TOKEN_REFRESHED — USER_UPDATED carries real changes
+          // (metadata/email) that must reach the pages.
+          return event === "TOKEN_REFRESHED" && prev && next && prev.id === next.id && prev.email === next.email ? prev : next;
         });
         // The listener is authoritative about the current auth state
         // (INITIAL_SESSION fires on subscribe), so it also clears

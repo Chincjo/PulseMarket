@@ -39,7 +39,7 @@ export function getSettings() {
   const defaults = {
     theme: "system", // system | light | dark
     background: "system", // system | white | black | brown
-    notifications: { priceDrops: true, checkpoints: true, disputes: true, ratings: true },
+    notifications: { priceDrops: false, checkpoints: true, disputes: true, ratings: true },
     verifiedOnlyChat: false,
     lowData: false,
   };

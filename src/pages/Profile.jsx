@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { checkSellerHandleAvailable, fetchSellerHandle, fetchSellerHandleRequest, normalizeSellerHandle, requestSellerHandle, saveSellerHandle, validateSellerHandle } from "../lib/sellerHandle";
+import { withTimeout } from "../lib/email";
 
 // Profile renovation (Richard, 2026-12-13): grouped settings-style
 // rows, generous spacing — no squeezed pill buttons.
@@ -83,7 +84,7 @@ export default function Profile({ user, verification }) {
     if (note) { setSellerIdNote(note); return; }
     setSellerIdBusy(true);
     try {
-      const r = await checkSellerHandleAvailable(sellerId, user?.id);
+      const r = await withTimeout(checkSellerHandleAvailable(sellerId, user?.id)); // 2026-12-29: 15s ceiling
       setSellerIdNote(r.message);
     } catch { setSellerIdNote("Could not check that Seller ID — try again."); }
     finally { setSellerIdBusy(false); }
@@ -92,17 +93,19 @@ export default function Profile({ user, verification }) {
     setSellerIdBusy(true); setSellerIdNote("");
     try {
       if (verification?.status !== "approved") {
-        const r = await requestSellerHandle(user?.id, sellerId);
+        const r = await withTimeout(requestSellerHandle(user?.id, sellerId));
         if (r.status === "pending") setSellerIdNote(r.message);
         else if (r.status === "active") { setSavedSellerId(r.handle); setSellerIdNote(`Saved. Your Seller ID is @${r.handle}. Use the same ID in PulseHub.`); }
         else if (r.status === "taken" || r.status === "invalid") setSellerIdNote(r.message);
         else setSellerIdNote("Seller ID is not switched on yet — your choice is saved on your account and you can claim it here later.");
         return;
       }
-      const h = await saveSellerHandle(user?.id, sellerId);
+      const h = await withTimeout(saveSellerHandle(user?.id, sellerId));
       setSellerId(h); setSavedSellerId(h);
       setSellerIdNote(`Saved. Your Seller ID is @${h}. Use the same ID in PulseHub.`);
-    } catch (e) { setSellerIdNote(e.message || "Could not save your Seller ID."); }
+    } catch (e) { setSellerIdNote(/timed out/i.test(e?.message || "")
+      ? "That timed out — your Seller ID may still have saved. Refresh this page and check before trying again."
+      : e.message || "Could not save your Seller ID."); }
     finally { setSellerIdBusy(false); }
   }
 

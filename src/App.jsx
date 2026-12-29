@@ -860,7 +860,7 @@ function Shell() {
           <Route path="/invite" element={<Invite />} />
           <Route path="/dispute/:orderId" element={<Dispute key={`${location.pathname}:${user?.id || ""}`} />} />
           <Route path="/admin" element={<Admin />} />
-          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/dashboard" element={<Dashboard key={user?.id || ""} />} />
           <Route path="/wallet" element={<Wallet key={user?.id || ""} />} />
           <Route path="/profile" element={<Profile user={user} verification={verification} />} />
           <Route path="/plans" element={<Plans />} />

@@ -192,6 +192,22 @@ export async function partialReleased(orderId) {
   return partialAlreadyReleased(orderId);
 }
 
+// Night deep check 2026-12-29: a delayed second device finishing an
+// old order used to flip the listing unconditionally — un-reserving
+// a NEW buyer's reservation (back to 'active') or marking their
+// reserved item 'sold'. Same guard as finishRelease, plus the
+// open-order check (status alone cannot tell whose reservation it
+// is): flip only while the listing is still 'reserved' for this
+// deal and no other order is open on it. Returns false when the
+// flip is skipped because the listing already moved on.
+async function flipListingIfStillReserved(order, status) {
+  const cur = await fetchListing(order.listing_id).catch(() => null);
+  if (cur && cur.status !== "reserved") return false;
+  if (cur && (await hasOpenOrderOnListing(order.listing_id, order.id))) return false;
+  await updateListing(order.listing_id, { status }, { system: true });
+  return true;
+}
+
 // Latest resolved dispute outcome for an order, or null. Fail-soft:
 // a failed read returns null so callers keep their normal UI — the
 // DB still blocks any money move the outcome forbids.
@@ -1562,10 +1578,10 @@ export async function confirmDelivery(orderId, userId, pin) {
     // the page says so plainly; the team repairs it from Reconcile.
     let listingFlipFailed = false;
     try {
-      await updateListing(order.listing_id, { status: "sold" }, { system: true });
+      await flipListingIfStillReserved(order, "sold");
     } catch {
       try {
-        await updateListing(order.listing_id, { status: "sold" }, { system: true });
+        await flipListingIfStillReserved(order, "sold");
       } catch (err2) {
         listingFlipFailed = true;
         console.error(
@@ -1764,9 +1780,7 @@ export async function releaseOrder(orderId, user) {
       // Morning deep check 2026-12-29: a release retry on an old
       // order used to re-mark a legitimately relisted (active)
       // item sold. Only flip a listing still reserved for this deal.
-      const cur = await fetchListing(order.listing_id).catch(() => null);
-      if (!cur || cur.status === "reserved")
-        await updateListing(order.listing_id, { status: "sold" }, { system: true });
+      await flipListingIfStillReserved(order, "sold");
     } catch (err) {
       console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
     }
@@ -2018,7 +2032,7 @@ async function legacyReleaseOrder(order, user) {
     // mark the listing sold by hand, and the next load retries it.
     async function markSold() {
       try {
-        await updateListing(order.listing_id, { status: "sold" }, { system: true });
+        await flipListingIfStillReserved(order, "sold");
       } catch (err) {
         console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
       }
@@ -2101,7 +2115,7 @@ async function legacyReleaseOrder(order, user) {
     released_at: new Date().toISOString(),
   });
   try {
-    await updateListing(order.listing_id, { status: "sold" }, { system: true });
+    await flipListingIfStillReserved(order, "sold");
   } catch (err) {
     console.error("[PulseMarket] release: could not mark listing sold:", err?.message || err);
   }
@@ -2231,7 +2245,7 @@ export async function refundHeldOrder(orderId, user) {
     // listings, and the stuck-listings scan lists it too).
     let listingFlipFailed = false;
     try {
-      await updateListing(order.listing_id, { status: "active" }, { system: true });
+      await flipListingIfStillReserved(order, "active");
     } catch (err) {
       listingFlipFailed = true;
       console.error("[PulseMarket] refund: could not put listing back to active:", err?.message || err);
@@ -3331,7 +3345,7 @@ export async function cancelOrder(orderId, user, opts = {}) {
   // scan lists it too.
   let listingFlipFailed = false;
   try {
-    await updateListing(order.listing_id, { status: "active" }, { system: true });
+    await flipListingIfStillReserved(order, "active");
   } catch (err) {
     listingFlipFailed = true;
     console.error("[PulseMarket] cancel: could not put listing back to active:", err?.message || err);

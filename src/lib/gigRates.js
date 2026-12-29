@@ -139,7 +139,11 @@ const team = (reason, extra = {}) => ({
 // that (confirmReceipt + SQL88 hold guard).
 export function gigQuote({ sellerState, buyerState, weightKg,
   sellerCountry = "Nigeria", buyerCountry = "Nigeria", currency = "NGN" } = {}) {
-  if (buyerCountry === "") return team("unknown_country", { key: "international", label: "International" });
+  // Night deep check 2026-12-29: an explicitly blank/null buyer
+  // country is unknown, not Nigeria — team confirms the fee. (The
+  // "Nigeria" default above only covers callers that omit it.)
+  if (buyerCountry == null || !String(buyerCountry).trim())
+    return team("unknown_country", { key: "international", label: "International" });
   const sellerC = norm(sellerCountry) || "nigeria";
   const buyerC = norm(buyerCountry) || "nigeria";
   if (sellerC !== buyerC) return team("international", { key: "international", label: "International" });

@@ -479,6 +479,11 @@ export async function submitShippingProof(
   if (cleanTransportRef.length > 120) {
     throw new Error("Keep the plate / flight number under 120 characters.");
   }
+  // Night deep check 2026-12-29: the transport name / plate is shown
+  // to the buyer as an official line — no phone or handle hidden in it.
+  if (hasContactDetails(cleanTransportName) || hasContactDetails(cleanTransportRef)) {
+    throw new Error("Do not put contact details in the transport name or plate / flight number — chat inside PulseMarket instead.");
+  }
   // (2026-12-12 morning check) Normalise before the reuse check
   // and the save: "abc123" / "ABC 123" / "ABC-123" used to count
   // as different waybills and ship a second order for a second
@@ -825,6 +830,12 @@ export async function retryShippingAdvance(orderId) {
   if (!order.shipping_proof_approved_at) {
     throw new Error("Your proof is waiting for the PulseMarket team to check it — the 50% advance releases after they approve it.");
   }
+  // Night deep check 2026-12-29 (mirrors M95/M96): once the team has
+  // paid part of this order out, that partial already counts the
+  // carrier money — a separate advance on top would overpay.
+  if ((await ledgerMoveAmount(order.id, "partial_release", "available")) !== null) {
+    throw new Error("The team already paid part of this order out — no separate shipping advance can be claimed.");
+  }
   const advanceAmount = Math.floor(((Number(order.shipping_fee) || 0) - (Number(order.handling_fee) || 0)) / 2);
   if (advanceAmount <= 0) {
     throw new Error("No shipping advance is due for this order.");
@@ -1033,11 +1044,14 @@ export async function addCheckpoint(orderId, { status, location, note, photo }) 
     throw err;
   }
   const data = inserted;
-  // Milestone 10: tell the buyer the parcel moved.
+  // Milestone 10: tell the buyer the parcel moved. Build the notice
+  // from the trimmed location, so spaces-only text adds no dangling
+  // " — " and padded text reads clean.
+  const noticeLocation = location ? String(location).trim() : "";
   notifyUser(order.buyer_id, {
     kind: "checkpoint",
     title: "Parcel update",
-    body: `${CHECKPOINT_LABELS[status]}${location ? " — " + location : ""}`,
+    body: `${CHECKPOINT_LABELS[status]}${noticeLocation ? " — " + noticeLocation : ""}`,
     link: `/tracking/${order.id}`,
     orderId: order.id,
   });

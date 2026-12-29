@@ -34,7 +34,7 @@ async function liveQueue(table, statuses, orderSelect, isLive) {
     if (ordersError) throw ordersError; // never a silent empty queue
     const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
     out.push(...page.map((r) => ({ ...r, order: byId[r.order_id] || null }))
-      .filter((r) => r.order && isLive(r.order.status)));
+      .filter((r) => r.order && isLive(r.order)));
     if (page.length < 200) break;
   }
   return out.slice(0, 200);
@@ -43,7 +43,7 @@ export async function fetchGigQueue() {
   if (!supabase) return [];
   return liveQueue("gig_dropoffs", ["requested", "assigned", "paid"],
     "id,code,buyer_id,seller_id,item_price,shipping_fee,handling_fee,currency,ship_to_state,status,frozen",
-    (s) => !["cancelled", "refunded", "released"].includes(s));
+    (o) => !["cancelled", "refunded", "released"].includes(o.status));
 }
 export async function requestGigDropoff(order, { area, city, state }) {
   if (!supabase) throw new Error("Supabase is not configured.");
@@ -115,9 +115,13 @@ export async function saveGigDelivery(orderId, d) {
 }
 export async function fetchGigDeliveryQueue() {
   if (!supabase) return [];
+  // Night deep check 2026-12-29: only GIG direct-pay orders belong
+  // in this queue — a stale delivery row on an order that left GIG
+  // (undone / other courier) must not show the team a private buyer
+  // address to act on.
   return liveQueue("gig_deliveries", ["requested", "assigned", "home_confirmed"],
-    "id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status,frozen",
-    (s) => ["held", "shipped"].includes(s));
+    "id,code,buyer_id,seller_id,ship_to_state,ship_to_country,status,frozen,gig_direct_pay",
+    (o) => ["held", "shipped"].includes(o.status) && o.gig_direct_pay);
 }
 export async function assignGigDelivery(row, f) {
   const { data, error } = await timed(supabase.rpc("assign_gig_delivery", {

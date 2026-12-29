@@ -173,20 +173,46 @@ export default function SignIn() {
     // flips AFTER a re-render, so a same-tick double-tap passed the
     // guard twice (submitVerification once generated TWO invite
     // codes). The synchronous ref flips in the same tick.
+    let recoveryOk = false;
     try {
       const rec = JSON.parse(sessionStorage.getItem("pm-recovery") || "null");
-      if (!(rec?.at && Date.now() - rec.at < 15 * 60 * 1000 && rec.uid && user?.id === rec.uid)) {
-        setRecoveryMode(false); setError("That reset link has expired — ask for a new one."); return;
-      }
-    } catch { setError("That reset link has expired — ask for a new one."); return; }
+      recoveryOk = Boolean(rec?.at && Date.now() - rec.at < 15 * 60 * 1000 && rec.uid && user?.id === rec.uid);
+    } catch { recoveryOk = false; }
+    if (!recoveryOk) {
+      // 2026-12-29: sign the recovery session out on this device
+      // BEFORE leaving recovery mode — an expired link must not
+      // leave the account signed in for the next person on a
+      // shared phone. If sign-out fails, stay here and say so.
+      if (inFlightRef.current) return;
+      inFlightRef.current = true; setBusy(true);
+      try {
+        const { error: outError } = await withTimeout(supabase.auth.signOut({ scope: "local" }));
+        if (outError) throw outError;
+        sessionStorage.removeItem("pm-recovery");
+        setRecoveryMode(false);
+        setError("That reset link has expired — ask for a new one.");
+      } catch {
+        setError("That reset link has expired, and we could not sign this device out — check your connection and tap again. Do not hand this phone to anyone yet.");
+      } finally { inFlightRef.current = false; setBusy(false); }
+      return;
+    }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setBusy(true);
     try {
       const { error: updateError } = await withTimeout(supabase.auth.updateUser({ password: newPassword }));
       if (updateError) throw updateError;
-      await supabase.auth.signOut({ scope: "others" }).catch(() => {});
       sessionStorage.removeItem("pm-recovery");
+      // 2026-12-29: timed, and a failure is shown instead of
+      // swallowed — other devices may still be signed in.
+      try {
+        const { error: othersError } = await withTimeout(supabase.auth.signOut({ scope: "others" }));
+        if (othersError) throw othersError;
+      } catch {
+        setRecoveryMode(false);
+        setError("Your password was changed, but we could not sign out your other devices — they may still be signed in. Sign in and change your password again, or contact support.");
+        return;
+      }
       navigate("/");
     } catch (err) {
       setError(friendlyError(err));

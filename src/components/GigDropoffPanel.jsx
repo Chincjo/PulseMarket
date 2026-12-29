@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
 import { formatMoney } from "../lib/fees";
 import { assignGigDelivery, assignGigDropoff, clearGigDirectPay, fetchGigDelivery, fetchGigDeliveryQueue, fetchGigDropoff, fetchGigQueue, gigBuyerSearchUrl, gigSearchUrl, markGigDropped, requestGigDropoff, saveGigDelivery } from "../lib/gigDropoff";
@@ -15,6 +15,7 @@ export function GigSellerPanel({ order }) {
   const [row, setRow] = useState(null);
   const [f, setF] = useState({ area: "", city: "", state: "" });
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // synchronous double-tap guard (busy state lags a render)
   const [loadedFor, setLoadedFor] = useState(null); const [failedFor, setFailedFor] = useState(null);
   const loaded = loadedFor === order.id; const loadFailed = failedFor === order.id;
   useEffect(() => { let live = true;
@@ -23,7 +24,7 @@ export function GigSellerPanel({ order }) {
     return () => { live = false; }; }, [order.id]);
   if (!gigOrder(order) || order.delivery_method !== "shipping" || !["held", "shipped"].includes(order.status)) return null;
   const showForm = (!row || row.status === "cancelled") && order.status === "held";
-  const run = async (fn, ok) => { setBusy(true); setMsg(""); try { setRow(await fn()); setMsg(ok); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+  const run = async (fn, ok) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setMsg(""); try { setRow(await fn()); setMsg(ok); } catch (e) { setMsg(e.message); } finally { busyRef.current = false; setBusy(false); } };
   return <section className="space-y-3 rounded-2xl border border-brown p-4">
     <h2 className="text-lg font-bold">GIG drop-off — PulseMarket pays GIG</h2>
     <p className="text-sm text-neutral-500">You only drop the parcel at the park we give you. Do not pay GIG at the park.</p>
@@ -52,6 +53,7 @@ export function GigSellerPanel({ order }) {
 // Admin/Rio queue: assign nearest park manually, record Richard's GIG payment.
 export function GigAdminQueue() {
   const [rows, setRows] = useState([]); const [buyers, setBuyers] = useState([]); const [forms, setForms] = useState({}); const [msg, setMsg] = useState(""); const [busyId, setBusyId] = useState(""); const [loading, setLoading] = useState(true);
+  const busyRef = useRef(false); // synchronous double-tap guard (busyId state lags a render)
   const load = () => { Promise.allSettled([fetchGigQueue().then(setRows), fetchGigDeliveryQueue().then(setBuyers)]).then((r) => { const bad = r.find((x) => x.status === "rejected"); if (bad) setMsg(bad.reason?.message || "Could not load the GIG queue — refresh."); setLoading(false); }); };
   useEffect(() => { load(); }, []);
   // Night deep check 2026-12-25: first keystroke used to rebuild the
@@ -62,7 +64,7 @@ export function GigAdminQueue() {
     ? { mode: r.mode || r.preference || "pickup", parkName: r.park_name || "", parkAddress: r.park_address || "", parkCity: r.park_city || r.buyer_city || "", instructions: r.instructions || "", ready: r.status === "ready" }
     : { parkName: r.park_name || "", parkAddress: r.park_address || "", parkCity: r.park_city || "", bookingRef: r.booking_ref || "", actualCost: r.actual_carrier_cost ?? "", paid: !!r.paid_at };
   const set = (id, r, buyer, k, v) => setForms((s) => ({ ...s, [id]: { ...defaultsFor(r, buyer), ...s[id], [k]: v } }));
-  const runRow = async (id, fn) => { if (busyId) return; setBusyId(id); try { await fn(); } finally { setBusyId(""); } };
+  const runRow = async (id, fn) => { if (busyRef.current) return; busyRef.current = true; setBusyId(id); try { await fn(); } finally { busyRef.current = false; setBusyId(""); } };
   return <section className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
     <h2 className="font-semibold">GIG drop-off queue ({rows.length})</h2>
     <p className="text-sm text-neutral-500">Richard pays GIG himself. Assign nearest park manually — no invented park list. Difference vs estimate is recorded for buyer top-up/refund.</p>
@@ -124,6 +126,7 @@ export function GigBuyerPanel({ order }) {
   const msg = msgState.for === order.id ? msgState.text : "";
   const setMsg = (text) => setMsgState({ for: order.id, text });
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // synchronous double-tap guard (busy state lags a render)
   // Night 2026-12-27: keyed by order — order A's park/pickup code and
   // typed address/phone must never show on order B.
   const loaded = loadedFor === order.id;
@@ -132,12 +135,16 @@ export function GigBuyerPanel({ order }) {
       .catch((e) => { if (live) { setRow(null); setMsgState({ for: order.id, text: e.message }); setLoadedFor(order.id); } });
     return () => { live = false; }; }, [order.id]);
   if (!gigOrder(order) || order.delivery_method !== "shipping") return null;
-  const save = async () => { setBusy(true); setMsg("");
+  // Night deep check 2026-12-29: an ended order takes no new delivery
+  // address — hide the editable form (a saved place still shows).
+  const ended = ["cancelled", "refunded", "released"].includes(order.status);
+  const save = async () => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setMsg("");
     try { setRow(await saveGigDelivery(order.id, f)); setMsg("Saved privately. We will find your nearest GIG park."); }
-    catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+    catch (e) { setMsg(e.message); } finally { busyRef.current = false; setBusy(false); } };
   return <section className="space-y-3 rounded-2xl border border-brown p-4">
     <h2 className="text-lg font-bold">Your GIG delivery place</h2>
     {!loaded ? <p className="text-sm text-neutral-500">Loading…</p>
+    : !row && ended ? <p className="text-sm text-neutral-500">This order has ended — no delivery place is needed.</p>
     : !row ? <>
       <p className="text-sm text-neutral-500">Add your city, area, address and phone. Only you and the PulseMarket team see them — never the seller. We find your nearest GIG park.</p>
       {[["city","City"],["area","Area"],["address","Delivery address"],["phone","Phone for GIG"]].map(([k,label]) =>

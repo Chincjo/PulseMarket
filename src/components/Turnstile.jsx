@@ -48,6 +48,7 @@ export default function Turnstile({ onToken, resetKey = 0 }) {
       .catch(() => { tokenRef.current(""); if (alive) setFailed(true); });
     return () => {
       alive = false;
+      tokenRef.current(""); // 2026-12-29: never leave a stale token with the parent on unmount/reset
       if (widgetId !== undefined && widgetId !== null && window.turnstile) window.turnstile.remove(widgetId);
     };
   }, [resetKey, retry]);

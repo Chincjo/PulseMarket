@@ -678,7 +678,7 @@ export default function Checkout() {
       // state/country/currency/courier/methods were not — a seller
       // edit while checkout sat open could reserve at a higher
       // total than shown. Any terms change refreshes + refuses.
-      const termsOf = (l) => JSON.stringify([l.state, l.country, l.currency, l.courier, l.parcel_weight_kg, l.item_weight_kg, l.packaging_weight_kg, l.delivery_methods, l.ships_to, l.status, l.meetup_spot, l.university]);
+      const termsOf = (l) => JSON.stringify([l.title, l.condition, l.photos, l.seller_id, l.state, l.country, l.currency, l.courier, l.parcel_weight_kg, l.item_weight_kg, l.packaging_weight_kg, l.delivery_methods, l.ships_to, l.status, l.meetup_spot, l.university]);
       if (termsOf(freshListing) !== termsOf(listing)) {
         setListing(freshListing);
         throw new Error("The listing details changed — check the delivery options and total, then try again.");

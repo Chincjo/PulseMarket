@@ -93,6 +93,7 @@ export default function Dashboard() {
   // guards against setting state after unmount itself.
   const mounted = useRef(true);
   const reloadGenRef = useRef(0); // night 2026-12-28
+  const userIdRef = useRef(user?.id); userIdRef.current = user?.id; // live uid for load-more stale guard
 
   async function reload() {
     // A signed-out visitor used to stare at "Loading your orders…"
@@ -174,6 +175,8 @@ export default function Dashboard() {
 
   async function loadMoreOrders() {
     if (!user || loadingMoreOrders || !hasMoreOrders || orders.length === 0) return;
+    const uid = user.id; const gen = reloadGenRef.current;
+    const stale = () => gen !== reloadGenRef.current || uid !== userIdRef.current;
     setLoadingMoreOrders(true);
     setError("");
     try {
@@ -181,8 +184,8 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more orders" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await withTimeout(fetchMyOrdersChecked(user.id, { before: { created_at: last.created_at, id: last.id } }));
-      if (mounted.current) {
+      const res = await withTimeout(fetchMyOrdersChecked(uid, { before: { created_at: last.created_at, id: last.id } }));
+      if (mounted.current && !stale()) {
         if (res.failed) {
           setError("Could not load more orders. Check your connection and try again.");
           return;
@@ -197,7 +200,7 @@ export default function Dashboard() {
         setHasMoreOrders(rows?.hasMore === true);
       }
     } catch (err) {
-      if (mounted.current) setError(err?.message || "Could not load more orders. Try again.");
+      if (mounted.current && !stale()) setError(err?.message || "Could not load more orders. Try again.");
     } finally {
       if (mounted.current) setLoadingMoreOrders(false);
     }
@@ -207,6 +210,8 @@ export default function Dashboard() {
   // fetch pages by created_at, newest first.
   async function loadMoreListings() {
     if (!user || loadingMore || !hasMoreListings || listings.length === 0) return;
+    const uid = user.id; const gen = reloadGenRef.current;
+    const stale = () => gen !== reloadGenRef.current || uid !== userIdRef.current;
     setLoadingMore(true);
     setError("");
     try {
@@ -214,8 +219,8 @@ export default function Dashboard() {
       // Night deep check 2026-12-01: the checked fetcher tells a
       // failed page apart from "no more listings" — the plain one
       // returns [] on error, which silently ended pagination.
-      const res = await withTimeout(fetchMyListingsChecked(user.id, { before: { created_at: last.created_at, id: last.id } }));
-      if (mounted.current) {
+      const res = await withTimeout(fetchMyListingsChecked(uid, { before: { created_at: last.created_at, id: last.id } }));
+      if (mounted.current && !stale()) {
         if (res.failed) {
           setError("Could not load more listings. Check your connection and try again.");
           return;
@@ -230,7 +235,7 @@ export default function Dashboard() {
         setHasMoreListings(rows.hasMore === true);
       }
     } catch (err) {
-      if (mounted.current) setError(err?.message || "Could not load more listings. Try again.");
+      if (mounted.current && !stale()) setError(err?.message || "Could not load more listings. Try again.");
     } finally {
       if (mounted.current) setLoadingMore(false);
     }

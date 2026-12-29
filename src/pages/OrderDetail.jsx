@@ -106,6 +106,7 @@ export default function OrderDetail() {
   // Entry guard for run(): `busy` is only a disabled prop AFTER a
   // re-render, so two taps in the same tick both fired.
   const busyRef = useRef("");
+  const releaseGuardRef = useRef(false); // sync guard for release pre-check await
   // 2026-12-27: generation token keyed by order id + user — a slow
   // load for the previous order/account must never paint over the
   // current one (PIN/notice/error reset on id change below).
@@ -261,7 +262,7 @@ export default function OrderDetail() {
       let amountUnknown = false;
       if (action === "released" && next) {
         try {
-          const partial = await partialReleased(next.id);
+          const partial = await withTimeout(partialReleased(next.id)); // hung read must not hold busy lock; catch marks amount unknown
           const advance = !next.gig_direct_pay && next.shipping_advance_released
             ? Math.floor(((next.shipping_fee || 0) - (next.handling_fee || 0)) / 2)
             : 0;
@@ -298,7 +299,11 @@ export default function OrderDetail() {
       // Night deep check 2026-12-01: a failed re-read after a money
       // action used to leave the success notice over a stale status
       // with no signal. Say so when the refresh fails.
-      const refreshFailed = await load(true);
+      // Timeout-bounded: a hung refresh must not hold the busy
+      // lock forever; success notice stays, note appended below.
+      let refreshFailed;
+      try { refreshFailed = await withTimeout(load(true)); }
+      catch { refreshFailed = true; }
       if (refreshFailed) {
         setNotice((prev) =>
           prev
@@ -476,19 +481,29 @@ export default function OrderDetail() {
         </dl>
       </section>
 
-      {order.payment_method === "held" && order.status === "reserved" && (
+      {order.payment_method === "held" && order.status === "reserved" && (isBuyer || isSeller || isOwner) && (
         <section className="rounded-2xl border border-brown bg-brown-soft p-4">
-          <h2 className="text-lg font-bold">How to pay</h2>
+          <h2 className="text-lg font-bold">{isBuyer ? "How to pay" : "Buyer payment"}</h2>
+          {isBuyer ? (
           <p className="mt-1 text-sm">
             Transfer exactly <strong>{formatMoney(order.total, order.currency)}</strong> to the PulseMarket
             account, using <strong>{order.code}</strong> as the reference. Then tap
             “I have transferred” below. The PulseMarket team confirms the transfer
             arrived, and your money is HELD until you confirm delivery.
           </p>
+          ) : (
+          <p className="mt-1 text-sm">
+            Waiting for the buyer to transfer <strong>{formatMoney(order.total, order.currency)}</strong> to
+            PulseMarket with reference <strong>{order.code}</strong>.{" "}
+            {isOwner
+              ? "Confirm receipt below once it lands in the account."
+              : "Do not ship or hand over the item until the money is held — you will see it here."}
+          </p>
+          )}
           {/* Night deep check 2026-11-28: bankDetailsFor(order.currency)
               — the NGN bank account must never be shown to a non-NGN
               order; those buyers get payment details by email. */}
-          {bankDetailsFor(order.currency).ready ? (
+          {isBuyer && (bankDetailsFor(order.currency).ready ? (
             <dl className="mt-3 space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>Bank</dt>
@@ -509,19 +524,23 @@ export default function OrderDetail() {
               <span className="underline">{OWNER_EMAIL}</span> with your order code{" "}
               {order.code}.
             </p>
-          )}
+          ))}
+          {isBuyer && (
           <div className="mt-3">
             <GhostButton onClick={copyEmail}>Copy support email</GhostButton>
             {copied && <span className="ml-2 text-sm text-neutral-500">{copied}</span>}
           </div>
+          )}
         </section>
       )}
 
-      {order.payment_method === "held" && order.status === "paid" && (
+      {order.payment_method === "held" && order.status === "paid" && (isBuyer || isSeller || isOwner) && (
         <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-          You said you transferred. The PulseMarket team is checking the bank
-          account — once they confirm it arrived, your money is held and the
-          seller can ship or meet you.
+          {isBuyer
+            ? "You said you transferred. The PulseMarket team is checking the bank account — once they confirm it arrived, your money is held and the seller can ship or meet you."
+            : isOwner
+              ? `The buyer says they transferred ${formatMoney(order.total, order.currency)} with reference ${order.code} — check the bank account and confirm receipt below.`
+              : "The buyer says they transferred. The PulseMarket team is checking the bank account — once they confirm it arrived, the money is held and you can ship or meet the buyer."}
         </p>
       )}
 
@@ -845,7 +864,11 @@ export default function OrderDetail() {
                 (order.delivery_method === "meetup" && !handoffComplete(order))
               }
               onClick={async () => {
-                if (busy !== "") return; // 2026-12-29: pre-check await had no guard — double-tap ran two confirms
+                // Sync ref guard BEFORE the partialReleased await:
+                // busy state only updates after run() starts, so a
+                // double-tap during the pre-check ran two confirms.
+                if (busy !== "" || releaseGuardRef.current) return;
+                releaseGuardRef.current = true;
                 // Morning deep check 2026-12-11: release is
                 // irreversible and moves the whole held balance —
                 // every other irreversible money action asks first.
@@ -854,7 +877,7 @@ export default function OrderDetail() {
                 // partial already paid — the release-leg formula).
                 let amountText = "the held money";
                 try {
-                  const partial = await partialReleased(order.id);
+                  const partial = await withTimeout(partialReleased(order.id));
                   const advance = !order.gig_direct_pay && order.shipping_advance_released
                     ? Math.floor(((order.shipping_fee || 0) - (order.handling_fee || 0)) / 2)
                     : 0;
@@ -877,9 +900,11 @@ export default function OrderDetail() {
                     `Release ${amountText} for order ${order.code} to the seller? This cannot be undone.`
                   )
                 ) {
+                  releaseGuardRef.current = false; // cancelled — free the guard
                   return;
                 }
-                run("released", () => releaseOrder(order.id, user));
+                run("released", () => releaseOrder(order.id, user))
+                  .finally(() => { releaseGuardRef.current = false; });
               }}
             >
               {busy === "released" ? "Saving…" : "Release to seller"}

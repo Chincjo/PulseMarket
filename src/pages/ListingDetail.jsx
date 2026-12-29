@@ -41,6 +41,7 @@ import {
   currentPlan, planBoostsLeft, redeemPlanBoost, renewListing,
 } from "../lib/plans";
 import { fetchWelcomeBonus, redeemWelcomeBoost } from "../lib/signup";
+import { withTimeout } from "../lib/email";
 
 export default function ListingDetail() {
   const { id } = useParams();
@@ -351,10 +352,10 @@ export default function ListingDetail() {
     setBoostChecking(true); let alive = true;
     // Mirror Dashboard (2026-12-24): free welcome boost first, then
     // plan, paid last; a failed read must not flip free into paid.
-    Promise.all([
+    withTimeout(Promise.all([ // 2026-12-29: 15s ceiling — a hung read left boost buttons checking for ever
       fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
       fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
-    ]).then(([plans, bonus]) => {
+    ])).then(([plans, bonus]) => {
       if (!alive) return;
       setBoostChecking(false);
       setMyPlan(currentPlan(plans.rows));
@@ -870,7 +871,7 @@ export default function ListingDetail() {
                 ownerRef.current = true; setOwnerBusy(true);
                 try {
                 const oldPrice = listing.price;
-                const updated = await updateListing(id, patch);
+                const updated = await withTimeout(updateListing(id, patch)); // 2026-12-29: 15s ceiling
                 setListing(updated);
                 if (updated && updated.price < oldPrice) notifyPriceDrop(updated, oldPrice);
                 // Morning deep check 2026-12-03: an edit that
@@ -881,6 +882,11 @@ export default function ListingDetail() {
                 setPhoto(0);
                 setEditing(false);
                 setNotice("Your listing was updated.");
+                } catch (err) {
+                  // On timeout the edit may still have saved.
+                  throw /timed out/i.test(err?.message || "")
+                    ? new Error("That timed out — your edit may still have saved. Reload this listing and check before saving again.")
+                    : err;
                 } finally { ownerRef.current = false; setOwnerBusy(false); }
               }}
             />

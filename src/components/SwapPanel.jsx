@@ -166,6 +166,12 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
     if (type === "item" && topUp && (!/^\d+$/.test(topUp.trim()) || Number(topUp) <= 0)) {
       setError("Top-up must be whole numbers, or leave it empty."); return;
     }
+    // 2026-12-29: a typed top-up is dropped when the estimate is 0
+    // (category/condition cleared after typing) — block instead of
+    // silently sending the offer without the money.
+    if (type === "item" && Number(topUp) > 0 && !(myEstimate > 0)) {
+      setError("Your top-up would not be sent: pick category, condition and dents/scratches so we can value your item first — or clear the top-up."); return;
+    }
     busyRef.current = true; setBusy(true); setError("");
     let photos = [];
     try {

@@ -98,18 +98,21 @@ export async function markExpiryEmailSent(id) {
 // unexpired, earliest expiry (same pick as the M72 RPC).
 export function currentPlan(rows) {
   const now = Date.now();
+  // 2026-12-29: a null starts_at/expires_at is NOT current
+  // (mirror the server) — it used to read as started/never-ending.
   return (rows || []).filter((p) => p.status === "active"
-    && (!p.starts_at || new Date(p.starts_at).getTime() <= now)
-    && (!p.expires_at || new Date(p.expires_at).getTime() > now))
+    && p.starts_at && new Date(p.starts_at).getTime() <= now
+    && p.expires_at && new Date(p.expires_at).getTime() > now)
     .sort((a, b) => new Date(a.expires_at || 0) - new Date(b.expires_at || 0))[0] || null;
 }
 
 export function planBoostsLeft(plan) {
   if (!plan || plan.status !== "active") return 0;
+  if (!plan.starts_at || !plan.expires_at) return 0; // 2026-12-29: null dates = no boosts (mirror server)
   const now = Date.now();
-  const starts = plan.starts_at ? new Date(plan.starts_at).getTime() : 0;
+  const starts = new Date(plan.starts_at).getTime();
   if (starts > now) return 0; // stacked plan not started yet (M72)
-  if (plan.expires_at && new Date(plan.expires_at).getTime() <= now) return 0;
+  if (new Date(plan.expires_at).getTime() <= now) return 0;
   // M72: 1 included boost per month, not a lump pool — mirror the RPC
   // so the UI never promises a boost the server will refuse.
   const unlocked = Math.min(plan.boosts_total || 0,

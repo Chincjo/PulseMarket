@@ -23,6 +23,10 @@ export function hasContactDetails(text) {
   // Asking to stay in-app is honest, not a bypass.
   v = v.replace(/\b(chat|message|dm|reach) me (on|in|here on) (pulsemarket|this app|the app|here)\b/gi, " ");
   v = v.replace(/\bdm me here\b/gi, " ");
+  // 2026-12-29 night: staying in-app is honest ("add me here",
+  // "find me here on pulsemarket"); size on the profile is too.
+  v = v.replace(/\b(add|find) me here( on pulsemarket)?\b/gi, " ");
+  v = v.replace(/\b(see|check) (my )?profile for (size|sizes|measurements)\b/gi, " ");
   v = v.replace(/\b(ig|instagram|tiktok)\s*:\s*(instagram|tiktok)\s+(themed|style)\b/gi, " "); // "ig: instagram themed top"
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
   // 2026-12-20 honest phrases: follow-me-here, product words.
@@ -102,7 +106,7 @@ export function hasContactDetails(text) {
   const joined = spelled.replace(/(\d)\s*(?:and|then|plus|x)\s*(?=\d)/g, "$1")
     .replace(/(\d)\s*(?:and|then|plus|x)\s*(?=\d)/g, "$1"); // 2026-12-25: "0803 and 123 and 4567"
   const digits = joined.replace(/(\d)o(?=\d)/g, "$10").replace(/(\d)[a-z](?=\d)/g, "$1").replace(/(\d)[a-z](?=\d)/g, "$1")
-    .replace(/(\d)[^\da-z+]+(?=\d)/g, "$1").replace(/(\d)[xX](?=\d)/g, "$1")
+    .replace(/(\d)[^\da-z]+(?=\d)/g, "$1") // "+" between digit groups too ("0803+123+4567"); a leading +234 has no digit before it, so it survives.replace(/(\d)[xX](?=\d)/g, "$1")
     .replace(/\bo(?=[789][01]\d{8}\b)/g, "0");
   if (/(\+?234|0)[789][01]\d{8}/.test(digits)) return true;
   if (/(^|\D)[789][01]\d{8}(\D|$)/.test(digits)) return true; // bare 10-digit, no leading 0
@@ -186,7 +190,7 @@ export function hasContactDetails(text) {
   const plat = "(?:wh4ts4pp|what5app|wha7sapp|wassap|wazap|wasap|whatapp|whats[-_./=]app|w\\.h\\.a\\.t\\.s\\.a\\.p\\.p|telegr4m|te1egram|inst4gram|1nstagram|snapch4t|tikt0k|faceb00k|disc0rd)";
   if (new RegExp("\\b" + plat + "\\s*[:@=/.-]?\\s*@?[\\w.]{2,}").test(honest)) return true;
   if (/\b(whatsapp|telegram|instagram|ig|wa|tg)\s*[=/]\s*@?[\w.]{2,}/i.test(honest)) return true;
-  if (/\b(i\.g|w\.a)\s+@?[\w.]{2,}/i.test(honest)) return true;
+  if (/\b(i\.g|w\.a|t\.g)(?:\s+|\s*[:@-]\s*)@?[\w.]{2,}/i.test(honest)) return true; // 2026-12-29: "t.g richard123" 
   if (/\b(signal|imo)\s+(is\s+)?@?[\w.]{3,}/i.test(honest) && !/\b(signal|imo)\s+(is\s+)?(weak|strong|lost|app|only)\b/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+on\s+(whatsapp|signal|imo)\b/i.test(honest)) return true;
   if (/\bgreen app\s*[:@-]\s*@?[\w.]{2,}/i.test(honest)) return true;
@@ -253,5 +257,19 @@ export function hasContactDetails(text) {
   if (/\b(cash ?app|paypal|venmo|zelle|wise|revolut|payoneer|skrill|neteller)\s*(is\s+|[:@-]\s*)?@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|tutorial|guide|choice|decision|buy|move|one|words|man|woman)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\bpay me direct(ly)?\b/i.test(honest)) return true;
   if (/\b(dm|message|chat) (me )?for (my )?(number|phone|contact|whatsapp|details)\b/i.test(honest)) return true;
+  // Night 2026-12-29 bypasses: name-before-platform for every
+  // platform ("richard123 telegram/ig/wa/tg"), bare union/unity
+  // bank + account, bare "pay <account>", bare email name
+  // ("email: richard123", "my mail is richard123"), spaced
+  // dot-TLD shop/store/online/app. Product words still pass
+  // ("new tiktok dress", "the instagram app").
+  if (/\b[\w.]{3,}\s+(telegram|instagram|tiktok|facebook|twitter|whatsapp|snapchat|ig|wa|tg)\b(?!\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|themed|style|top|skirt|gown|sneakers|ring|light|phone|case|cover|filter|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|bird|logo|tutorial|server|leggings|trouser|trousers|jacket|marketplace|state)\b)/i.test(honest)) return true;
+  if (/\b(union|unity)\b[^.]{0,15}\d[\d\s-]{7,}\d/i.test(honest)) return true;
+  if (/\b\d[\d\s-]{8,}\d\s+(union|unity)\b/i.test(honest)) return true;
+  if (/\bpay\s+\d[\d\s-]{7,}\d\b/i.test(honest)) return true;
+  if (/\b(my\s+)?(e-?mail|mail)(?:\s*[:@-]\s*|\s+is\s+)@?(?!(broken|invalid|wrong|sent|received|app|account|login|address|here|support|delivery|box)\b)[\w.+-]{3,}/i.test(honest)) return true;
+  if (/\b[\w-]+\s+\.\s*(shop|store|online|app)\b/i.test(honest)) return true; // "richard . shop" (space before dot, so "firm. Shop opens" passes)
+  if (/\b[\w-]*\d[\w-]*\s*\.\s+(shop|store|online|app)\b/i.test(honest)) return true; // "richard123. shop"
+  if (/[\w-]+\s*(\(dot\)|\[dot\])\s*(shop|store|online|app)\b/i.test(honest)) return true;
   return false;
 }

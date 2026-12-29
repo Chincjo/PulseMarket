@@ -11,6 +11,8 @@ function nextStep(order, isBuyer) {
   if (order.status === "paid") return "Team is confirming the transfer before money is held.";
   if (order.status === "held") return order.delivery_method === "shipping" ? "Seller ships with proof; buyer waits for delivery PIN." : "Meet at the safe spot and complete handoff.";
   if (order.status === "shipped") return "Track checkpoints. Buyer confirms only after receiving and inspecting.";
+  if (order.status === "delivered" && order.payment_method === "cash")
+    return "Deal done — cash paid face to face, no fee. Buyer can rate the seller.";
   if (order.status === "delivered") return isBuyer ? "Confirm if everything is good, or report a problem." : "Waiting for buyer confirmation or auto-release.";
   if (order.status === "released") return "Deal complete. Money released to seller.";
   return `Order is ${order.status}.`;
@@ -50,7 +52,15 @@ export default function DealRoom({ order, listing, isBuyer }) {
         ) : (
           <Link to={`/tracking/${order.id}`}><GhostButton className="w-full">Tracking</GhostButton></Link>
         )}
-        <Link to={`/dispute/${order.id}`}><GhostButton className="w-full">Report problem</GhostButton></Link>
+        {/* Mirror OrderDetail's dispute gate: buyer only, held
+            money (not cash), held/shipped/delivered, no open
+            return — otherwise the link is a dead end. Props carry
+            payment_method/status/return_status on order. */}
+        {isBuyer && order.payment_method !== "cash" &&
+          ["held", "shipped", "delivered"].includes(order.status) &&
+          order.return_status !== "opened" ? (
+          <Link to={`/dispute/${order.id}`}><GhostButton className="w-full">Report problem</GhostButton></Link>
+        ) : null}
       </div>
       <div className="mt-4 space-y-3">
         {order.delivery_method === "meetup" ? <SafeMeetupTimer orderId={order.id} /> : null}

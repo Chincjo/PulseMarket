@@ -2,6 +2,16 @@
 // reads return empty, save says not switched on yet. No money here.
 import { supabase } from "./supabase";
 
+// 15s ceiling (same as lib/email withTimeout) so a hung connection
+// never leaves a Seller ID check/save spinning for ever.
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Network timed out — check your connection and try again.")), ms);
+  });
+  return Promise.race([promise.finally(() => { if (timer) clearTimeout(timer); }), timeout]);
+}
+
 export const RESERVED_HANDLES = new Set([
   "admin", "administrator", "support", "official", "pulsemarket", "pulsehub",
   "pulse_market", "pulse_hub", "team", "staff", "moderator", "mod", "help",
@@ -21,7 +31,7 @@ export function validateSellerHandle(value) {
     return "Use 3 to 24 letters, numbers or _ only. Example: @richardshop";
   // Night 2026-12-27: phone anywhere in the ID (@shop8031234567,
   // @call08031234567) publishes a WhatsApp contact in the public @ID.
-  if (/^[0-9_]+$/.test(handle) || /[0-9]{10,}/.test(handle.replace(/_/g, ""))) // 2026-12-29: foreign numbers too (@call14155551234)
+  if (/^[0-9_]+$/.test(handle) || (handle.match(/[0-9]/g) || []).length >= 10) // 2026-12-29: 10+ digits anywhere, even split by letters (@0803a1234567); foreign numbers too
     return "Seller ID cannot look like a phone number.";
   // 2026-12-27: leetspeak folds before the reserved test (@adm1n,
   // @0fficial, @supp0rt, @ver1fied, @r1chard); 1 reads as i and as
@@ -54,7 +64,12 @@ export function validateSellerHandle(value) {
       // Morning 2026-12-29: @helpmarket/@markethelp/@teammarket/
       // @sellerteam/@therichard/@pmreal/@realpm walked past.
       || /^(help|team|seller|support|official|real|the)?(market|pm)(help|team|support|official|real)?$/.test(noTrail) || /^(seller|help|support)(team|desk)$/.test(noTrail)
-      || /^(the)?(richard|rio)(real|official)?$/.test(noTrail) && noTrail !== "richardshop";
+      || /^(the)?(richard|rio)(real|official)?$/.test(noTrail) && noTrail !== "richardshop"
+      // Night 2026-12-29: staff/team impersonation (@theteamshop,
+      // @realstaff, @realteam, @mystaff). Anchored, so honest
+      // @teamwear/@badminton/@helpfulshop pass; @richardshop is
+      // the example ID shown to sellers, so it stays allowed.
+      || /^(the|real|my|official)?(team|staff|admin|support|help|owner|system|mod|rio|richard)(shop|store|ng|pm|official|team|support)?$/.test(noTrail) && noTrail !== "richardshop";
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))
@@ -68,8 +83,8 @@ export async function fetchSellerHandles(userIds) {
   const ids = [...new Set((userIds || []).filter(Boolean))].slice(0, 200);
   if (!supabase || !ids.length) return {};
   try {
-    const { data, error } = await supabase.from("seller_handles")
-      .select("user_id, handle").in("user_id", ids);
+    const { data, error } = await withTimeout(supabase.from("seller_handles")
+      .select("user_id, handle").in("user_id", ids));
     if (error) return {};
     return Object.fromEntries((data || []).map((r) => [r.user_id, r.handle]));
   } catch { return {}; }
@@ -88,7 +103,7 @@ export async function checkSellerHandleAvailable(value, ownUserId) {
   if (!supabase) return { available: false, notOn: true, message: "Seller ID is saved as pending. It becomes active after verification approval." };
   // RPC also sees pending reservations without exposing who holds them.
   try {
-    const { data: free, error: rpcError } = await supabase.rpc("seller_handle_available", { p_handle: handle });
+    const { data: free, error: rpcError } = await withTimeout(supabase.rpc("seller_handle_available", { p_handle: handle }));
     if (!rpcError && typeof free === "boolean") {
       if (free) return { available: true, message: `@${handle} is available. It becomes active after verification approval.` };
       const mine = ownUserId ? await fetchSellerHandle(ownUserId) : null;
@@ -97,8 +112,8 @@ export async function checkSellerHandleAvailable(value, ownUserId) {
         : { available: false, taken: true, message: `@${handle} is already taken or reserved.` };
     }
   } catch { /* fall through to active-table check */ }
-  const { data, error } = await supabase.from("seller_handles")
-    .select("user_id, handle").eq("handle", handle).maybeSingle();
+  const { data, error } = await withTimeout(supabase.from("seller_handles")
+    .select("user_id, handle").eq("handle", handle).maybeSingle());
   if (error) return { available: false, notOn: true, message: "Seller ID is saved as pending. It becomes active after verification approval." };
   if (data && data.user_id !== ownUserId)
     return { available: false, taken: true, message: `@${handle} is already taken.` };
@@ -110,9 +125,9 @@ export async function saveSellerHandle(userId, value) {
   const problem = validateSellerHandle(handle);
   if (problem) throw new Error(problem);
   if (!supabase || !userId) throw new Error("Sign in first to claim your Seller ID.");
-  const { data, error } = await supabase.from("seller_handles")
+  const { data, error } = await withTimeout(supabase.from("seller_handles")
     .upsert({ user_id: userId, handle }, { onConflict: "user_id" })
-    .select("user_id, handle").single();
+    .select("user_id, handle").single());
   if (error) {
     const msg = String(error.message || "");
     if (/duplicate|unique/i.test(msg)) throw new Error(`@${handle} is already taken.`);
@@ -127,8 +142,8 @@ export async function findSellerIdByHandle(value) {
   const handle = normalizeSellerHandle(value);
   if (validateSellerHandle(handle) || !supabase) return null;
   try {
-    const { data, error } = await supabase.from("seller_handles")
-      .select("user_id").eq("handle", handle).maybeSingle();
+    const { data, error } = await withTimeout(supabase.from("seller_handles")
+      .select("user_id").eq("handle", handle).maybeSingle());
     return error ? null : data?.user_id || null;
   } catch { return null; }
 }
@@ -145,8 +160,8 @@ export async function requestSellerHandle(userId, value) {
   try {
     const active = await fetchSellerHandle(userId);
     if (active) return { status: "active", handle: active };
-    const { error } = await supabase.from("seller_handle_requests")
-      .upsert({ user_id: userId, handle }, { onConflict: "user_id" });
+    const { error } = await withTimeout(supabase.from("seller_handle_requests")
+      .upsert({ user_id: userId, handle }, { onConflict: "user_id" }));
     if (!error) {
       const nowActive = await fetchSellerHandle(userId);
       return nowActive === handle
@@ -163,8 +178,8 @@ export async function requestSellerHandle(userId, value) {
 export async function fetchSellerHandleRequest(userId) {
   if (!supabase || !userId) return null;
   try {
-    const { data, error } = await supabase.from("seller_handle_requests")
-      .select("handle, expires_at").eq("user_id", userId).maybeSingle();
+    const { data, error } = await withTimeout(supabase.from("seller_handle_requests")
+      .select("handle, expires_at").eq("user_id", userId).maybeSingle());
     if (error || !data) return null;
     return new Date(data.expires_at).getTime() > Date.now() ? data.handle : null;
   } catch { return null; }

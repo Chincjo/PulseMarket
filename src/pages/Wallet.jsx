@@ -49,6 +49,14 @@ function BalanceRow({ icon, label, sub, amount, last }) {
   );
 }
 
+function withTimeout(promise, ms = 15000) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise.finally(() => { if (timer) clearTimeout(timer); }), timeout]);
+}
+
 export default function Wallet() {
   const { user } = useAuth();
   // Night deep check 2026-11-29: balances are PER CURRENCY — the
@@ -146,9 +154,9 @@ export default function Wallet() {
     const stale = () => gen !== loadGenRef.current;
     setLoadingMore(true);
     try {
-      const { rows, failed } = await fetchLedgerChecked(uid, {
+      const { rows, failed } = await withTimeout(fetchLedgerChecked(uid, {
         before: { created_at: ledger[ledger.length - 1].createdAt, id: ledger[ledger.length - 1].id },
-      });
+      }));
       if (stale()) return;
       if (failed) {
         setLedgerFailed(true);
@@ -170,7 +178,9 @@ export default function Wallet() {
       // throw an unhandled rejection from this button handler.
       if (!stale()) setLedgerFailed(true);
     } finally {
-      if (!stale()) setLoadingMore(false);
+      // Always clear for the current mount (stale rows discarded
+      // above) — a stale page must not leave Load More stuck.
+      setLoadingMore(false);
     }
   }
 
