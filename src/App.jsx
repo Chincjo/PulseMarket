@@ -131,8 +131,8 @@ function Shell() {
   // Poll guards: the hourly auto-release must never run twice at once
   // (a slow check overlapping the next hour's tick), and neither poll
   // needs to run while the tab is hidden.
-  const autoReleaseRunning = useRef(false);
-  const reservationSweepRunning = useRef(false);
+  const autoReleaseRunning = useRef(null); // uid currently sweeping (2026-12-30)
+  const reservationSweepRunning = useRef(null);
   // Morning deep check 2026-12-02: first-check tracking for the
   // silent background re-checks — the loading screen must only show
   // for the FIRST server check of a sign-in. Background re-checks
@@ -143,6 +143,7 @@ function Shell() {
   // chat draft).
   const verifyUserRef = useRef(null);
   const verifyDoneRef = useRef(false);
+  const verifyRunningRef = useRef(false); // 2026-12-30 first-check in flight
 
   // Web animations (Dec 2026): header shrink + back-to-top both
   // key off whether the page has scrolled past 24px.
@@ -230,6 +231,15 @@ function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, loading]);
 
+  // 2026-12-30: invite links carry ?invite=PM-XXXXXX — keep it on
+  // this device so Verify can prefill it after signup.
+  useEffect(() => {
+    try {
+      const code = new URLSearchParams(location.search).get("invite") || "";
+      if (/^PM-[A-Z0-9]{6}$/i.test(code)) localStorage.setItem("pm-invite-code", code.toUpperCase());
+    } catch { /* storage unavailable */ }
+  }, [location.search]);
+
   useEffect(() => {
     applyAppearance(getSettings());
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -260,6 +270,10 @@ function Shell() {
     // duplicate does not.
     const lastBumpRef = { at: 0 };
     const bump = () => {
+      // 2026-12-30: focus/online during the FIRST check restarted
+      // it (cancelling the in-flight read + its 15s timer) — weak
+      // network + app-switching looped on Loading forever.
+      if (verifyRunningRef.current && !verifyDoneRef.current) return;
       const now = Date.now();
       if (now - lastBumpRef.at < 5000) return;
       lastBumpRef.at = now;
@@ -307,6 +321,7 @@ function Shell() {
     // untouched, so the next run is still a "first" check and the
     // loading screen is not lost.
     const isFirstCheck = verifyUserRef.current !== user.id || !verifyDoneRef.current;
+    verifyRunningRef.current = true;
     if (isFirstCheck) setVerifying(true);
     setVerifyTimedOut(false);
     // Milestone 20 (APP-16): ~15s ceiling on the FIRST server check
@@ -461,6 +476,7 @@ function Shell() {
           setVerifyTimedOut(false);
         }
       } finally {
+        verifyRunningRef.current = false;
         if (!cancelled) {
           if (timer) clearTimeout(timer);
           verifyUserRef.current = user.id;
@@ -582,22 +598,22 @@ function Shell() {
       // Each sweep has its own guard and runs independently: the old
       // early-return meant a slow auto-release check skipped the
       // reservation sweep for that whole hour.
-      if (!autoReleaseRunning.current) {
-        autoReleaseRunning.current = true;
+      if (autoReleaseRunning.current !== user.id) {
+        autoReleaseRunning.current = user.id;
         runAutoReleaseCheck(user)
           .catch(() => {})
           .finally(() => {
-            autoReleaseRunning.current = false;
+            if (autoReleaseRunning.current === user.id) autoReleaseRunning.current = null;
           });
       }
       // Listing expiry warnings run server-side (pg_cron, M71);
       // M71 revoked client execute, so no client sweep call here.
-      if (!reservationSweepRunning.current) {
-        reservationSweepRunning.current = true;
+      if (reservationSweepRunning.current !== user.id) {
+        reservationSweepRunning.current = user.id;
         runReservationExpirySweep(user)
           .catch(() => {})
           .finally(() => {
-            reservationSweepRunning.current = false;
+            if (reservationSweepRunning.current === user.id) reservationSweepRunning.current = null;
           });
       }
     };
@@ -606,7 +622,8 @@ function Shell() {
       if (!document.hidden) runOnce();
     }, 60 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]); // 2026-12-30: token refresh must not re-run sweeps
 
   // Milestone 10: unread notification count for the header bell,
   // refreshed every minute while signed in.

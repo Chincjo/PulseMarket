@@ -130,7 +130,9 @@ function ExchangeSteps({ offer, isOwner, currency, deliveryMethods, onChange, on
 export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
   const [nowMs] = useState(() => Date.now());
   const currency = listing.currency || "NGN";
-  const [offers, setOffers] = useState([]);
+  const [offersState, setOffersState] = useState({ key: "", rows: [] });
+  const offersKey = `${listing.id}|${user?.id || ""}`; // 2026-12-30 no previous-user offers
+  const offers = offersState.key === offersKey ? offersState.rows : [];
   const [type, setType] = useState("item");
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
@@ -152,7 +154,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
       const rows = await fetchSwapOffers(listing.id);
       // One reload after a real expiry flip, never a loop.
       if (!retried && await expireOverdueSwapOffers(rows)) return load(true);
-      setOffers(rows);
+      setOffersState({ key: offersKey, rows });
     } catch { setError("Could not load swap offers — check your connection and reload."); }
   };
   useEffect(() => { if (user) load(); }, [listing.id, user?.id]); // eslint-disable-line

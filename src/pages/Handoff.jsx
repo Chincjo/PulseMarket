@@ -520,6 +520,9 @@ export default function Handoff() {
           Order {order.code} · You are the {role}.
         </p>
       </div>
+      {/* 2026-12-30: wrong-code feedback was below the fold. */}
+      {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
+      {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {frozen && (
         <section className="rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950">
@@ -835,9 +838,6 @@ export default function Handoff() {
           <p className="mt-2 text-xs text-neutral-500">Waiting for the other side — the handoff completes when both sides confirm.</p>
         )}
       </section>
-
-      {notice && <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-900">{notice}</p>}
-      {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       <p className="text-xs text-neutral-400">
         Handoff for order {order.code}. Something wrong? Support: {OWNER_EMAIL}

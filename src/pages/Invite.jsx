@@ -137,7 +137,7 @@ export default function Invite() {
     );
   }
 
-  const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely: ${window.location.origin}/signup`;
+  const shareMessage = `Join PulseMarket with my invite code ${code} — verified people buy and sell safely: ${window.location.origin}/signup?invite=${encodeURIComponent(code)}`; // 2026-12-30 code rides the link
 
   async function copyCode() {
     setCopyError("");

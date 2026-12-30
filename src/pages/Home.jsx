@@ -28,11 +28,17 @@ export default function Home({ user, verification }) {
   // Fix 9: feed tabs + saved (watchlist) ids for the bookmark button.
   const [tab, setTab] = useState("foryou");
   const [savedIds, setSavedIds] = useState(() => new Set());
+  const saveDirtyRef = useRef(new Map()); // 2026-12-30 toggles before first fetch lands
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
     fetchWatchlistIds(user.id).then((ids) => {
-      if (!cancelled) setSavedIds(new Set(ids));
+      if (cancelled) return;
+      setSavedIds((prev) => {
+        const s = new Set(ids);
+        for (const [id, val] of saveDirtyRef.current) { if (val) s.add(id); else s.delete(id); }
+        return s.size || prev.size ? s : prev;
+      });
     });
     return () => { cancelled = true; };
   }, [user]);
@@ -42,6 +48,7 @@ export default function Home({ user, verification }) {
     if (saveBusyRef.current.has(listing.id)) return;
     saveBusyRef.current.add(listing.id);
     const next = !savedIds.has(listing.id);
+    saveDirtyRef.current.set(listing.id, next);
     setSavedIds((prev) => { const s = new Set(prev); if (next) s.add(listing.id); else s.delete(listing.id); return s; });
     try {
       const ok = await setWatchlisted(user.id, listing.id, next);

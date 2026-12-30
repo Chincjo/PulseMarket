@@ -1097,6 +1097,7 @@ export default function ChatThread({ verification }) {
               const offerAgeMs = m.created_at ? nowMs - new Date(m.created_at).getTime() : 0;
               const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
               const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired && !hasOpenOrder;
+              const canDeclineExpired = !mine && m.offer_status === "pending" && offerExpired && !isBlocked; // 2026-12-30 clear stale offers
               return (
                 <div key={m.id} className="space-y-3">
                   {daySep}
@@ -1141,10 +1142,17 @@ export default function ChatThread({ verification }) {
                     {" · "}
                     {timeAgo(m.created_at)}
                   </p>
-                  {mine && m.offer_status === "pending" && !offerExpired ? (
+                  {mine && m.offer_status === "pending" ? ( // 2026-12-30 expired offers stay withdrawable
                     <div className="mt-3">
                       <GhostButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "declined")}>
                         {respondingId === m.id ? "Saving…" : "Withdraw offer"}
+                      </GhostButton>
+                    </div>
+                  ) : null}
+                  {canDeclineExpired ? (
+                    <div className="mt-3">
+                      <GhostButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "declined")}>
+                        {respondingId === m.id ? "Saving…" : "Decline expired offer"}
                       </GhostButton>
                     </div>
                   ) : null}

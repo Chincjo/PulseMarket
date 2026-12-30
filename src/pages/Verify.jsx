@@ -237,7 +237,10 @@ export default function Verify({ onVerified, initialVerification }) {
   const [govId, setGovId] = useState(null);
   const [selfieFile, setSelfieFile] = useState(null);
   const [govIdFile, setGovIdFile] = useState(null);
-  const [referralCode, setReferralCode] = useState(savedForUser?.referredBy || "");
+  const [referralCode, setReferralCode] = useState(savedForUser?.referredBy || (() => {
+    try { const c = localStorage.getItem("pm-invite-code") || ""; return /^PM-[A-Z0-9]{6}$/.test(c) ? c : ""; }
+    catch { return ""; }
+  })()); // 2026-12-30 prefill from invite link
   const [idFront, setIdFront] = useState(null);
   const [idBack, setIdBack] = useState(null);
   // The picked files themselves (the previews above are data URLs for

@@ -139,8 +139,10 @@ export function hasContactDetails(text) {
   if ((v.match(/@[\w.]{4,}/g) || []).some((h) => h.toLowerCase() !== "@pulsemarket")) return true; // bare @handle; 2026-12-29: adding @pulsemarket used to shield a second handle
   if (/\b(discord|facebook|twitter|x|fb)\s*[:@]\s*@?[\w.]{2,}/i.test(v)) return true;
   if (/\b(x|twitter|discord|facebook)\s+handle\s+@?[\w.]{2,}/i.test(v)) return true;
-  if (/\b[\w-]+\s+dot\s+(com|net|org|ng|io|co|me|ly|ee|xyz)\b/i.test(v)) return true;
+  if (/\b[\w-]+\s+dot\s+(com|net|org|ng|io|co|me|ly|ee|xyz|shop|store|online|app)\b/i.test(v)) return true; // 2026-12-30: 'richard dot shop' passed
   if (/\bwww\s+[\w-]+\s+(com|net|org|ng)\b/i.test(v)) return true;
+  // 2026-12-30: solicitation without the detail itself passed.
+  if (/\b(ask|dm|message|text|call)\s+(me\s+)?for\s+(my\s+)?(number|phone|bank details|account details|account number)\b/i.test(v)) return true;
   if (/\b(let'?s|lets|talk|chat|message|text|call|reach me|contact me)\b[^.]{0,20}\boutside\b/i.test(v)) return true;
   if (/\b(phone number|number|contact|handle)\s+(is\s+)?in my (profile|bio)\b/i.test(v)) return true;
   // Night 2026-12-23 bypasses: "my x is richard123", bare linktree,
@@ -253,7 +255,7 @@ export function hasContactDetails(text) {
   const dotted = honest.replace(/\b(?:[a-z]\.){2,}[a-z]\b/g, (m) => m.replace(/\./g, ""))
     .replace(/\b(tik|insta|whats|face|tele|snap)\.(tok|gram|app|book)\b/g, "$1$2");
   if (/\b(tiktok|instagram|insta|whatsapp|facebook|telegram|snapchat)\s+@?[\w.]{3,}/i.test(dotted)
-      && !/\b(tiktok|instagram|insta|whatsapp|facebook|telegram|snapchat)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|themed|style|top|skirt|sneakers|ring|light|phone|case|cover)\b/i.test(dotted)) return true;
+      && !/\b(tiktok|instagram|insta|whatsapp|facebook|telegram|snapchat)\s+(dress|shirt|shoes|bag|cap|hoodie|book|app|themed|style|top|skirt|gown|sneakers|ring|light|phone|case|cover|shop|filter|print|photo|picture|video|song|music|dance|trend|challenge|account|page|seller|buyer|only|please|me|here|bird|logo|tutorial|server|leggings|trouser|trousers|jacket)\b/i.test(dotted)) return true; // 2026-12-30 honest instagram-shop/snapchat-filter pass
   if (/\b(cash ?app|paypal|venmo|zelle|wise|revolut|payoneer|skrill|neteller)\s*(is\s+|[:@-]\s*)?@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|tutorial|guide|choice|decision|buy|move|one|words|man|woman)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\bpay me direct(ly)?\b/i.test(honest)) return true;
   if (/\b(dm|message|chat) (me )?for (my )?(number|phone|contact|whatsapp|details)\b/i.test(honest)) return true;

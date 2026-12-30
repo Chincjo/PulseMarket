@@ -31,7 +31,7 @@ SOON.forEach(([name,desc])=>{const b=el("button",null,"tile soon");b.type="butto
 function openModal(title,text,tag){$("modal-title").textContent=title;$("modal-text").textContent=text;$("modal-tag").textContent=tag||"PulseHub";$("modal").hidden=false;$("modal-close").focus()}
 $("modal-close").addEventListener("click",()=>$("modal").hidden=true);
 $("modal").addEventListener("click",e=>{if(e.target===$("modal"))$("modal").hidden=true});
-$("help-btn").addEventListener("click",()=>openModal("Help","PulseHub helps with shop pages, price checks and learning. No money is held in PulseHub. Buy and sell on PulseMarket, where money is held until buyer confirms.","Help"));
+$("help-btn").addEventListener("click",()=>openModal("Help","PulseHub helps with shop pages, price checks and learning. No money is held in PulseHub. Buy and sell on PulseMarket, where money is held until buyer confirms (48-hour auto-release if they stay silent).","Help"));
 $("about-btn").addEventListener("click",()=>openModal("About PulseHub","PulseHub is the companion app for PulseMarket sellers and buyers. Version Preview 1.","About"));
 function offline(){ $("offline").hidden=navigator.onLine }
 addEventListener("online",offline);addEventListener("offline",offline);offline();
@@ -88,7 +88,7 @@ function itemRow(title,link,label){const d=el("div",null,"item");d.appendChild(e
 function renderMyShop(){if(!shop)return;$("my-shop-name").textContent=shop.name;
  $("my-shop-meta").textContent="Seller ID: @"+shop.linkName+" · "+shop.country;
  $("my-shop-story").textContent=shop.story||"Good items, clear photos.";
- $("my-shop-status").textContent=shop.added?"Link Check Pending":"Preview Ready";
+ $("my-shop-status").textContent=shop.added?"Saved on this phone":"Preview Ready";
  $("shop-code").textContent="This shop preview lives on this phone only \u2014 the link does not open your shop for other people. Share your Seller ID @"+shop.linkName+" so people can find you on PulseMarket.";
  const box=$("my-items");box.replaceChildren();
  shop.items.forEach(it=>{const link=validListing(it.link);if(link)box.appendChild(itemRow(it.title,link))});
@@ -150,7 +150,7 @@ $("check-result-btn").addEventListener("click",()=>{if(!guideCat)return;
  $("result-text").textContent=lastResult;$("check-result").hidden=false;$("check-result").scrollIntoView({behavior:"smooth"})});
 $("copy-result").addEventListener("click",()=>{if(lastResult)copyText(lastResult,"Result copied")});
 $("ai-clip-btn").addEventListener("click",()=>{const item=($("check-search").value.trim()||activeCat);
- $("ai-clip-text").textContent="Hook: "+item+" — check the condition before you pay. Caption: "+item+" on PulseMarket. Money held until buyer confirms. #PulseMarket #BuySafe";});
+ $("ai-clip-text").textContent="Hook: "+item+" — check the condition before you pay. Caption: "+item+" on PulseMarket. Money held until buyer confirms, or 48-hour auto-release. #PulseMarket #BuySafe";});
 
 /* Learn */
 const LESSONS=[
@@ -200,7 +200,7 @@ $("lesson-next").addEventListener("click",()=>{const after=LESSONS.findIndex((_,
 $("share-progress").addEventListener("click",()=>shareText("PulseHub Learn","I finished "+done.length+" of 10 PulseHub seller lessons."));
 
 function refreshStatus(){renderLearn();
- const status=shop?(shop.added?"Shop: Link Check Pending":"Shop preview ready"):"No shop yet";
+ const status=shop?(shop.added?"Shop: saved on this phone":"Shop preview ready"):"No shop yet";
  $("home-shop-status").textContent=status;$("me-shop-status").textContent=status;
  $("open-my-shop").hidden=!shop;
  $("shop-home-title").textContent=shop?shop.name:"No shop yet";

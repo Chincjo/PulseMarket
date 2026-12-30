@@ -1985,6 +1985,9 @@ function AdminPanel() {
   }
 
   const openDisputes = disputes.filter((d) => d.status === "open" || d.status === "under_review");
+  // 2026-12-30: resolved refund+return disputes stay reviewable so
+  // return-shipping split/paid/booked can still be finished.
+  const reviewableDisputes = [...openDisputes, ...disputes.filter((d) => d.status === "resolved" && d.resolution_outcome === "refund_return")];
   const resolvedDisputes = disputes.filter((d) => d.status === "resolved");
   const selected = disputes.find((d) => d.id === selectedId) || null;
 
@@ -2229,11 +2232,11 @@ function AdminPanel() {
           {/* (a) Open disputes */}
           <section className="mt-6">
             <h2 className="font-semibold">Open disputes ({openDisputes.length})</h2>
-            {openDisputes.length === 0 ? (
+            {reviewableDisputes.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No open disputes.</p>
             ) : (
               <ul className="mt-2 space-y-2">
-                {openDisputes.map((d) => (
+                {reviewableDisputes.map((d) => (
                   <li
                     key={d.id}
                     className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950"
@@ -2372,7 +2375,7 @@ function AdminPanel() {
                                 <label className="text-xs font-semibold text-neutral-500" htmlFor="booking-ref">Booking reference</label>
                                 <input id="booking-ref" type="text" className={`${inputCls} mt-1`} value={bookingRef} onChange={(e) => setBookingRef(e.target.value.slice(0, 120))} placeholder="GIG booking ref" />
                               </div>
-                              <PrimaryButton type="submit" disabled={busyAction !== "" || !returnShipping.buyer_paid_at || !returnShipping.seller_paid_at}>Book return</PrimaryButton>
+                              <PrimaryButton type="submit" disabled={busyAction !== "" || (Number(returnShipping.buyer_share) > 0 && !returnShipping.buyer_paid_at) || (Number(returnShipping.seller_share) > 0 && !returnShipping.seller_paid_at)}>Book return</PrimaryButton>
                             </form>
                           ) : null}
                         </div>
@@ -2400,6 +2403,7 @@ function AdminPanel() {
                           </div>
                         )}
 
+                        {d.status !== "resolved" ? (<>
                         <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                           <p className="text-xs font-semibold text-neutral-500">Send part of the held money to the seller</p>
                           <p className="mt-1 text-xs text-neutral-500">
@@ -2493,6 +2497,7 @@ function AdminPanel() {
                             </PrimaryButton>
                           </div>
                         </form>
+                        </>) : <p className="mt-4 text-sm text-neutral-500">Resolved — finish the return shipping above (split, paid, booked).</p>}
                       </div>
                     ) : null}
                   </li>

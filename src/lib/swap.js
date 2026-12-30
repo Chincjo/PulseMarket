@@ -13,6 +13,7 @@ import { SUGGEST_PRICE } from "./fees";
 import { LISTING_PHOTOS_BUCKET, hasFakeTrustMark } from "./listings";
 import { hasContactDetails } from "./contactGuard";
 import { isListingExpired } from "./plans";
+import { withTimeout } from "./email"; // 2026-12-30 swap calls had no ceiling
 
 // Damage scale Richard asked for: value drops with dents and
 // scratches. The seller picks the honest level; photos + video
@@ -89,23 +90,23 @@ export async function uploadSwapVideo(userId, file) {
   if (!["mp4", "mov", "webm"].includes(ext)) // bucket MIME list rejects m4v/3gp — refuse honestly here
     throw new Error("That file is not a video — choose an MP4, MOV or WebM video.");
   const path = `${userId}/swap-${Date.now()}.${ext}`;
-  const { error } = await supabase.storage
+  const { error } = await withTimeout(supabase.storage
     .from(LISTING_PHOTOS_BUCKET)
-    .upload(path, file, { contentType: file.type?.startsWith("video/") ? file.type : `video/${ext === "mov" ? "quicktime" : ext}`, upsert: false });
+    .upload(path, file, { contentType: file.type?.startsWith("video/") ? file.type : `video/${ext === "mov" ? "quicktime" : ext}`, upsert: false }), 60000);
   if (error) throw error;
   return supabase.storage.from(LISTING_PHOTOS_BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
 export async function fetchSwapListingsChecked(limit = 100) {
   if (!supabase) return { rows: [], failed: true };
-  const { data, error } = await supabase
+  const { data, error } = await withTimeout(supabase
     .from("listings").select("*")
     .eq("status", "active").eq("listing_type", "swap")
     // 2026-12-19: expiry in the query — 100 expired-newest used to
     // starve the page while live items sat past the limit.
     .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
-    .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
+    .limit(Math.max(1, Math.min(200, Number(limit) || 100))));
   if (error) return { rows: [], failed: true, notOn: notOn(error) };
   // Expired swap items leave the browse list too (30-day life).
   return { rows: (data || []).filter((l) => !isListingExpired(l)), failed: false };
@@ -183,13 +184,13 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
   for (const n of [moneyAmount, topUpAmount, offerEstimate])
     if (n != null && (!Number.isInteger(Number(n)) || Number(n) < 0 || Number(n) > cap))
       throw new Error("That money amount does not look right — whole numbers only.");
-  const { data, error } = await supabase.from("swap_offers").insert({
+  const { data, error } = await withTimeout(supabase.from("swap_offers").insert({
     listing_id: listingId, offerer_id: offererId, offer_type: offerType,
     offer_title: title || null, offer_description: description || null,
     offer_photos: photos || [], money_amount: offerType === "money" ? Number(moneyAmount) : null,
     top_up_amount: offerType === "item" && topUpAmount > 0 ? topUpAmount : null,
     offer_estimate: offerType === "item" && offerEstimate > 0 ? offerEstimate : null,
-  }).select().single();
+  }).select().single());
   if (error) {
     throw new Error(notOn(error)
       ? "Swap is not switched on yet — the owner is setting it up. Try again soon."
@@ -202,10 +203,10 @@ export async function createSwapOffer({ listingId, offererId, offerType, title, 
 // an offerer sees only their own.
 export async function fetchSwapOffers(listingId) {
   if (!supabase || !listingId) return [];
-  const { data, error } = await supabase
+  const { data, error } = await withTimeout(supabase
     .from("swap_offers").select("*")
     .eq("listing_id", listingId)
-    .order("created_at", { ascending: false }).limit(100);
+    .order("created_at", { ascending: false }).limit(100));
   if (error) { if (notOn(error)) return []; throw new Error("Could not load swap offers."); }
   const rows = data || [];
   // Night deep check 2026-12-21: 100 newer offers could bury the
@@ -294,7 +295,7 @@ export async function setSwapOfferStatus(offerId, status) {
   // Night check 2026-12-14: an expired offer must not be acceptable
   // just because nobody loaded the panel to flip it to expired.
   if (status === "accepted") q = q.gt("expires_at", new Date().toISOString());
-  const { data, error } = await q.select().maybeSingle();
+  const { data, error } = await withTimeout(q.select().maybeSingle());
   if (error) throw new Error(error.code === "23505"
     ? "Another offer on this item was just accepted — refresh and check."
     : error.message || "Could not update that offer.");
@@ -326,7 +327,7 @@ export async function updateSwapExchange(offerId, patch) {
   q = clean.exchange_status === "disputed"
     ? q.or("exchange_status.is.null,exchange_status.neq.disputed")
     : q.or("exchange_status.is.null,exchange_status.neq.disputed");
-  const { data, error } = await q.select().maybeSingle();
+  const { data, error } = await withTimeout(q.select().maybeSingle());
   if (!error && !data) throw new Error("This swap has moved on — refresh to see its current state.");
   if (error) throw new Error(notOn(error)
     ? "Swap is not switched on yet — the owner is setting it up."

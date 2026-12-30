@@ -1130,12 +1130,10 @@ export async function respondOffer(messageId, decision) {
         return false;
       }
       if (decision === "accepted") {
-        const asking = Number(listingRow.price);
-        if (Number.isFinite(asking) && asking > 0 && Number(msg.offer_amount) > asking) {
-          lastGateError = `The seller lowered the price to ${formatMoney(asking, offerCurrency)} — this offer of ${formatMoney(msg.offer_amount, offerCurrency)} is above it now.`;
-          dbError(lastGateError, "respond to offer");
-          return false;
-        }
+        // 2026-12-30: no above-asking refusal here — M83 removed
+        // it server-side on purpose (seller lowering the price
+        // after an offer made honest accepts impossible) and
+        // checkout charges min(agreed, listing). App now matches.
         // Morning deep check 2026-12-01: accepting never checked
         // whether the listing is still on the market — a second
         // conversation could accept its offer after buyer A had

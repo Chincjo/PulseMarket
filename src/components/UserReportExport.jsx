@@ -1,6 +1,6 @@
 // Milestone 61 — /admin Export user report section. Owner gate is
 // the /admin page itself plus pm_is_owner() in the RPCs.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { exportUserReport, reportToText, searchUsersForReport } from "../lib/userReport";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
 
@@ -12,9 +12,13 @@ export default function UserReportExport() {
   const [busy, setBusy] = useState("");
   const [copied, setCopied] = useState(false);
 
+  const busyRef = useRef(false); // 2026-12-30 Enter-key double-run guard
   async function run(label, fn) {
-    setBusy(label); setError("");
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(label); setError(""); setCopied(false);
     try { await fn(); } catch (e) { setError(e?.message || "Export failed."); }
+    busyRef.current = false;
     setBusy("");
   }
   const search = () => run("search", async () => {
@@ -25,7 +29,7 @@ export default function UserReportExport() {
   function download(name, text, type) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type }));
-    a.download = name; a.click(); URL.revokeObjectURL(a.href);
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); // 2026-12-30 Safari cancel fix
   }
   function printReport() {
     const w = window.open("", "_blank");

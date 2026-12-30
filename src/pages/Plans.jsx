@@ -48,9 +48,12 @@ export default function Plans() {
 
   const active = currentPlan(plans);
   const pending = plans.find((p) => p.status === "pending_payment");
+  const [nowMs] = useState(() => Date.now());
+  const stacked = plans.find((p) => p.status === "active" && p.starts_at && new Date(p.starts_at).getTime() > nowMs); // 2026-12-30
 
   async function choose(plan) {
     if (!user) { setError("Sign in first — plans belong to your seller account."); return; }
+    if (busyRef.current || loadFailed || pending) return; // 2026-12-30
     // No-auto-renew terms stated before every purchase (2026-12-16).
     if (!window.confirm(
       `${plan.label} plan — ${formatMoney(plan.amount, "NGN")}, paid once by hand. ` +
@@ -59,7 +62,6 @@ export default function Plans() {
       (active ? " Your current plan keeps running; this one starts after it ends." : "") +
       " Continue?"
     )) return;
-    if (busyRef.current) return;
     busyRef.current = true;
     setBusy(plan.months);
     setError(""); setNotice("");
@@ -72,7 +74,9 @@ export default function Plans() {
       );
       await reload();
     } catch (err) {
-      // On timeout the request may still have landed — check first.
+      // On timeout the request may still have landed — reload so
+      // the pending row shows and Choose stays blocked (2026-12-30).
+      if (/timed out/i.test(err?.message || "")) await reload();
       setError(/timed out/i.test(err?.message || "")
         ? "That timed out — your plan request may still have gone through. Refresh this page and check above before requesting again, so you do not request or pay twice."
         : err?.message || "Could not request that plan. Try again.");
@@ -115,6 +119,11 @@ export default function Plans() {
           <p className="mt-1">Use a boost from My listings — tap “Use plan boost” on any live item.</p>
         </div>
       ) : null}
+      {!loading && stacked ? (
+        <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+          Another plan is already paid and starts {fmtDate(stacked.starts_at)} — you do not need to buy again yet.
+        </p>
+      ) : null}
       {!loading && pending ? (
         <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
           <p className="font-bold">Plan waiting for payment confirmation</p>
@@ -127,7 +136,7 @@ export default function Plans() {
             if (busyRef.current || !window.confirm("Cancel this plan request?")) return;
             busyRef.current = true; setBusy("cancel");
             try { await withTimeout(cancelOwnPlanRequest()); setNotice("Plan request cancelled."); await reload(); }
-            catch (err) { setError(/timed out/i.test(err?.message || "")
+            catch (err) { if (/timed out/i.test(err?.message || "")) await reload(); setError(/timed out/i.test(err?.message || "")
               ? "That timed out — the cancellation may still have gone through. Refresh this page and check whether the request is still showing before cancelling again."
               : err?.message || "Could not cancel that plan request."); }
             finally { busyRef.current = false; setBusy(null); }

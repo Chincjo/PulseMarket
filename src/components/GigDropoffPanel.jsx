@@ -54,7 +54,7 @@ export function GigSellerPanel({ order }) {
 export function GigAdminQueue() {
   const [rows, setRows] = useState([]); const [buyers, setBuyers] = useState([]); const [forms, setForms] = useState({}); const [msg, setMsg] = useState(""); const [busyId, setBusyId] = useState(""); const [loading, setLoading] = useState(true);
   const busyRef = useRef(false); // synchronous double-tap guard (busyId state lags a render)
-  const load = () => { Promise.allSettled([fetchGigQueue().then(setRows), fetchGigDeliveryQueue().then(setBuyers)]).then((r) => { const bad = r.find((x) => x.status === "rejected"); if (bad) setMsg(bad.reason?.message || "Could not load the GIG queue — refresh."); setLoading(false); }); };
+  const load = () => Promise.allSettled([fetchGigQueue().then(setRows), fetchGigDeliveryQueue().then(setBuyers)]).then((r) => { const bad = r.find((x) => x.status === "rejected"); if (bad) setMsg(bad.reason?.message || "Could not load the GIG queue — refresh."); setLoading(false); }); // 2026-12-30 returns promise so actions await it
   useEffect(() => { load(); }, []);
   // Night deep check 2026-12-25: first keystroke used to rebuild the
   // form from blanks with paid:true, wiping the row's saved park/cost
@@ -82,9 +82,9 @@ export function GigAdminQueue() {
         <label className="flex gap-2"><input type="checkbox" checked={f.paid} onChange={(e) => set(r.order_id, r, false, "paid", e.target.checked)} /> Richard has paid GIG</label>
         {r.order?.frozen && <p className="font-semibold text-red-600">Frozen — a dispute is open. Do not pay GIG or assign until the team resolves it.</p>}
         <PrimaryButton className="w-full py-3" disabled={!!busyId || r.order?.frozen || !f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()}
-          onClick={() => runRow(r.order_id, async () => { try { const s = await assignGigDropoff(r, f); setMsg(`Seller notified. Difference ${formatMoney(s.difference || 0, r.order?.currency)} (${s.payment_status}).`); load(); } catch (e) { setMsg(e.message); } })}>
+          onClick={() => runRow(r.order_id, async () => { try { const s = await assignGigDropoff(r, f); setMsg(`Seller notified. Difference ${formatMoney(s.difference || 0, r.order?.currency)} (${s.payment_status}).`); await load(); } catch (e) { setMsg(e.message); } })}>
           Assign park + notify seller</PrimaryButton>
-        {!r.paid_at && <GhostButton disabled={!!busyId} onClick={() => runRow(r.order_id, async () => { if (!window.confirm("Undo GIG direct-pay for this order? The seller ships it themselves and gets the carrier money at release. Only while GIG is unpaid.")) return; try { await clearGigDirectPay(r.order_id); setMsg("GIG direct-pay undone — seller can request again or ship themselves."); load(); } catch (e) { setMsg(e.message); } })}>Undo GIG direct-pay (unpaid only)</GhostButton>}
+        {!r.paid_at && <GhostButton disabled={!!busyId} onClick={() => runRow(r.order_id, async () => { if (!window.confirm("Undo GIG direct-pay for this order? The seller ships it themselves and gets the carrier money at release. Only while GIG is unpaid.")) return; try { await clearGigDirectPay(r.order_id); setMsg("GIG direct-pay undone — seller can request again or ship themselves."); await load(); } catch (e) { setMsg(e.message); } })}>Undo GIG direct-pay (unpaid only)</GhostButton>}
       </div>;
     })}
     <h3 className="pt-2 font-semibold">Buyer delivery places ({buyers.length})</h3>
@@ -107,7 +107,7 @@ export function GigAdminQueue() {
         <label className="flex gap-2"><input type="checkbox" checked={f.ready} disabled={r.order?.frozen} onChange={(e) => set(key, r, true, "ready", e.target.checked)} /> Parcel ready for pickup</label>
         {r.order?.frozen && <p className="font-semibold text-red-600">Frozen — a dispute is open. Do not assign a buyer place or mark ready until the team resolves it.</p>}
         <PrimaryButton className="w-full py-3" disabled={!!busyId || r.order?.frozen || (f.mode === "pickup" && (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()))}
-          onClick={() => runRow(key, async () => { try { await assignGigDelivery(r, f); setMsg("Buyer notified with delivery place."); load(); } catch (e) { setMsg(e.message); } })}>
+          onClick={() => runRow(key, async () => { try { await assignGigDelivery(r, f); setMsg("Buyer notified with delivery place."); await load(); } catch (e) { setMsg(e.message); } })}>
           Save buyer place + notify buyer</PrimaryButton>
       </div>;
     })}

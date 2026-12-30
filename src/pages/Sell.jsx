@@ -341,7 +341,7 @@ export default function Sell({ verification }) {
       try {
         const prefix = `${supabase.supabaseUrl}/storage/v1/object/public/${LISTING_PHOTOS_BUCKET}/`;
         const paths = urls.filter((u) => typeof u === "string" && u.startsWith(prefix)).map((u) => u.slice(prefix.length));
-        if (paths.length) await supabase.storage.from(LISTING_PHOTOS_BUCKET).remove(paths);
+        if (paths.length) await withTimeout(supabase.storage.from(LISTING_PHOTOS_BUCKET).remove(paths), 15000); // 2026-12-30 hung remove trapped Publishing
       } catch { /* best effort */ }
     };
     try {

@@ -1294,7 +1294,10 @@ export async function markReturnBooked(orderId, bookingRef) {
   const row = await fetchReturnShipping(orderId);
   if (!row) throw new Error("Save the return shipping split first.");
   if (row.booked_at) throw new Error("This return is already booked.");
-  if (!row.buyer_paid_at || !row.seller_paid_at) {
+  // 2026-12-30: a net-0 split (discount covers all) needs no
+  // paid stamps — DB already allowed booking it; app now matches.
+  if ((Number(row.buyer_share) > 0 && !row.buyer_paid_at) ||
+      (Number(row.seller_share) > 0 && !row.seller_paid_at)) {
     throw new Error("Both shares must be marked paid before the return can be booked.");
   }
   const { data, error } = await supabase

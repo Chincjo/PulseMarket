@@ -2143,13 +2143,20 @@ export async function duplicateListing(listing) {
     // Morning deep check 2026-12-29: a live agreed bargain or pending
     // swap offers also mean one physical item is spoken for —
     // duplicating made a second sellable copy (double-sell).
-    const { data: liveRow, error: liveErr } = await supabase.from("listings")
-      .select("agreed_price, agreed_expires_at").eq("id", listing.id).maybeSingle();
+    // 2026-12-30: agreed price/terms live on conversations, not
+    // listings — the old select named columns that do not exist,
+    // so every Duplicate tap failed. Mirror agreedPriceLive.
+    const { data: convs, error: liveErr } = await supabase.from("conversations")
+      .select("agreed_price, agreed_terms").eq("listing_id", listing.id)
+      .not("agreed_price", "is", null).limit(20);
     if (liveErr) throw new Error("Could not check this listing — try again before duplicating it.");
-    if (liveRow?.agreed_price && liveRow.agreed_expires_at && new Date(liveRow.agreed_expires_at).getTime() > Date.now())
+    if ((convs || []).some((c) => agreedPriceLive(c.agreed_price, c.agreed_terms)))
       throw new Error("This item has a live agreed bargain — finish that deal before duplicating it.");
+    // Stale pending offers (past the 7-day accept window) no
+    // longer block — they can never be accepted.
     const { data: pend, error: pendErr } = await supabase.from("swap_offers")
-      .select("id").eq("listing_id", listing.id).eq("status", "pending").limit(1);
+      .select("id").eq("listing_id", listing.id).eq("status", "pending")
+      .gt("created_at", new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()).limit(1);
     if (pendErr) throw new Error("Could not check this listing — try again before duplicating it.");
     if (pend?.length)
       throw new Error("This item has pending swap offers — finish or decline them before duplicating it.");
@@ -2663,12 +2670,15 @@ export async function isWatchlisted(userId, listingId) {
   return (data || []).length > 0;
 }
 
+const timedRace = (p, ms = 15000) => Promise.race([p,
+  new Promise((_, rej) => setTimeout(() => rej(new Error("timed out")), ms))]);
+
 export async function setWatchlisted(userId, listingId, saved) {
   if (!supabase || !userId) return false;
   if (saved) {
-    const { error } = await supabase
+    const { error } = await timedRace(supabase
       .from("watchlist")
-      .insert({ user_id: userId, listing_id: listingId });
+      .insert({ user_id: userId, listing_id: listingId })).catch(() => ({ error: { message: "timed out" } })); // 2026-12-30
     if (error) {
       // Already saved — a double tap, or the same save from another
       // device, hits the (user, listing) key. That is a success, not
@@ -2678,11 +2688,11 @@ export async function setWatchlisted(userId, listingId, saved) {
       return false;
     }
   } else {
-    const { error } = await supabase
+    const { error } = await timedRace(supabase
       .from("watchlist")
       .delete()
       .eq("user_id", userId)
-      .eq("listing_id", listingId);
+      .eq("listing_id", listingId)).catch(() => ({ error: { message: "timed out" } }));
     if (error) {
       dbError(error, "remove from watchlist");
       return false;
