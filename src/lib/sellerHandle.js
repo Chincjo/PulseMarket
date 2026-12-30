@@ -69,7 +69,13 @@ export function validateSellerHandle(value) {
       // @realstaff, @realteam, @mystaff). Anchored, so honest
       // @teamwear/@badminton/@helpfulshop pass; @richardshop is
       // the example ID shown to sellers, so it stays allowed.
-      || /^(the|real|my|official)?(team|staff|admin|support|help|owner|system|mod|rio|richard)(shop|store|ng|pm|official|team|support)?$/.test(noTrail) && noTrail !== "richardshop";
+      || /^(the|real|my|official)?(team|staff|admin|support|help|owner|system|mod|rio|richard)(shop|store|ng|pm|official|team|support)?$/.test(noTrail) && noTrail !== "richardshop"
+      // Night 2026-12-30: @richardshop lookalikes + team-sounding
+      // IDs. Anchored, so @teamwear/@carefulshop pass; the exact
+      // example @richardshop stays allowed (noTrail strips digits,
+      // so @richardshop1 lands here too — exact handle exempted).
+      || (/^richard(shop(ng|s|team)?|help)$/.test(noTrail) && h !== "richardshop")
+      || /^(pmshopng|careteam|customercare|service(center|centre|desk)|trustandsafety|fraudteam|disputeteam|resolutionteam)$/.test(noTrail);
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))

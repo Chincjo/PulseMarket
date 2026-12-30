@@ -145,6 +145,7 @@ export default function Swap({ verification }) {
     setPosting(true);
     setError("");
     let uploaded = [];
+    let insert = null; let keepLocked = false; // 2026-12-30 lock-until-settle
     // 2026-12-19: ceiling so a hung upload cannot stick the form.
     const timed = (p, ms = 120000) => Promise.race([p, new Promise((_, rej) =>
       setTimeout(() => rej(new Error("Network timed out — check your connection and try again.")), ms))]);
@@ -163,7 +164,7 @@ export default function Swap({ verification }) {
         if (videoUrl) uploaded.push(videoUrl);
       }
       const label = sellerLabelFor(verification);
-      const row = await timed(createListingRow({
+      insert = createListingRow({
         seller_id: user.id,
         seller_label: label,
         title: name.trim(),
@@ -184,21 +185,28 @@ export default function Swap({ verification }) {
         swap_estimate_status: "pending",
         swap_video_url: videoUrl,
         swap_wants: wants.trim() || null,
-      }), 30000).catch((err) => {
+      });
+      const row = await timed(insert, 30000).catch((err) => {
         if (/timed out/i.test(err?.message || ""))
-          throw new Error("Posting timed out — check My listings before trying again, in case it already went live.");
+          throw new Error("Posting timed out — it may still go live. Post stays locked until it settles; check My listings, or reload this page before trying again.");
         throw err;
       });
       setPublished(row);
     } catch (err) {
-      if (!/check My listings/i.test(err?.message || "")) await removeUploadedListingMedia(uploaded);
+      if (/check My listings/i.test(err?.message || "") && insert) {
+        keepLocked = true;
+        insert.then((row) => setPublished(row), async () => {
+          await removeUploadedListingMedia(uploaded);
+          setError("That post did not go live — check My listings, then you can try again.");
+          postingRef.current = false; setPosting(false);
+        });
+      } else await removeUploadedListingMedia(uploaded);
       const msg = err?.message || "";
       setError(/listing_type|swap_|schema cache|column/i.test(msg)
         ? "Swap is not switched on yet — the owner is setting it up. Try again soon."
         : msg || "Could not post your swap item. Check your connection and try again.");
     } finally {
-      postingRef.current = false;
-      setPosting(false);
+      if (!keepLocked) { postingRef.current = false; setPosting(false); }
     }
   }
 

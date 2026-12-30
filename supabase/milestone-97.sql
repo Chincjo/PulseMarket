@@ -1,8 +1,8 @@
 -- ===========================================================================
--- MILESTONE 97 — DRAFT ONLY, DO NOT RUN until Richard approves the code
--- push first, then this SQL once separately (morning deep check
--- 2026-12-30). REQUIRES M82-M96 already live. Idempotent; whole file
--- one transaction. Never re-run M31-M96. Money/fee % do not change.
+-- MILESTONE 97 — RAN ONCE on 2026-12-30 with Richard's approval
+-- (code pushed first, then this SQL once). NEVER RE-RUN M97 (or
+-- M31-M96). REQUIRES M82-M96 already live. Idempotent; whole file
+-- one transaction. Money/fee % do not change.
 -- Fixes:
 --  (1) M96 blocked @richardshop, the example Seller ID the app itself
 --      shows — DB now matches the app exemption.
@@ -31,8 +31,8 @@
 --  (9) Completed swap (both received) left the listing 'reserved'
 --      forever. It flips to 'sold' now.
 -- (10) Contact mirror: 'name dot shop' + ask-for-number/bank.
--- Run whole file once in Supabase SQL editor after Richard approves
--- the code push, then approves this SQL separately.
+-- (Historical: this ran once in the Supabase SQL editor on
+-- 2026-12-30 after Richard approved the code push and this SQL.)
 -- ===========================================================================
 begin;
 

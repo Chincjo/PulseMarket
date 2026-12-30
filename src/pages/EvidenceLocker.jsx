@@ -116,7 +116,7 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
     setError("");
     setDeleting(true);
     try {
-      await deleteEvidence(item.id);
+      await withTimeout(deleteEvidence(item.id), 15000); // 2026-12-30 hung delete trapped the button
       onDeleted(item.id);
     } catch (err) {
       setError(err?.message || "Could not delete this evidence.");

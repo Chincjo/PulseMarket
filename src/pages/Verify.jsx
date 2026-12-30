@@ -615,14 +615,13 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
-    if (!(await ensureSellerId())) return;
-    // Morning deep check 2026-12-02: the state flag above only
-    // flips AFTER a re-render, so a same-tick double-tap passed the
-    // guard twice (submitVerification once generated TWO invite
-    // codes). The synchronous ref flips in the same tick.
+    // Night 2026-12-30: guard BEFORE the ensureSellerId await — a
+    // double-tap during that check ran two submits. Released on
+    // every error path (here, and the finally below).
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setSubmitting(true);
+    if (!(await ensureSellerId())) { inFlightRef.current = false; setSubmitting(false); return; }
     try {
       let serverRow = null;
       try {
@@ -667,6 +666,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -754,6 +754,7 @@ export default function Verify({ onVerified, initialVerification }) {
               saveVerification(rec);
               setSaved(rec);
               onVerified?.(rec);
+              try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
               navigate("/");
               return;
             }
@@ -779,6 +780,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -818,12 +820,14 @@ export default function Verify({ onVerified, initialVerification }) {
         // Verification saved; only the invite code was refused.
         const clean = { ...rec, referredBy: null };
         saveVerification(clean); setSaved(clean); onVerified?.(clean);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
         setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);
       setSaved(rec);
       onVerified?.(rec);
+      try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
       navigate("/");
     } finally {
       inFlightRef.current = false;
@@ -882,14 +886,13 @@ export default function Verify({ onVerified, initialVerification }) {
       setFormError("Sign in first, then submit your verification.");
       return;
     }
-    if (!(await ensureSellerId())) return;
-    // Morning deep check 2026-12-02: the state flag above only
-    // flips AFTER a re-render, so a same-tick double-tap passed the
-    // guard twice (submitVerification once generated TWO invite
-    // codes). The synchronous ref flips in the same tick.
+    // Night 2026-12-30: guard BEFORE the ensureSellerId await — a
+    // double-tap during that check ran two submits. Released on
+    // every error path (here, and the finally below).
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setSubmitting(true);
+    if (!(await ensureSellerId())) { inFlightRef.current = false; setSubmitting(false); return; }
     try {
       // Fresh server check first: the device copy can be stale, and
       // the right path depends on the server status — a first submit,
@@ -936,6 +939,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -1065,6 +1069,7 @@ export default function Verify({ onVerified, initialVerification }) {
               saveVerification(rec);
               setSaved(rec);
               onVerified?.(rec);
+              try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
               navigate("/");
               return;
             }
@@ -1088,6 +1093,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -1133,12 +1139,14 @@ export default function Verify({ onVerified, initialVerification }) {
         // Verification saved; only the invite code was refused.
         const clean = { ...rec, referredBy: null };
         saveVerification(clean); setSaved(clean); onVerified?.(clean);
+        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
         setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);
       setSaved(rec);
       onVerified?.(rec);
+      try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
       navigate("/");
     } finally {
       inFlightRef.current = false;

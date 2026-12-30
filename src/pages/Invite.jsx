@@ -223,7 +223,7 @@ export default function Invite() {
           </p>
         ) : count === null ? (
           <p className="mt-1 text-sm text-neutral-500">
-Could not load how many people joined — your code above still works. Try loading the page again.
+Loading how many people joined…
           </p>
         ) : (
           <p className="mt-1 text-2xl font-bold">

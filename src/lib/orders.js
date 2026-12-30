@@ -1136,6 +1136,13 @@ export async function confirmReceipt(orderId, user, opts = {}) {
   if (receivedAmount <= 0) {
     throw new Error("Enter the amount that actually arrived in the bank transfer before confirming.");
   }
+  // Night 2026-12-30: a blank reference used to skip the duplicate
+  // check entirely, so one transfer could back two holds. The
+  // reference is required now (a retry on an already-held order
+  // still returns quietly above, before this check).
+  if (!transferRef) {
+    throw new Error("Type the bank transfer reference first — it stops one transfer backing two orders. Nothing was confirmed.");
+  }
   if (receivedCents < order.total * 100) {
     throw new Error(
       `Only ${formatMoney(receivedAmount, order.currency || "NGN")} arrived, but this order needs ${formatMoney(order.total, order.currency || "NGN")} held — do not confirm until the buyer tops up the ${formatMoney(order.total - receivedAmount, order.currency || "NGN")} shortfall.`
@@ -1297,11 +1304,9 @@ export async function confirmReceipt(orderId, user, opts = {}) {
     // — the same bank reference could confirm two different
     // orders, so one real transfer backed two holds. Refuse a
     // reference already on another order's hold leg. (Longer term:
-    // a transfer_ref column with a unique index — needs SQL.) A
-    // blank reference skips the check: the team confirms with the
-    // field left blank when a second transfer genuinely carries
-    // the same reference.
-    if (transferRef) {
+    // a transfer_ref column with a unique index — needs SQL.)
+    // 2026-12-30: blank no longer skips this — it is refused above.
+    {
       const escapedRef = transferRef.replace(/[%_\\]/g, "\\$&");
       const { data: refLegs, error: refError } = await supabase
         .from("wallet_ledger")
@@ -1316,7 +1321,7 @@ export async function confirmReceipt(orderId, user, opts = {}) {
       }
       if ((refLegs || []).length > 0) {
         throw new Error(
-          "This transfer reference is already on another order's hold — one transfer cannot back two orders. Check the reference, or confirm with the reference field left blank if this is a second transfer with the same reference."
+          "This transfer reference is already on another order's hold — one transfer cannot back two orders. Check the reference on the bank alert and type the correct one."
         );
       }
     }
@@ -1702,6 +1707,9 @@ export async function releaseOrder(orderId, user) {
   if (!allowed) {
     throw new Error("Only the buyer or the PulseMarket team can release this order.");
   }
+  // Night 2026-12-30: already released = quiet success, even if a
+  // later dispute froze the row — the money already moved.
+  if (order.status === "released") return order;
   // Plain-English gates before the call. The RPC re-checks every one
   // of these server-side — it is the real gate. A 'released' order
   // passes through: the RPC returns it as-is, so a retry after a
@@ -2777,11 +2785,11 @@ export async function fetchStuckMoneyOrders(user) {
                  && !kinds.has("refund:held") && !kinds.has("release:held")) {
         // Night 2026-12-24: release_part/other bind the full release
         // and stop auto-release, so the remainder sat with no exit
-        // listed anywhere. Queue it: refund here, or the owner sends
-        // the seller's remainder by partial release.
+        // listed anywhere. 2026-12-30: partial release needs an OPEN
+        // dispute, so after resolve it is refused — never advise it.
         stuck.push({
           order: withoutPin(order, null),
-          problem: `Dispute resolved as ${latestOutcome.get(order.id) === "release_part" ? "release in part" : "other"} — the held money will not release on its own. Send the refund here, or the owner releases the seller's remainder by partial release.`,
+          problem: `Dispute resolved as ${latestOutcome.get(order.id) === "release_part" ? "release in part" : "other"} — the held money will not release on its own. Send the refund here, or ${order.status === "shipped" ? "the buyer confirms delivery to release the remainder" : "the buyer releases the remainder from the order page"}.`,
           action: "dispute-team-decides",
         });
       } else if (

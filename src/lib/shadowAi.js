@@ -130,7 +130,7 @@ export function summarizeAdmin({ order, dispute, evidenceCount = 0 } = {}) {
   const lines = [
     o.code ? `Order ${o.code}: status ${o.status || "unknown"}, method ${o.payment_method || "unknown"}.` : null,
     o.total != null ? `Total on record: ${o.total} ${o.currency || "NGN"} (item ${o.item_price ?? "?"}, shipping ${o.shipping_fee ?? "?"}).` : null,
-    d.id ? `Dispute open: ${clean(d.reason || d.category || "reason on file", 160)}.` : "No dispute on this record.",
+    d.id ? `Dispute ${d.status === "resolved" ? "resolved" : "open"}: ${clean(d.reason || d.category || "reason on file", 160)}.` : "No dispute on this record.",
     `Evidence items on file: ${evidenceCount}.`,
     "Summary only — Richard + Rio decide. AI does not touch money or settle disputes.",
   ].filter(Boolean);
@@ -145,7 +145,7 @@ export function supportDraft(question = "") {
     : /held|hold|confirm/.test(q)
       ? "Online money is held until the buyer checks the item and confirms, or 48 hours pass after delivery."
       : /ship|gig|park|deliver/.test(q)
-        ? "PulseMarket pays GIG; seller drops the parcel at the assigned GIG park and buyer collects at their assigned park."
+        ? "Richard/the team pays GIG; the seller drops the parcel at the assigned GIG park and the buyer collects at their assigned park."
         : "Thank you for asking. The team will check and reply properly.";
   return { label: aiLabel, draft, status: "pending_rio_check", autoSend: false };
 }

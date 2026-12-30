@@ -336,6 +336,7 @@ export default function Sell({ verification }) {
     // try so a createListingRow failure can clean up the photos
     // already uploaded (see the catch below).
     let photoUrls = [];
+    let insert = null; let keepLocked = false; // 2026-12-30 lock-until-settle
     const removeUrls = async (urls) => {
       if (!urls?.length || !supabase?.supabaseUrl) return;
       try {
@@ -364,7 +365,7 @@ export default function Sell({ verification }) {
       // never derive it from the email (publishes the address prefix /
       // phone-number emails). Verified first name, else neutral.
       const sellerLabel = sellerLabelFor(verification);
-      const row = await withTimeout(createListingRow({
+      insert = createListingRow({
         seller_id: user.id,
         seller_label: sellerLabel,
         title: name.trim(),
@@ -383,9 +384,10 @@ export default function Sell({ verification }) {
         meetup_spot: delivery === "meetup" ? spot : null,
         photos: photoUrls,
         status: "active",
-      }), 30000).catch((err) => {
+      });
+      const row = await withTimeout(insert, 30000).catch((err) => {
         if (/timed out/i.test(err?.message || ""))
-          throw new Error("Publishing timed out — check My listings before trying again, in case it already went live.");
+          throw new Error("Publishing timed out — it may still go live. Publish stays locked until it settles; check My listings, or reload this page before trying again.");
         throw err;
       });
       setPublished(row);
@@ -396,7 +398,16 @@ export default function Sell({ verification }) {
       // only cleans up its own failures). Best-effort remove them
       // — a failed cleanup must never mask the original publish
       // error, so it is guarded and the error below is unchanged.
-      if (!/check My listings/i.test(err?.message || "")) await removeUrls(photoUrls);
+      if (/check My listings/i.test(err?.message || "") && insert) {
+        // The first insert may still land — keep Publish disabled
+        // until it settles, then show it live or free the button.
+        keepLocked = true;
+        insert.then((row) => setPublished(row), async () => {
+          await removeUrls(photoUrls);
+          setError("That publish did not go live — check My listings, then you can try again.");
+          publishingRef.current = false; setPublishing(false);
+        });
+      } else await removeUrls(photoUrls);
       const msg = err?.message || "";
       if (/relation .* does not exist|Could not find the table/i.test(msg)) {
         setError("Publishing is not switched on yet — the owner is setting up the listings database. Try again soon.");
@@ -404,8 +415,7 @@ export default function Sell({ verification }) {
         setError(msg || "Could not publish your listing. Check your connection and try again.");
       }
     } finally {
-      publishingRef.current = false;
-      setPublishing(false);
+      if (!keepLocked) { publishingRef.current = false; setPublishing(false); }
     }
   }
 

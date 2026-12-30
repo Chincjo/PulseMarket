@@ -1835,6 +1835,16 @@ export async function updateListing(id, patch, opts = {}) {
   const { row: listing, failed: listingFailed } = await fetchListingChecked(id);
   if (listingFailed) throw new Error("Could not check this listing — try again.");
   if (!listing) throw new Error("Listing not found.");
+  // Night 2026-12-30: a packaging-only patch used to null the item
+  // and parcel weights (checkListingValues saw no item weight and
+  // read it as total-only). Merge the stored item weight in; with
+  // none stored, refuse plainly instead of wiping the weights.
+  if (patch.packaging_weight_kg !== undefined && patch.item_weight_kg === undefined
+      && patch.parcel_weight_kg === undefined) {
+    if (listing.item_weight_kg == null)
+      throw new Error("Enter the normal item weight too — packaging weight alone cannot price shipping.");
+    patch = { ...patch, item_weight_kg: listing.item_weight_kg };
+  }
   const clean = checkListingValues(patch, listing.currency || "NGN", listing.seller_id);
   if (clean.boost_tier !== undefined && ![500, 1000].includes(clean.boost_tier)) {
     throw new Error("Unknown boost tier.");
@@ -1961,7 +1971,24 @@ export async function updateListing(id, patch, opts = {}) {
     throw new Error("This item has an accepted swap — it stays reserved until the swap finishes or the team cancels it.");
   }
   if ((await fetchOpenOrderCount(id)) > 0) {
-        throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
+        // Night 2026-12-30 (mirror M97 §8): weight/category-only
+        // edits stay allowed while EVERY open order is reserved
+        // with shipping still unpriced — the team prices from the
+        // corrected weight. Any other deal key stays blocked.
+        const weightKeys = ["parcel_weight_kg", "item_weight_kg", "packaging_weight_kg", "category"];
+        const onlyWeight = keys.filter((k) => dealKeys.includes(k)).every((k) => weightKeys.includes(k));
+        let mayFixWeight = false;
+        if (onlyWeight) {
+          const { data: openOrders, error: openError } = await supabase
+            .from("orders").select("status, delivery_method, shipping_fee")
+            .eq("listing_id", id)
+            .in("status", ["reserved", "paid", "held", "shipped", "delivered"]);
+          if (openError) throw new Error("Could not check this listing — try again.");
+          mayFixWeight = (openOrders || []).length > 0 && openOrders.every((o) =>
+            o.status === "reserved" && o.delivery_method === "shipping" && !(Number(o.shipping_fee) > 0));
+        }
+        if (!mayFixWeight)
+          throw new Error("This item has an open order — the price, photos, title and delivery details cannot be changed until the order is finished.");
       }
       // Night deep check 2026-12-09: a sold listing's order is no
       // longer "open", so the check above let the seller rewrite

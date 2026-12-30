@@ -27,6 +27,13 @@ export function hasContactDetails(text) {
   // "find me here on pulsemarket"); size on the profile is too.
   v = v.replace(/\b(add|find) me here( on pulsemarket)?\b/gi, " ");
   v = v.replace(/\b(see|check) (my )?profile for (size|sizes|measurements)\b/gi, " ");
+  // Night 2026-12-30 honest phrases were blocked: item details in
+  // the photo/description, price chat kept here, a picture frame,
+  // and a place name after a bank word ("kuda richard area").
+  v = v.replace(/\bsee (the )?photo for details\b/gi, " ");
+  v = v.replace(/\bdetails in the photo description\b/gi, " ");
+  v = v.replace(/\bdm me for (the )?price here\b/gi, " ");
+  v = v.replace(/\blink in (my |the )?profile picture frame\b/gi, " ");
   v = v.replace(/\b(ig|instagram|tiktok)\s*:\s*(instagram|tiktok)\s+(themed|style)\b/gi, " "); // "ig: instagram themed top"
   v = v.replace(/\b(ig|instagram|telegram|tiktok|whatsapp)[- ](worthy|themed|style)\b/gi, " ");
   // 2026-12-20 honest phrases: follow-me-here, product words.
@@ -169,7 +176,8 @@ export function hasContactDetails(text) {
     .replace(/\baccount number of pages\b/g, " ")
     .replace(/\b(talk|chat|meet) outside (the )?(lecture|school|class|work)( hall| hours)?\b/g, " ")
     .replace(/\bcheck (my )?bio for (size|measurements|sizes)\b/g, " ")
-    .replace(/\blink in (the )?bio of (the )?manufacturer\b/g, " ");
+    .replace(/\blink in (the )?bio of (the )?manufacturer\b/g, " ")
+    .replace(/\b(opay|palmpay|moniepoint|kuda) [a-z]+ (area|street|road)\b/g, " "); // 2026-12-30 place, not a handle
   if (/\b(opay|palmpay|moniepoint|kuda|gtbank|gtb|access bank|uba|zenith|first bank)\b[^.]{0,15}\d[\d\s-]{7,}\d/i.test(honest)) return true;
   if (/\b(pay|send|transfer) to\s+\d[\d\s-]{7,}\d/i.test(honest)) return true;
   if (/\b(send|pay|transfer) to (my )?(opay|palmpay|moniepoint|kuda|gtbank|gtb|access|uba|zenith)\s+[\w.]{3,}/i.test(honest)) return true;
@@ -273,5 +281,20 @@ export function hasContactDetails(text) {
   if (/\b[\w-]+\s+\.\s*(shop|store|online|app)\b/i.test(honest)) return true; // "richard . shop" (space before dot, so "firm. Shop opens" passes)
   if (/\b[\w-]*\d[\w-]*\s*\.\s+(shop|store|online|app)\b/i.test(honest)) return true; // "richard123. shop"
   if (/[\w-]+\s*(\(dot\)|\[dot\])\s*(shop|store|online|app)\b/i.test(honest)) return true;
+  // Night 2026-12-30 bypasses. Digit-bearing handles for the new
+  // platforms/banks so honest words pass ("messenger bag",
+  // "icloud storage", "gtb account"); pointers need no digit.
+  if (/\b(messenger|proton|icloud)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\b(messenger|proton|icloud)\s*[:@-]\s*@?(?!(bag|storage|account|app|login|themed|style|shirt|dress)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/[\w-]+\s*(\[\.\]|\(\.\)|\{\.\})\s*(com|net|org|ng|io|co|me|shop|store|online|app)\b/i.test(honest)) return true; // richard[.]com
+  if (/\be\s+mail\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true; // "e mail richard123"
+  if (/\bbank transfer\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\baccount name\s+(is\s+)?(?!(printed|wrong|invalid|missing|here|on|in)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(bio|profile)( link)? has (my )?(number|phone|contact|details)\b/i.test(honest)) return true;
+  if (/\b(see|check)\s+(my\s+)?page\s+for\s+(my\s+)?(number|phone|contact|handle|whatsapp)\b/i.test(honest)) return true;
+  if (/\bdiscord\s*\.?\s*gg\b/i.test(honest)) return true; // discord gg invite
+  if (/\b[\w.]{3,}\s+on\s+(instagram|ig|tiktok|telegram|twitter|facebook|discord|snapchat)\b/i.test(spaced)) return true; // "r i c h a r d on instagram"
+  if (/\bgtb\s+(is\s+)?@?(?!(app|account|login|bank|themed|style|shirt|dress|bag|cap|hoodie|book|top)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(?!(transfer|pay|paid|send|sent|bank|my|the|to|via|using)\b)[a-z][\w.]{2,}\s+gtb\b/i.test(honest)) return true;
   return false;
 }

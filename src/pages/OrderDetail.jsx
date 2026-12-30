@@ -805,7 +805,7 @@ export default function OrderDetail() {
                 />
               </div>
               <div className="min-w-40 flex-1">
-                <label className="text-xs font-semibold text-neutral-500" htmlFor="transfer-ref">Transfer reference (optional)</label>
+                <label className="text-xs font-semibold text-neutral-500" htmlFor="transfer-ref">Transfer reference (required)</label>
                 <input
                   id="transfer-ref"
                   className={`${inputCls} mt-1`}
@@ -822,7 +822,7 @@ export default function OrderDetail() {
               className="w-full py-3"
               busy={busy === "held"} busyLabel="Please wait — saving…"
               disabled={busy !== "" || order.frozen || !receivedAmount}
-              onClick={() => { if (!transferRef.trim() && !window.confirm("No transfer reference typed. Without it, the same transfer could be matched to two orders by mistake. Confirm receipt without a reference?")) return; run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then((ok) => { if (ok) { setReceivedAmount(""); setTransferRef(""); } }); }}
+              onClick={() => { if (!transferRef.trim()) { setError("Type the bank transfer reference first — it stops one transfer backing two orders."); return; } run("held", () => confirmReceipt(order.id, user, { receivedAmount, transferRef })).then((ok) => { if (ok) { setReceivedAmount(""); setTransferRef(""); } }); }}
             >
               Confirm receipt — money now held
             </PrimaryButton>
@@ -869,6 +869,7 @@ export default function OrderDetail() {
                 // double-tap during the pre-check ran two confirms.
                 if (busy !== "" || releaseGuardRef.current) return;
                 releaseGuardRef.current = true;
+                setBusy("released"); // 2026-12-30: other money buttons go dead NOW, before the await
                 // Morning deep check 2026-12-11: release is
                 // irreversible and moves the whole held balance —
                 // every other irreversible money action asks first.
@@ -900,11 +901,17 @@ export default function OrderDetail() {
                     `Release ${amountText} for order ${order.code} to the seller? This cannot be undone.`
                   )
                 ) {
-                  releaseGuardRef.current = false; // cancelled — free the guard
+                  releaseGuardRef.current = false; setBusy(""); // cancelled — free the guard
                   return;
                 }
-                run("released", () => releaseOrder(order.id, user))
+                if (busyRef.current) { // run() would silently refuse
+                  releaseGuardRef.current = false; setBusy("");
+                  setError("Another action is still saving — wait a moment, then release again.");
+                  return;
+                }
+                const ok = await run("released", () => releaseOrder(order.id, user))
                   .finally(() => { releaseGuardRef.current = false; });
+                if (ok === false) setError((prev) => prev || "The release did not start — nothing was sent. Try again.");
               }}
             >
               {busy === "released" ? "Saving…" : "Release to seller"}

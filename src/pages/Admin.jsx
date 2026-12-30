@@ -1765,6 +1765,7 @@ function AdminPanel() {
     e.preventDefault();
     if (actionRef.current) { setError("Another team action is still running — wait a moment, then try again."); return; }
     if (!/^\d+$/.test(repayAmount.trim()) || Number(repayAmount) <= 0) { setError("Enter the repayment as a whole amount, no kobo."); return; }
+    if (Number(repayAmount) > 100000000) { setError("That repayment is over ₦100,000,000 — check the amount; nothing was recorded."); return; } // 2026-12-30 absurd-amount cap, confirm never shows Infinity
     if (!window.confirm(`Record repayment of ${Number(repayAmount).toLocaleString("en-NG")} (order currency) for order ${repayOrderId.trim()}? Only record money the seller has actually paid back.`)) return;
     actionRef.current = "record-repayment"; setError(""); setNotice(""); setBusyAction("record-repayment");
     try {
@@ -1856,6 +1857,7 @@ function AdminPanel() {
       setError("Enter a payout amount above zero, with no kobo or cents.");
       return;
     }
+    if (amount > 100000000) { setError("That payout is over 100,000,000 — check the amount; nothing was recorded."); return; } // 2026-12-30
     if (!currency) {
       setError("Enter the payout currency (for example NGN).");
       return;
@@ -2416,7 +2418,7 @@ function AdminPanel() {
                           <form onSubmit={handlePartialRelease} className="mt-2 flex flex-wrap items-end gap-2">
                             <div>
                               <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-amount">Amount</label>
-                              <input id="partial-amount" type="number" min="1" className={`${inputCls} mt-1 w-32`} value={partialAmount} onChange={(e) => setPartialAmount(e.target.value)} placeholder="2000" />
+                              <input id="partial-amount" type="number" min="1" maxLength={12} className={`${inputCls} mt-1 w-32`} value={partialAmount} onChange={(e) => setPartialAmount(e.target.value)} placeholder="2000" />
                             </div>
                             <div className="min-w-40 flex-1">
                               <label className="text-xs font-semibold text-neutral-500" htmlFor="partial-reason">Reason</label>
@@ -3123,6 +3125,7 @@ function AdminPanel() {
                 <input
                   className={`${inputCls} mt-1`}
                   placeholder="Seller's user ID (from their verification row or an order)"
+                  maxLength={64}
                   value={debtSellerId}
                   onChange={(e) => { setDebtSellerId(e.target.value); setDebtResult(null); }}
                 />
@@ -3136,10 +3139,10 @@ function AdminPanel() {
             <form onSubmit={handleRecordRepayment} className="mt-3 space-y-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
               <p className="text-xs font-semibold text-neutral-500">Record a cash repayment the seller paid back</p>
               <label className="block text-sm font-semibold">Order ID
-                <input className={`${inputCls} mt-1`} placeholder="Order the debt came from" value={repayOrderId} onChange={(e) => setRepayOrderId(e.target.value)} />
+                <input className={`${inputCls} mt-1`} placeholder="Order the debt came from" maxLength={64} value={repayOrderId} onChange={(e) => setRepayOrderId(e.target.value)} />
               </label>
               <label className="block text-sm font-semibold">Amount repaid
-                <input className={`${inputCls} mt-1`} type="number" min="1" placeholder="Amount, no kobo" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} />
+                <input className={`${inputCls} mt-1`} type="number" min="1" maxLength={12} placeholder="Amount, no kobo" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} />
               </label>
               <PrimaryButton type="submit" disabled={busyAction !== "" || !repayOrderId.trim() || !repayAmount}>
                 {busyAction === "record-repayment" ? "Recording…" : "Record repayment"}
@@ -3177,6 +3180,7 @@ function AdminPanel() {
                 <input
                   className={`${inputCls} mt-1`}
                   placeholder="Seller's user ID (from their verification row or an order)"
+                  maxLength={64}
                   value={payoutSellerId}
                   onChange={(e) => setPayoutSellerId(e.target.value)}
                 />
@@ -3186,6 +3190,7 @@ function AdminPanel() {
                 <input
                   className={`${inputCls} mt-1`}
                   placeholder="Amount paid by hand, no kobo or cents"
+                  maxLength={12}
                   value={payoutAmount}
                   onChange={(e) => setPayoutAmount(e.target.value)}
                 />
@@ -3195,6 +3200,7 @@ function AdminPanel() {
                 <input
                   className={`${inputCls} mt-1`}
                   placeholder="NGN"
+                  maxLength={3}
                   value={payoutCurrency}
                   onChange={(e) => setPayoutCurrency(e.target.value)}
                 />

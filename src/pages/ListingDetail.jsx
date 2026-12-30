@@ -201,12 +201,14 @@ export default function ListingDetail() {
     setError("");
     setChatting(true);
     try {
-      const { conversation, error: chatError } = await startConversation(listing);
+      const { conversation, error: chatError } = await withTimeout(startConversation(listing)); // 2026-12-30 15s ceiling
       if (chatError || !conversation) {
         setError(chatError || "Could not start the chat. Please try again.");
         return;
       }
       navigate(`/chat/${conversation.id}`);
+    } catch (err) {
+      setError(err?.message || "Could not start the chat. Please try again.");
     } finally {
       chatRef.current = false;
       setChatting(false);
@@ -236,12 +238,14 @@ export default function ListingDetail() {
     setError("");
     setChatting(true);
     try {
-      const { conversation, error: chatError } = await startConversation(listing);
+      const { conversation, error: chatError } = await withTimeout(startConversation(listing)); // 2026-12-30 15s ceiling
       if (chatError || !conversation) {
         setError(chatError || "Could not start the chat. Please try again.");
         return;
       }
       navigate(`/chat/${conversation.id}`, { state: { bargain: true } });
+    } catch (err) {
+      setError(err?.message || "Could not start the chat. Please try again.");
     } finally {
       chatRef.current = false;
       setChatting(false);
@@ -377,13 +381,13 @@ export default function ListingDetail() {
     setLifeBusy(true); setError("");
     try {
       if (kind === "renew") {
-        const until = await renewListing(id);
+        const until = await withTimeout(renewListing(id)); // 2026-12-30
         setListing((prev) => (prev ? { ...prev, expires_at: until } : prev));
         setNotice("Renewed — this listing is live for 30 more days.");
       } else {
-        if (kind === "welcome-boost") await redeemWelcomeBoost(id);
-        else await redeemPlanBoost(id);
-        const fresh = await fetchListingChecked(id);
+        if (kind === "welcome-boost") await withTimeout(redeemWelcomeBoost(id));
+        else await withTimeout(redeemPlanBoost(id));
+        const fresh = await withTimeout(fetchListingChecked(id));
         if (fresh.row) setListing(fresh.row);
         if (kind === "welcome-boost") setWelcomeBoost("used");
         setNotice(kind === "welcome-boost"
@@ -409,7 +413,7 @@ export default function ListingDetail() {
     setBoosting(true);
     setError("");
     try {
-      const updated = await boostListing(id, amount);
+      const updated = await withTimeout(boostListing(id, amount)); // 2026-12-30
       // Morning deep check 2026-12-04: boostListing returns { id }
       // alone when the follow-up re-read fails (network blip after a
       // successful boost) — replacing the listing with it blanked the
@@ -456,10 +460,10 @@ export default function ListingDetail() {
       // back to 'active'. Refuse while any order is open (same count
       // reactivateListing uses); the order flows move the status
       // themselves.
-      if ((status === "sold" || status === "reserved") && (await fetchOpenOrderCount(id)) > 0) {
+      if ((status === "sold" || status === "reserved") && (await withTimeout(fetchOpenOrderCount(id))) > 0) {
         throw new Error("This item has an open order on it — its status moves with the order, not by hand.");
       }
-      const updated = await updateListing(id, { status });
+      const updated = await withTimeout(updateListing(id, { status })); // 2026-12-30
       setListing(updated);
       setNotice(
         status === "active"
@@ -486,7 +490,7 @@ export default function ListingDetail() {
     setStatusBusy(true);
     setError("");
     try {
-      const updated = await reactivateListing(id);
+      const updated = await withTimeout(reactivateListing(id)); // 2026-12-30
       setListing(updated);
       setNotice("Your listing is live again.");
     } catch (err) {
@@ -516,7 +520,7 @@ export default function ListingDetail() {
     statusRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setStatusBusy(true);
     try {
-      await deleteListing(id);
+      await withTimeout(deleteListing(id)); // 2026-12-30
       navigate("/dashboard");
     } catch (err) {
       // A failed delete must re-arm the two-tap confirm — otherwise
@@ -539,7 +543,7 @@ export default function ListingDetail() {
     setDuplicating(true);
     setError("");
     try {
-      const copy = await duplicateListing(listing);
+      const copy = await withTimeout(duplicateListing(listing)); // 2026-12-30
       navigate(`/listing/${copy.id}`);
     } catch (err) {
       setError(err?.message || "Could not duplicate the listing. Try again.");

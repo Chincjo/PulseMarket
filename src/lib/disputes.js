@@ -817,18 +817,16 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
   if (current.status === "resolved") {
     // Milestone 51: a dispute resolved before outcomes were
     // recorded has none on file — a retry with an outcome fills
-    // the gap. A recorded outcome is never rewritten here. Best
-    // effort: a failed fill must not break a resolve that already
-    // stands.
+    // the gap. A recorded outcome is never rewritten here. A failed fill
+    // is surfaced (2026-12-30) so the team retries it.
     if (current.resolution_outcome && outcome && current.resolution_outcome !== outcome) {
       throw new Error(`This dispute was already resolved as "${current.resolution_outcome}" — your "${outcome}" was not recorded. Refresh and follow the recorded outcome.`);
     }
     if (!current.resolution_outcome) {
-      try {
-        await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
-      } catch {
-        // Fill lost — the resolve itself already stands.
-      }
+      // Night 2026-12-30: supabase-js returns { error }, it does not
+      // throw — the old try/catch silently lost a failed fill.
+      const { error: fillError } = await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
+      if (fillError) throw new Error("The dispute is resolved, but recording its outcome failed — try resolving again so the outcome is saved before money moves.");
     }
     // A first resolve can leave the dispute resolved but the order
     // still frozen: the unfreeze below runs AFTER the dispute row
@@ -924,16 +922,13 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
       if (again && again.status === "resolved") {
         // Milestone 51: same as the already-resolved branch above
         // — a retry with an outcome fills a missing one, never
-        // rewrites a recorded one. Best effort, same as above.
+        // rewrites a recorded one. A failed fill is surfaced, same as above.
         if (again.resolution_outcome && outcome && again.resolution_outcome !== outcome) {
           throw new Error(`This dispute was already resolved as "${again.resolution_outcome}" — your "${outcome}" was not recorded. Refresh and follow the recorded outcome.`);
         }
         if (!again.resolution_outcome) {
-          try {
-            await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
-          } catch {
-            // Fill lost — the resolve itself already stands.
-          }
+          const { error: fillError } = await supabase.from("disputes").update({ resolution_outcome: outcome }).eq("id", disputeId).is("resolution_outcome", null);
+          if (fillError) throw new Error("The dispute is resolved, but recording its outcome failed — try resolving again so the outcome is saved before money moves.");
         }
         // Morning deep check 2026-12-02: this branch used to return
         // without the frozen check the fresh-call branch above does —

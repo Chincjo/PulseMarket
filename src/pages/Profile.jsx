@@ -65,6 +65,7 @@ export default function Profile({ user, verification }) {
   const [savedSellerId, setSavedSellerId] = useState("");
   const [sellerIdNote, setSellerIdNote] = useState("");
   const [sellerIdBusy, setSellerIdBusy] = useState(false);
+  const sellerIdRef = useRef(false); // 2026-12-30 sync guard, state lags a tick
   useEffect(() => {
     if (!user?.id) return;
     fetchSellerHandle(user.id).then(async (h) => {
@@ -80,16 +81,20 @@ export default function Profile({ user, verification }) {
     }).catch(() => {});
   }, [user?.id, user?.user_metadata?.seller_handle]);
   async function handleSellerIdCheck() {
+    if (sellerIdRef.current) return;
     const note = validateSellerHandle(sellerId);
     if (note) { setSellerIdNote(note); return; }
+    sellerIdRef.current = true;
     setSellerIdBusy(true);
     try {
       const r = await withTimeout(checkSellerHandleAvailable(sellerId, user?.id)); // 2026-12-29: 15s ceiling
       setSellerIdNote(r.message);
     } catch { setSellerIdNote("Could not check that Seller ID — try again."); }
-    finally { setSellerIdBusy(false); }
+    finally { sellerIdRef.current = false; setSellerIdBusy(false); }
   }
   async function handleSellerIdSave() {
+    if (sellerIdRef.current) return;
+    sellerIdRef.current = true;
     setSellerIdBusy(true); setSellerIdNote("");
     try {
       if (verification?.status !== "approved") {
@@ -106,7 +111,7 @@ export default function Profile({ user, verification }) {
     } catch (e) { setSellerIdNote(/timed out/i.test(e?.message || "")
       ? "That timed out — your Seller ID may still have saved. Refresh this page and check before trying again."
       : e.message || "Could not save your Seller ID."); }
-    finally { setSellerIdBusy(false); }
+    finally { sellerIdRef.current = false; setSellerIdBusy(false); }
   }
 
   async function handleSignOut() {

@@ -164,8 +164,8 @@ export default function SignUp() {
     e.preventDefault();
     const bad = validate();
     if (bad) { setError(bad); return; }
-    if (!(await sellerIdReady())) return;
-    if (!guard()) return;
+    if (!guard()) return; // 2026-12-30 guard before the seller-ID await
+    if (!(await sellerIdReady())) { done(); return; }
     try {
       const p = profile();
       try { sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: p })); } catch { /* metadata still carries them */ }
@@ -193,14 +193,14 @@ export default function SignUp() {
     // Google uses the same compulsory Seller ID chosen on page 1.
     const idBad = validateSellerHandle(f.sellerId);
     if (idBad) { setError(idBad); return; }
+    if (!guard()) return; // 2026-12-30 guard before the seller-ID await
     setSellerIdBusy(true);
     try {
       const r = await checkSellerHandleAvailable(f.sellerId);
       setSellerIdNote(r.message);
-      if (r.taken) { setSellerIdTaken(normalizeSellerHandle(f.sellerId)); setError(r.message); return; }
-    } catch { setError("Could not check that Seller ID — check your connection and try again."); return; }
+      if (r.taken) { setSellerIdTaken(normalizeSellerHandle(f.sellerId)); setError(r.message); done(); return; }
+    } catch { setError("Could not check that Seller ID — check your connection and try again."); done(); return; }
     finally { setSellerIdBusy(false); }
-    if (!guard()) return;
     try {
       sessionStorage.setItem("pm-signup-profile", JSON.stringify({ email: f.email.trim().toLowerCase(), profile: profile() }));
       await signInGoogle("/signup");

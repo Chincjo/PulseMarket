@@ -144,8 +144,12 @@ export function gigQuote({ sellerState, buyerState, weightKg,
   // "Nigeria" default above only covers callers that omit it.)
   if (buyerCountry == null || !String(buyerCountry).trim())
     return team("unknown_country", { key: "international", label: "International" });
-  const sellerC = norm(sellerCountry) || "nigeria";
-  const buyerC = norm(buyerCountry) || "nigeria";
+  // Night 2026-12-30: same for a blank/null seller country — unknown
+  // is not Nigeria; the team confirms the fee instead of a guess.
+  if (sellerCountry == null || !String(sellerCountry).trim())
+    return team("unknown_country", { key: "international", label: "International" });
+  const sellerC = norm(sellerCountry);
+  const buyerC = norm(buyerCountry);
   if (sellerC !== buyerC) return team("international", { key: "international", label: "International" });
   if (sellerC !== "nigeria") return team("non_nigeria_domestic");
   const w = validParcelWeightKg(weightKg);
