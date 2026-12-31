@@ -6,6 +6,8 @@ import { supabase } from "./supabase";
 import { isOwnerEmail } from "./payments";
 import { formatMoney } from "./fees";
 import { isKnownCurrency } from "./data";
+import { sellerPendingForOrder } from "./walletMath";
+export { sellerPendingForOrder };
 
 function isOwner(user) {
   return isOwnerEmail(user?.email);
@@ -304,3 +306,51 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
     throw err;
   }
 }
+
+
+export async function fetchSellerPendingChecked(userId) {
+  if (!supabase || !userId) return { byCurrency: {}, orders: [], failed: true };
+  const { data: orders, error } = await supabase.from("orders")
+    .select("id,code,item_price,service_fee,secure_fee,shipping_fee,handling_fee,total,currency,payment_method,delivery_method,status,gig_direct_pay,frozen,return_status,held_at,delivered_at")
+    .eq("seller_id", userId).eq("payment_method", "held")
+    .in("status", ["held", "shipped", "delivered"])
+    .order("created_at", { ascending: false }).limit(200);
+  if (error) { dbError(error, "fetch seller pending orders"); return { byCurrency: {}, orders: [], failed: true }; }
+  const ids = (orders || []).map((o) => o.id);
+  let rows = [];
+  if (ids.length) {
+    const r = await supabase.from("wallet_ledger")
+      .select("order_id,bucket,kind,amount,currency").eq("user_id", userId).in("order_id", ids);
+    if (r.error) { dbError(r.error, "fetch seller pending ledger"); return { byCurrency: {}, orders: [], failed: true }; }
+    rows = r.data || [];
+  }
+  const byCurrency = {}, detailed = [];
+  for (const o of orders || []) {
+    const pending = sellerPendingForOrder(o, rows);
+    if (pending <= 0) continue;
+    const cur = o.currency || "NGN";
+    byCurrency[cur] = (byCurrency[cur] || 0) + pending;
+    detailed.push({ ...o, pending });
+  }
+  return { byCurrency, orders: detailed, failed: false };
+}
+
+const missingRpc = (e) => e?.code === "PGRST202" || e?.code === "42883" ||
+  /could not find the function|function .* does not exist/i.test(e?.message || "");
+async function walletRpc(name, args) {
+  if (!supabase) return { notOn: true, data: null };
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) {
+    if (missingRpc(error)) return { notOn: true, data: null };
+    throw new Error(error.message || "Wallet request failed. Please try again.");
+  }
+  return { notOn: false, data };
+}
+export const fetchWithdrawalRequests = () => walletRpc("my_withdrawal_requests");
+export const requestWithdrawal = (amount, currency) =>
+  walletRpc("request_withdrawal", { p_amount: amount, p_currency: currency });
+export const fetchAdminWalletQueue = () => walletRpc("admin_wallet_queue");
+export const reviewWithdrawalRequest = (id, action, note = "") =>
+  walletRpc("admin_review_withdrawal", { p_request_id: id, p_action: action, p_note: note || null });
+export const reviewPayoutBank = (sellerId, action, note = "") =>
+  walletRpc("admin_review_payout_bank", { p_seller_id: sellerId, p_action: action, p_note: note || null });

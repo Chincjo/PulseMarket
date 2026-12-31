@@ -57,7 +57,20 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
     refunded: "This order was refunded.",
   }[order.status] || "Next step will show here.";
 
+  // 2026-12-31: order money timeline amounts. Display only; the
+  // ledger remains truth. Seller pending excludes buyer fees and,
+  // on GIG direct-pay, carrier money (Richard pays GIG himself).
+  const money = cash ? null : {
+    buyerPaid: Number(order.total || 0),
+    serviceFee: Number(order.service_fee || 0) + Number(order.secure_fee || 0),
+    shipping: Number(order.shipping_fee || 0),
+    handling: Number(order.handling_fee || 0),
+    sellerPending: ["held","shipped","delivered"].includes(order.status)
+      ? Math.max(0, Number(order.item_price || 0) + (order.gig_direct_pay ? 0 : Math.max(0, Number(order.shipping_fee || 0) - Number(order.handling_fee || 0)))) : 0,
+    currency: order.currency || "NGN",
+  };
   return {
+    money,
     mode: cash ? "Cash · face to face" : meetup ? "Held money · meetup" : "Held money · shipping",
     steps: steps.map((s, i) => ({ ...s, state: ended ? "todo" : i < current ? "done" : i === current ? "current" : "todo" })),
     current, ended, paused,

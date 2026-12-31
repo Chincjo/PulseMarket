@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
-import { fetchLedgerChecked, getBalancesChecked } from "../lib/wallet";
+import { fetchLedgerChecked, fetchSellerPendingChecked, fetchWithdrawalRequests, getBalancesChecked, requestWithdrawal } from "../lib/wallet";
+import { PayoutBankCard } from "../components/SecurityFinish";
 import { OWNER_EMAIL } from "../lib/payments";
 import { useAuth } from "../lib/auth";
 import { GhostButton } from "../components/ui";
@@ -84,6 +85,14 @@ export default function Wallet() {
   // Bumped by the retry button so the load effect runs again.
   const [reloadKey, setReloadKey] = useState(0);
   const [showWithdraw, setShowWithdraw] = useState(false);
+  const [pending, setPending] = useState({ byCurrency: {}, orders: [] });
+  const [pendingFailed, setPendingFailed] = useState(false);
+  const [withdrawals, setWithdrawals] = useState([]);
+  const [withdrawalsNotOn, setWithdrawalsNotOn] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [withdrawCurrency, setWithdrawCurrency] = useState("NGN");
+  const [withdrawMsg, setWithdrawMsg] = useState("");
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [copied, setCopied] = useState("");
   const loadGenRef = useRef(0); // stale load-more guard (user switch)
 
@@ -94,6 +103,7 @@ export default function Wallet() {
       // Night deep check 2026-12-25: clear the previous account's
       // money on sign-out/switch — it used to stay on screen.
       setBalances({ byCurrency: {} }); setLedger([]); setShowWithdraw(false);
+      setPending({ byCurrency: {}, orders: [] }); setWithdrawals([]);
       setBalanceFailed(false); setLedgerFailed(false);
       setLoading(false);
       return;
@@ -113,8 +123,8 @@ export default function Wallet() {
         setLoading(false);
       }
     }, 15000);
-    Promise.all([getBalancesChecked(user.id), fetchLedgerChecked(user.id)])
-      .then(([b, l]) => {
+    Promise.all([getBalancesChecked(user.id), fetchLedgerChecked(user.id), fetchSellerPendingChecked(user.id), fetchWithdrawalRequests().catch(() => ({ notOn: false, data: [], failed: true }))])
+      .then(([b, l, pend, req]) => {
         if (cancelled) return;
         clearTimeout(loadTimer);
         setBalances(b.balances);
@@ -124,6 +134,8 @@ export default function Wallet() {
         // trusted — say so instead of showing ₦0.
         setBalanceFailed(b.failed);
         setLedgerFailed(l.failed);
+        setPending(pend); setPendingFailed(pend.failed);
+        setWithdrawals(req.data || []); setWithdrawalsNotOn(req.notOn === true);
         setLoading(false);
       })
       .catch(() => {
@@ -142,7 +154,7 @@ export default function Wallet() {
 
   const byCurrency = balances.byCurrency || {};
   // NGN first, then the rest alphabetically.
-  const currencies = Object.keys(byCurrency).sort((a, b) =>
+  const currencies = [...new Set([...Object.keys(byCurrency), ...Object.keys(pending.byCurrency || {})])].sort((a, b) =>
     a === "NGN" ? -1 : b === "NGN" ? 1 : a.localeCompare(b)
   );
   const hasAnyAvailable = currencies.some((c) => (byCurrency[c]?.available || 0) > 0);
@@ -256,14 +268,14 @@ export default function Wallet() {
               </div>
 
               <div className={cardCls}>
-                <BalanceRow icon="lock" label="On hold"
-                  sub="Buyer money held, including fees — not all of it comes to you"
+                <BalanceRow icon="lock" label="Pending balance"
+                  sub="Your held sale money after fees/shipping are separated — locked, not withdrawable yet"
+                  amount={formatMoney(pending.byCurrency?.[cur] || 0, cur)} />
+                <BalanceRow icon="coming" label="Buyer money on hold"
+                  sub="Full held total including buyer fee and shipping — for checking only"
                   amount={formatMoney(held, cur)} />
-                <BalanceRow icon="coming" label="Held + released"
-                  sub="The held part includes buyer fees, so this is not your full payout"
-                  amount={formatMoney(held + available, cur)} />
-                <BalanceRow icon="check" label="Released to you"
-                  sub="Ready to withdraw"
+                <BalanceRow icon="check" label="Available balance"
+                  sub="Released to you — ready to request withdrawal"
                   amount={formatMoney(available, cur)} last />
               </div>
             </section>
@@ -282,12 +294,34 @@ export default function Wallet() {
               </p>
             ))}
           <p className="mt-2 text-sm leading-relaxed">
-            Withdrawals are paid manually by the PulseMarket team. Email{" "}
-            <span className="font-semibold underline">{OWNER_EMAIL}</span> with the
-            amount(s) above and your bank details (bank, account number, account
-            name). Asking for a withdrawal does not move any money — it only
-            leaves your wallet when the team actually pays you.
+            Only available balance can be withdrawn. Pending balance stays locked until buyer confirmation or 48 hours with no dispute. The team must approve your payout bank and this request before paying by hand.
           </p>
+          <form className="mt-4 flex flex-wrap gap-2" onSubmit={async (e) => {
+            e.preventDefault(); if (withdrawBusy) return;
+            const amount = Number(withdrawAmount);
+            if (!Number.isInteger(amount) || amount <= 0) { setWithdrawMsg("Enter a whole amount above zero."); return; }
+            setWithdrawBusy(true); setWithdrawMsg("");
+            try {
+              const r = await requestWithdrawal(amount, withdrawCurrency);
+              if (r.notOn) setWithdrawMsg("Withdrawal requests are built but not switched on yet — email the team for now.");
+              else { setWithdrawMsg("Withdrawal requested. The team will check and approve before paying."); setWithdrawAmount("");
+                const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); }
+            } catch (err) { setWithdrawMsg(err.message); }
+            finally { setWithdrawBusy(false); }
+          }}>
+            <input aria-label="Withdrawal amount" inputMode="numeric" value={withdrawAmount}
+              onChange={(e) => setWithdrawAmount(e.target.value.replace(/\D/g, ""))}
+              placeholder="Amount" className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900" />
+            <select aria-label="Withdrawal currency" value={withdrawCurrency} onChange={(e) => setWithdrawCurrency(e.target.value)}
+              className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900">
+              {currencies.filter((c) => (byCurrency[c]?.available || 0) > 0).map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <button type="submit" disabled={withdrawBusy} className="pressable min-h-11 rounded-full bg-brown px-6 font-bold text-white disabled:opacity-50">
+              {withdrawBusy ? "Requesting…" : "Request withdrawal"}
+            </button>
+          </form>
+          {withdrawMsg && <p className="mt-2 text-sm font-semibold">{withdrawMsg}</p>}
+          {withdrawalsNotOn && <p className="mt-2 text-sm text-neutral-500">In-app requests switch on after the wallet database update. Until then, email {OWNER_EMAIL}.</p>}
           <div className="mt-4 flex flex-wrap gap-2">
             <GhostButton onClick={copyEmail}>Copy support email</GhostButton>
             <GhostButton onClick={() => setShowWithdraw(false)}>Close</GhostButton>
@@ -297,6 +331,26 @@ export default function Wallet() {
       )}
 
 
+      <PayoutBankCard />
+      {(pending.orders?.length > 0 || withdrawals.length > 0) && (
+        <section className={cardCls}>
+          <div className="px-[18px] py-4">
+            <h2 className="text-lg font-bold">Pending orders & withdrawals</h2>
+            {pendingFailed && <p className="mt-1 text-sm text-red-600">Could not load pending orders — try again.</p>}
+            {(pending.orders || []).map((o) => (
+              <p key={o.id} className="mt-2 text-sm">
+                <Link to={`/order/${o.id}`} className="font-semibold text-brown">{o.code}</Link>
+                {" — pending "}<strong>{formatMoney(o.pending, o.currency || "NGN")}</strong>
+                {o.frozen || o.return_status === "opened" ? " · frozen by dispute/return" : " · locked until completion"}
+              </p>
+            ))}
+            {withdrawals.map((w) => (
+              <p key={w.id} className="mt-2 text-sm">Withdrawal {formatMoney(w.amount, w.currency)} — <strong>{w.status}</strong>{w.admin_note ? ` · ${w.admin_note}` : ""}</p>
+            ))}
+            <p className="mt-3 text-xs text-neutral-500">Money alerts: you get an in-app notice when pending money arrives, when it becomes available, and when a withdrawal is approved, rejected or paid.</p>
+          </div>
+        </section>
+      )}
       <section>
         <h2 className="mb-3 text-lg font-bold">Money in / out</h2>
         {loading ? (

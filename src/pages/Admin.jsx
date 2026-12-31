@@ -85,6 +85,7 @@ import { GhostButton, PrimaryButton, inputCls } from "../components/ui";
 import UserReportExport from "../components/UserReportExport";
 import { AdminPinGate } from "../components/SecurityFinish";
 import { GigAdminQueue } from "../components/GigDropoffPanel";
+import WalletAdminQueue from "../components/WalletAdminQueue";
 import { AdminAiPanel } from "../components/ShadowAiPanel";
 
 // Night deep check 2026-12-06: the five secondary lists below had
@@ -3107,6 +3108,7 @@ function AdminPanel() {
             )}
           </section>
 
+          <WalletAdminQueue />
           {/* Milestone 19 follow-up — debt check before a manual
               withdrawal payout. Withdrawals are paid by hand by the team
               (the seller emails the team), so this check is the gate:

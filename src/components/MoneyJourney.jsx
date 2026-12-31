@@ -1,4 +1,5 @@
 import { moneyJourney } from "../lib/moneyJourney";
+import { formatMoney } from "../lib/fees";
 
 const fmt = (t) => {
   const d = t && new Date(t);
@@ -78,6 +79,12 @@ export default function MoneyJourney({ order, role = "buyer", error = "", disput
         </div>
       </div>
 
+      {j.money && (
+        <div className="mj-glass" aria-label="Order money timeline">
+          <p className="mj-kicker">Order money timeline</p>
+          <p className="mj-hero-note">Buyer paid {formatMoney(j.money.buyerPaid, j.money.currency)} → PulseMarket fee separated {formatMoney(j.money.serviceFee, j.money.currency)} → shipping separated {formatMoney(j.money.shipping, j.money.currency)} → seller pending balance {formatMoney(j.money.sellerPending, j.money.currency)} (locked until buyer confirms or 48 hours pass with no dispute) → available balance → withdrawal after team approval.</p>
+        </div>
+      )}
       {j.pauseNote && <p role="status" className="mj-pause">{j.pauseNote}</p>}
 
       <ol className="mj-steps" style={{ "--mj-fill": `${total > 1 ? (Math.min(Math.max(j.current, 0), total - 1) / (total - 1)) * 100 : 100}%` }}>
