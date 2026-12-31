@@ -407,6 +407,10 @@ export default function Settings({ applyAppearance, verification: serverVerifica
                 // still never showed the picker again. Remove those
                 // keys too.
                 Object.keys(localStorage).filter((k) => k.startsWith("gracePickerClosed:")).forEach((k) => localStorage.removeItem(k));
+                // Night 2026-12-31: PulseHub keeps its own keys
+                // (shop name/Seller ID/story) — clear those too, or
+                // the next person on a shared phone sees the shop.
+                Object.keys(localStorage).filter((k) => k.startsWith("pulsehub_")).forEach((k) => localStorage.removeItem(k));
                 // Morning deep check 2026-12-04: the "Your data was
                 // cleared" line used to be set here and never painted —
                 // signOut + reload happen immediately after. The reload

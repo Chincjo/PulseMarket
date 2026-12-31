@@ -478,8 +478,9 @@ export default function ChatThread({ verification }) {
       // had landed. On a timeout, show the chat again instead of
       // inviting a duplicate send.
       let sent;
+      const sentText = draft;
       try {
-        sent = await withTimeout(sendMessage(id, draft));
+        sent = await withTimeout(sendMessage(id, sentText));
       } catch (err) {
         if (err?.message === "Timed out") {
           setError("The connection timed out — your message may have been sent. Check the chat before sending it again.");
@@ -495,7 +496,9 @@ export default function ChatThread({ verification }) {
         setError(getLastChatError() || "Could not send the message. Try again.");
         return;
       }
-      setDraft("");
+      // Night 2026-12-31: only clear what was sent — text typed
+      // while sending used to be wiped.
+      setDraft((d) => (d === sentText ? "" : d));
       refreshMessages();
     } finally {
       sendRef.current = false;

@@ -595,7 +595,12 @@ async function fetchConversationsImpl(userId, { before } = {}) {
           // oldest batched row is already read, nothing older can
           // be unread, so no extra query is needed.
           const oldest = rows[rows.length - 1];
+          // Night 2026-12-31: when the batch came back under the
+          // 1000 cap it is complete for every chat, so the local
+          // count is exact — the per-chat count query (up to ~100
+          // per poll) only runs when the cap may have cut rows.
           if (
+            (batched || []).length >= 1000 &&
             oldest &&
             (!lastRead || oldest.created_at > lastRead)
           ) {

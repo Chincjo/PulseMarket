@@ -145,7 +145,7 @@ $("check-another").addEventListener("click",()=>{clearCheck();$("check-search").
 $("check-result-btn").addEventListener("click",()=>{if(!guideCat)return;
  const problems=document.querySelectorAll("#guide-checks .problem:checked").length;
  const words=problems<=1?"Few problems ticked. Still check the item well.":problems<=3?"Some problems ticked. Ask the seller clear questions.":"Many problems ticked. Check very well before you pay.";
- const price=$("seller-price").value.trim();
+ let price=$("seller-price").value.trim(); if(price&&!(Number(price)>0)){toast("Enter a price above 0");return}
  lastResult="PulseHub Price Check: "+guideCat+" in "+country+". "+problems+" problems ticked. "+words+(price?" Seller price entered: "+price+". No dated range yet, so compare live listings before paying.":"")+" Estimate only. Final price and fee on PulseMarket: "+PM;
  $("result-text").textContent=lastResult;$("check-result").hidden=false;$("check-result").scrollIntoView({behavior:"smooth"})});
 $("copy-result").addEventListener("click",()=>{if(lastResult)copyText(lastResult,"Result copied")});

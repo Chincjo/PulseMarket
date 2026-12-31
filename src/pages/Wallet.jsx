@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatMoney } from "../lib/fees";
-import { fetchLedgerChecked, fetchSellerPendingChecked, fetchWithdrawalRequests, getBalancesChecked, requestWithdrawal } from "../lib/wallet";
+import { cancelWithdrawalRequest, fetchLedgerChecked, fetchSellerPendingChecked, fetchWithdrawalRequests, getBalancesChecked, requestWithdrawal } from "../lib/wallet";
 import { PayoutBankCard } from "../components/SecurityFinish";
 import { OWNER_EMAIL } from "../lib/payments";
 import { useAuth } from "../lib/auth";
@@ -158,6 +158,12 @@ export default function Wallet() {
     a === "NGN" ? -1 : b === "NGN" ? 1 : a.localeCompare(b)
   );
   const hasAnyAvailable = currencies.some((c) => (byCurrency[c]?.available || 0) > 0);
+  // Night 2026-12-31: the withdrawal currency must be one that
+  // actually has available money (USD-only sellers were stuck
+  // submitting NGN and failing server-side). Derived, not state.
+  const availCurrencies = currencies.filter((c) => (byCurrency[c]?.available || 0) > 0);
+  const effectiveWithdrawCurrency = availCurrencies.includes(withdrawCurrency)
+    ? withdrawCurrency : availCurrencies[0] || withdrawCurrency;
 
   // Next page of the ledger, from the last row's created_at.
   async function loadMoreLedger() {
@@ -302,7 +308,7 @@ export default function Wallet() {
             if (!Number.isInteger(amount) || amount <= 0) { setWithdrawMsg("Enter a whole amount above zero."); return; }
             setWithdrawBusy(true); setWithdrawMsg("");
             try {
-              const r = await requestWithdrawal(amount, withdrawCurrency);
+              const r = await requestWithdrawal(amount, effectiveWithdrawCurrency);
               if (r.notOn) setWithdrawMsg("Withdrawal requests are built but not switched on yet — email the team for now.");
               else { setWithdrawMsg("Withdrawal requested. The team will check and approve before paying."); setWithdrawAmount("");
                 const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); }
@@ -312,7 +318,7 @@ export default function Wallet() {
             <input aria-label="Withdrawal amount" inputMode="numeric" value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value.replace(/\D/g, ""))}
               placeholder="Amount" className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900" />
-            <select aria-label="Withdrawal currency" value={withdrawCurrency} onChange={(e) => setWithdrawCurrency(e.target.value)}
+            <select aria-label="Withdrawal currency" value={effectiveWithdrawCurrency} onChange={(e) => setWithdrawCurrency(e.target.value)}
               className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900">
               {currencies.filter((c) => (byCurrency[c]?.available || 0) > 0).map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
@@ -331,6 +337,7 @@ export default function Wallet() {
       )}
 
 
+      {pendingFailed && <p className="mt-2 text-sm font-semibold text-red-600">Could not load your pending balance — the pending figure above may be incomplete. Pull to retry or reload.</p>}
       <PayoutBankCard />
       {(pending.orders?.length > 0 || withdrawals.length > 0) && (
         <section className={cardCls}>
@@ -345,7 +352,21 @@ export default function Wallet() {
               </p>
             ))}
             {withdrawals.map((w) => (
-              <p key={w.id} className="mt-2 text-sm">Withdrawal {formatMoney(w.amount, w.currency)} — <strong>{w.status}</strong>{w.admin_note ? ` · ${w.admin_note}` : ""}</p>
+              <p key={w.id} className="mt-2 text-sm">Withdrawal {formatMoney(w.amount, w.currency)} — <strong>{w.status}</strong>{w.admin_note ? ` · ${w.admin_note}` : ""}
+                {["pending", "approved"].includes(w.status) && (
+                  <button type="button" className="ml-2 font-semibold text-brown underline" disabled={withdrawBusy}
+                    onClick={async () => {
+                      if (!window.confirm("Cancel this withdrawal request? The money stays in your available balance.")) return;
+                      setWithdrawBusy(true);
+                      try {
+                        const r = await cancelWithdrawalRequest(w.id);
+                        if (r.notOn) setWithdrawMsg("Cancelling switches on after the next wallet database update — email the team to cancel for now.");
+                        else { const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); setWithdrawMsg("Withdrawal request cancelled."); }
+                      } catch (err) { setWithdrawMsg(err.message); }
+                      finally { setWithdrawBusy(false); }
+                    }}>Cancel request</button>
+                )}
+              </p>
             ))}
             <p className="mt-3 text-xs text-neutral-500">Money alerts: you get an in-app notice when pending money arrives, when it becomes available, and when a withdrawal is approved, rejected or paid.</p>
           </div>

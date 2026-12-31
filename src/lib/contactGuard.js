@@ -31,7 +31,7 @@ export function hasContactDetails(text) {
   // the photo/description, price chat kept here, a picture frame,
   // and a place name after a bank word ("kuda richard area").
   v = v.replace(/\bsee (the )?photo for details\b/gi, " ");
-  v = v.replace(/\bdetails in the photo description\b/gi, " ");
+  v = v.replace(/\bdetails in (the )?photo description\b/gi, " ");
   v = v.replace(/\bdm me for (the )?price here\b/gi, " ");
   v = v.replace(/\blink in (my |the )?profile picture frame\b/gi, " ");
   v = v.replace(/\b(ig|instagram|tiktok)\s*:\s*(instagram|tiktok)\s+(themed|style)\b/gi, " "); // "ig: instagram themed top"
@@ -317,5 +317,23 @@ export function hasContactDetails(text) {
   if (/\b(youtube|yt|twitch|linkedin|github)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
   if (/\b(my\s+)?(youtube|yt|twitch|linkedin|github|channel)\s*(is\s+|na\s+|[:@-]\s*)@?(?!(tutorial|video|videos|app|account|page|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|music|song|dance|trend|challenge|only|please|here|tv|news|live|stream|gaming|game|games|football|comedy|skit|skits)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+on\s+(youtube|yt|twitch|linkedin|github)\b/i.test(honest)) return true;
+  // Night 2026-12-31 bypasses: digits/QR hidden in the photo,
+  // search-me-elsewhere, green chat / wa me, proton/icloud mail,
+  // split phone ("first 4 digits 0803 last 4 4567"). Anchored so
+  // honest photo talk passes ("photo has my item", "scan qr on
+  // the box label" needs a chat/contact word to trip).
+  if (/\b(digits|number|phone|contact|handle)\s+(dey|for|in|on)\s+(my\s+|the\s+)?(photo|picture|image)\b/i.test(honest)) return true;
+  if (/\b(photo|picture|image)\s+(has|get|carry|contains?)\s+(my\s+)?(digits|number|phone|contact|handle)\b/i.test(honest)) return true;
+  if (/\b(check|see|look at)\s+(the\s+|my\s+)?(photo|picture|image)\s+for\s+(my\s+)?digits\b/i.test(honest)) return true;
+  if (/\b(scan|qr( code)?)\b[^.]{0,40}\b(chat|message|contact|whatsapp|number|phone)\b/i.test(honest)
+      && /\b(photo|picture|image|qr|scan)\b/i.test(honest)) return true;
+  if (/\bsearch\s+@?[\w.]{3,}\s+(online|everywhere|on google)\b/i.test(honest)) return true;
+  if (/\b@?[\w.]{3,}\s+everywhere\b/i.test(honest) && !/\b(available|delivery|ships?|selling|found)\s+everywhere\b/i.test(honest)) return true;
+  if (/\bmy name\s+(na|is)\s+@?[\w.]{3,}\s+(for|on)\s+(all|every)\s+apps?\b/i.test(honest)) return true;
+  if (/\bgreen chat\s+@?(?!(themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|app|tutorial|guide)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bwa me\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(proton|icloud)\s+mail\s+@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|storage)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bmail me\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\bfirst\s+\d+\s+digits?\b[^.]{0,40}\blast\s+\d+\b/i.test(honest)) return true;
   return false;
 }

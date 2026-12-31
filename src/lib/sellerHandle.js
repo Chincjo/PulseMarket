@@ -80,7 +80,15 @@ export function validateSellerHandle(value) {
       // @therealrichardshop passed. Any handle containing the
       // example name is a lookalike unless it IS the exact name.
       || (squashed.includes("richardshop") && handle !== "richardshop")
-      || /^(pmshopng|careteam|customercare|service(center|centre|desk)|trustandsafety|fraudteam|disputeteam|resolutionteam)$/.test(noTrail);
+      || /^(pmshopng|careteam|customercare|service(center|centre|desk)|trustandsafety|fraudteam|disputeteam|resolutionteam)$/.test(noTrail)
+      // Night 2026-12-31: _ng/desk/bank impersonations walked past
+      // (@seller_ng, @pulse_desk, @opayshop, @bankshop, @safeshop)
+      // and 9-digit contact IDs (@shop803123456). Anchored so
+      // honest @safewayshop/@trustygoods pass.
+      || /^(seller|buyer|root|facebook|instagram|tiktok|telegram|whatsapp)(ng|desk|shop|store)?$/.test(noTrail)
+      || /^(pulse|market|pm|help|support|care|service)(desk|center|centre)$/.test(noTrail)
+      || /^(opay|palmpay|moniepoint|kuda|gtb|gtbank|bank|cash|money|safe|trust|secure)(shop|store|ng|desk)?$/.test(noTrail)
+      || (handle.match(/[0-9]/g) || []).length >= 9;
   };
   const base = handle.replace(/[0-9]+$/, "");
   if (reserved(handle) || reserved(base) || reserved(fold("i")) || reserved(fold("l"))

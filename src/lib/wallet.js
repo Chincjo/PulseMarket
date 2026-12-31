@@ -310,19 +310,34 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
 
 export async function fetchSellerPendingChecked(userId) {
   if (!supabase || !userId) return { byCurrency: {}, orders: [], failed: true };
-  const { data: orders, error } = await supabase.from("orders")
-    .select("id,code,item_price,service_fee,secure_fee,shipping_fee,handling_fee,total,currency,payment_method,delivery_method,status,gig_direct_pay,frozen,return_status,held_at,delivered_at")
-    .eq("seller_id", userId).eq("payment_method", "held")
-    .in("status", ["held", "shipped", "delivered"])
-    .order("created_at", { ascending: false }).limit(200);
-  if (error) { dbError(error, "fetch seller pending orders"); return { byCurrency: {}, orders: [], failed: true }; }
-  const ids = (orders || []).map((o) => o.id);
+  // Night 2026-12-31: page through ALL pending orders and their
+  // ledger rows — the old newest-200 cap silently dropped older
+  // pending money from the total, and an unpaged ledger read can
+  // truncate at the server row cap.
+  const orders = [];
+  for (let from = 0; ; from += 200) {
+    const { data, error } = await supabase.from("orders")
+      .select("id,code,item_price,service_fee,secure_fee,shipping_fee,handling_fee,total,currency,payment_method,delivery_method,status,gig_direct_pay,frozen,return_status,held_at,delivered_at")
+      .eq("seller_id", userId).eq("payment_method", "held")
+      .in("status", ["held", "shipped", "delivered"])
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .range(from, from + 199);
+    if (error) { dbError(error, "fetch seller pending orders"); return { byCurrency: {}, orders: [], failed: true }; }
+    orders.push(...(data || []));
+    if (!data || data.length < 200) break;
+  }
+  const ids = orders.map((o) => o.id);
   let rows = [];
-  if (ids.length) {
-    const r = await supabase.from("wallet_ledger")
-      .select("order_id,bucket,kind,amount,currency").eq("user_id", userId).in("order_id", ids);
-    if (r.error) { dbError(r.error, "fetch seller pending ledger"); return { byCurrency: {}, orders: [], failed: true }; }
-    rows = r.data || [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    for (let from = 0; ; from += 1000) {
+      const r = await supabase.from("wallet_ledger")
+        .select("order_id,bucket,kind,amount,currency").eq("user_id", userId).in("order_id", chunk)
+        .order("id", { ascending: true }).range(from, from + 999);
+      if (r.error) { dbError(r.error, "fetch seller pending ledger"); return { byCurrency: {}, orders: [], failed: true }; }
+      rows.push(...(r.data || []));
+      if (!r.data || r.data.length < 1000) break;
+    }
   }
   const byCurrency = {}, detailed = [];
   for (const o of orders || []) {
@@ -352,5 +367,15 @@ export const requestWithdrawal = (amount, currency) =>
 export const fetchAdminWalletQueue = () => walletRpc("admin_wallet_queue");
 export const reviewWithdrawalRequest = (id, action, note = "") =>
   walletRpc("admin_review_withdrawal", { p_request_id: id, p_action: action, p_note: note || null });
-export const reviewPayoutBank = (sellerId, action, note = "") =>
-  walletRpc("admin_review_payout_bank", { p_seller_id: sellerId, p_action: action, p_note: note || null });
+// Night 2026-12-31: pass the account number the team actually saw,
+// so an approval cannot land on a bank swapped in after the queue
+// loaded (SQL101 checks it). Until SQL101 runs, the old 3-arg
+// function answers instead — fall back so bank checks keep working.
+export async function reviewPayoutBank(sellerId, action, note = "", expectedAccount = null) {
+  const r = await walletRpc("admin_review_payout_bank",
+    { p_seller_id: sellerId, p_action: action, p_note: note || null, p_expected_account_number: expectedAccount });
+  if (!r.notOn) return r;
+  return walletRpc("admin_review_payout_bank", { p_seller_id: sellerId, p_action: action, p_note: note || null });
+}
+export const cancelWithdrawalRequest = (id) =>
+  walletRpc("cancel_my_withdrawal", { p_request_id: id });

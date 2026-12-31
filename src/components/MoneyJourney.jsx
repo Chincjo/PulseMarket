@@ -82,7 +82,15 @@ export default function MoneyJourney({ order, role = "buyer", error = "", disput
       {j.money && (
         <div className="mj-glass" aria-label="Order money timeline">
           <p className="mj-kicker">Order money timeline</p>
-          <p className="mj-hero-note">Buyer paid {formatMoney(j.money.buyerPaid, j.money.currency)} → PulseMarket fee separated {formatMoney(j.money.serviceFee, j.money.currency)} → shipping separated {formatMoney(j.money.shipping, j.money.currency)} → seller pending balance {formatMoney(j.money.sellerPending, j.money.currency)} (locked until buyer confirms or 48 hours pass with no dispute) → available balance → withdrawal after team approval.</p>
+          {/* Night 2026-12-31: wording follows the real money state —
+              reserved is not "buyer paid", released/ended has
+              nothing locked. */}<p className="mj-hero-note">{j.money.state === "not_paid"
+              ? `Buyer will pay ${formatMoney(j.money.buyerPaid, j.money.currency)} in total (PulseMarket fee ${formatMoney(j.money.serviceFee, j.money.currency)}, shipping ${formatMoney(j.money.shipping, j.money.currency)}). Nothing is held yet.`
+              : j.money.state === "released"
+              ? `Buyer paid ${formatMoney(j.money.buyerPaid, j.money.currency)} in total. Held money has been released to the seller's available balance; withdrawal needs team approval.`
+              : j.money.state === "ended"
+              ? `This order ended. Buyer total was ${formatMoney(j.money.buyerPaid, j.money.currency)}; no money is locked as seller pending on it.`
+              : `Buyer paid ${formatMoney(j.money.buyerPaid, j.money.currency)} → PulseMarket fee separated ${formatMoney(j.money.serviceFee, j.money.currency)} → shipping separated ${formatMoney(j.money.shipping, j.money.currency)} → seller pending balance ${formatMoney(j.money.sellerPending, j.money.currency)} (locked until buyer confirms or 48 hours pass with no dispute) → available balance → withdrawal after team approval.`}</p>
         </div>
       )}
       {j.pauseNote && <p role="status" className="mj-pause">{j.pauseNote}</p>}

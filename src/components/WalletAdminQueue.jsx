@@ -14,17 +14,20 @@ export default function WalletAdminQueue({ onCounts } = {}) {
     try {
       const r = await fetchAdminWalletQueue();
       setQueue(r.notOn ? { notOn: true, requests: [], banks: [] } : r.data || { requests: [], banks: [] });
-    } catch (e) { setMsg(e.message); setQueue({ requests: [], banks: [] }); }
+    } catch (e) { setMsg(e.message); setQueue({ requests: [], banks: [], failed: true }); }
   }, []);
   useEffect(() => { load(); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!queue || !onCounts) return;
     const requests = queue.requests || [];
+    // Night 2026-12-31: a failed load must read "unknown", never a
+    // false all-clear 0; server totals (SQL101) beat the 100 cap.
     onCounts({
-      pending: requests.filter((w) => w.status === "pending").length,
-      approved: requests.filter((w) => w.status === "approved").length,
-      banks: (queue.banks || []).length,
+      pending: queue.totals?.pending ?? requests.filter((w) => w.status === "pending").length,
+      approved: queue.totals?.approved ?? requests.filter((w) => w.status === "approved").length,
+      banks: queue.totals?.banks ?? (queue.banks || []).length,
       notOn: !!queue.notOn,
+      failed: !!queue.failed,
     });
   }, [queue, onCounts]);
   async function act(key, fn, done) {
@@ -47,10 +50,12 @@ export default function WalletAdminQueue({ onCounts } = {}) {
       {(queue.banks || []).map((b) => (
         <div key={b.seller_id} className="mt-3 rounded-xl border border-neutral-200 p-3 text-sm dark:border-neutral-800">
           <p><strong>Payout bank:</strong> {b.bank_name} · {b.account_number} · {b.account_name}</p>
+          {b.verified_name ? <p className="text-neutral-500">Verified name on file: <strong>{b.verified_name}</strong> — account name must match it.</p>
+            : <p className="text-neutral-500">Verified name not shown yet — check it in People before approving.</p>}
           <p className="text-neutral-500">Seller {b.seller_id} · {b.status} · cooling until {b.cooling_until ? new Date(b.cooling_until).toLocaleString("en-NG") : "—"}</p>
           <div className="mt-2 flex gap-2">
-            <PrimaryButton disabled={!!busy} onClick={() => act("bank"+b.seller_id, () => reviewPayoutBank(b.seller_id, "approve"), "Payout bank approved.")}>Approve bank</PrimaryButton>
-            <GhostButton disabled={!!busy} onClick={() => act("bankr"+b.seller_id, () => reviewPayoutBank(b.seller_id, "reject"), "Payout bank rejected.")}>Reject</GhostButton>
+            <PrimaryButton disabled={!!busy} onClick={() => act("bank"+b.seller_id, () => reviewPayoutBank(b.seller_id, "approve", "", b.account_number), "Payout bank approved.")}>Approve bank</PrimaryButton>
+            <GhostButton disabled={!!busy} onClick={() => act("bankr"+b.seller_id, () => reviewPayoutBank(b.seller_id, "reject", "", b.account_number), "Payout bank rejected.")}>Reject</GhostButton>
           </div>
         </div>
       ))}

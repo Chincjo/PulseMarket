@@ -120,8 +120,12 @@ export function expandSearch(q = "") {
 }
 export const matchesSearch = (listing, q) => {
   const hay = `${listing?.title || ""} ${listing?.description || ""} ${listing?.category || ""}`.toLowerCase();
-  const terms = expandSearch(q);
-  return !terms.length || terms.some((t) => hay.includes(t));
+  // Night 2026-12-31: AND across the buyer's words (each word may
+  // match itself or a synonym) — OR matched "iphone 12" to anything
+  // containing "12".
+  const words = clean(q, 120).toLowerCase().split(/[^a-z0-9@_]+/).filter(Boolean);
+  return !words.length || words.every((w) =>
+    [w, ...(SYNONYMS[w] || [])].some((t) => hay.includes(t)));
 };
 
 // Facts-only summary. Never a decision, never money movement.

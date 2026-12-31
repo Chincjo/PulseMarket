@@ -199,9 +199,13 @@ export function PayoutBankCard() {
   const [name, setName] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const load = useCallback(() => fetchPayoutBank()
-    .then((r) => setRow(r.notOn ? null : r.data || null))
-    .catch(() => setRow(null)), []);
+    .then((r) => { setLoadFailed(false); const d = r.notOn ? null : r.data || null;
+      setRow(d ? { ...d, cooling_active: !!(d.cooling_until && new Date(d.cooling_until) > new Date()) } : null); })
+    // Night 2026-12-31: a failed load is not "no bank saved" —
+    // re-saving on that guess resets approval + 48h cooling.
+    .catch(() => { setLoadFailed(true); setRow(null); }), []);
   useEffect(() => { load(); }, [load]);
   async function save(e) {
     e.preventDefault();
@@ -223,7 +227,11 @@ export function PayoutBankCard() {
       <h2 className="text-lg font-bold">Payout bank</h2>
       <p className="mt-1 text-sm text-neutral-500">
         {row === undefined ? "Checking…"
-          : row ? `${row.bank_name} · ••••${row.account_last4} · ${row.account_name} · ${row.status}`
+          : loadFailed ? "Could not load your payout bank — check your connection before saving anything."
+          : row ? `${row.bank_name} · ••••${row.account_last4} · ${row.account_name} · ${row.status}` +
+              (row.cooling_active
+                ? ` · cooling until ${new Date(row.cooling_until).toLocaleString("en-NG")}` : "") +
+              (row.admin_note ? ` · Team note: ${row.admin_note}` : "")
           : "No payout bank saved yet."}
       </p>
       <p className="mt-2 text-sm text-neutral-500">

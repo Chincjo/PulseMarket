@@ -19,4 +19,7 @@ const j = moneyJourney({ ...order, delivery_method:"shipping" }, "seller");
 assert.equal(j.money.buyerPaid, 6350);
 assert.equal(j.money.serviceFee, 300);
 assert.equal(j.money.sellerPending, 6000);
+// Buyer-fault return: item refunded, shipping remainder still pending.
+assert.equal(sellerPendingForOrder(order, [...hold,
+  { order_id:"o1", bucket:"held", kind:"refund", amount:-5000 }]), 1000);
 console.log("wallet-updates tests pass");

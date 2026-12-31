@@ -694,6 +694,12 @@ export default function Verify({ onVerified, initialVerification }) {
       const inviteCode =
         isResubmit && keptCode ? keptCode : generateInviteCode();
       const cleanReferral = referralCode.trim().toUpperCase();
+      // Night 2026-12-31: a mistyped referral (I/O/0/1 are never in
+      // real codes) used to be dropped silently — say so plainly.
+      if (cleanReferral && !/^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral)) {
+        setFormError("That invite code does not look right — check it and try again, or clear it to continue without one.");
+        return;
+      }
       if (cleanReferral && cleanReferral === inviteCode) {
         setFormError("That is your own invite code — ask the person who invited you for theirs.");
         return;

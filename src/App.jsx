@@ -236,7 +236,18 @@ function Shell() {
   useEffect(() => {
     try {
       const code = new URLSearchParams(location.search).get("invite") || "";
-      if (/^PM-[A-Z0-9]{6}$/i.test(code)) localStorage.setItem("pm-invite-code", code.toUpperCase());
+      // Night 2026-12-31: stamp it — a code left on a shared phone
+      // must not credit a stranger who signs up weeks later.
+      if (/^PM-[A-Z0-9]{6}$/i.test(code)) {
+        localStorage.setItem("pm-invite-code", code.toUpperCase());
+        localStorage.setItem("pm-invite-code-at", String(Date.now()));
+      } else {
+        const at = Number(localStorage.getItem("pm-invite-code-at") || 0);
+        if (at && Date.now() - at > 72 * 3600 * 1000) {
+          localStorage.removeItem("pm-invite-code");
+          localStorage.removeItem("pm-invite-code-at");
+        }
+      }
     } catch { /* storage unavailable */ }
   }, [location.search]);
 

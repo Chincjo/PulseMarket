@@ -289,7 +289,7 @@ function AdminPanel() {
   // 2026-12-31 admin Mix A+B: room tabs hide (never unmount) the
   // existing queues, so forms/state/actions below are untouched.
   const [room, setRoom] = useState("money");
-  const [walletCounts, setWalletCounts] = useState({ pending: 0, approved: 0, banks: 0, notOn: false });
+  const [walletCounts, setWalletCounts] = useState({ pending: 0, approved: 0, banks: 0, notOn: true, failed: false });
   const roomCls = (name, base = "mt-8") => `${base} rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 ${room === name ? "" : "hidden"}`;
   // Milestone 20 (APP-9): paid-but-unconfirmed orders, oldest first.
   const [paidOrders, setPaidOrders] = useState([]);
@@ -2015,7 +2015,7 @@ function AdminPanel() {
   const needsCards = [
     { label: "Held money", value: heldLabel, note: `${heldOrders.length} held order${heldOrders.length === 1 ? "" : "s"} · ${oldestWaiting(heldOrders)}`, room: "money", hot: heldOrders.length > 0 },
     { label: "Open disputes", value: String(openDisputes.length), note: oldestWaiting(openDisputes), room: "safety", hot: openDisputes.length > 0 },
-    { label: "Withdrawals", value: walletCounts.notOn ? "—" : String(walletCounts.pending + walletCounts.approved), note: walletCounts.notOn ? "wallet queue not switched on" : `${walletCounts.pending} to approve · ${walletCounts.approved} to pay`, room: "money", hot: walletCounts.pending + walletCounts.approved > 0 },
+    { label: "Withdrawals", value: walletCounts.failed ? "?" : walletCounts.notOn ? "—" : String(walletCounts.pending + walletCounts.approved), note: walletCounts.failed ? "could not load wallet queue — check Money room" : walletCounts.notOn ? "wallet queue not switched on" : `${walletCounts.pending} to approve · ${walletCounts.approved} to pay`, room: "money", hot: walletCounts.failed || walletCounts.pending + walletCounts.approved > 0 },
     { label: "Verifications", value: String(pendingVerifications.length), note: oldestWaiting(pendingVerifications), room: "people", hot: pendingVerifications.length > 0 },
   ];
   const journeySteps = [
@@ -2023,7 +2023,7 @@ function AdminPanel() {
     { title: "Held in PulseMarket", note: `${heldLabel} held across ${heldOrders.length} order${heldOrders.length === 1 ? "" : "s"} — fee and shipping separated, seller pending stays locked`, action: "Held orders below" },
     { title: "Released to seller", note: "Only after buyer confirms, or 48 hours pass with no dispute. Frozen/disputed money does not move.", action: "Stuck money below" },
     { title: "Withdrawal requested", note: walletCounts.notOn ? "Wallet queue is built but not switched on yet." : `${walletCounts.pending} waiting for approval · ${walletCounts.approved} approved, waiting to be paid by hand · ${walletCounts.banks} payout bank${walletCounts.banks === 1 ? "" : "s"} to check`, action: "Wallet queue below" },
-    { title: "Paid out", note: "Pay by hand only after debt check, then record/mark paid once so the balance drops once. Buyer fee 6% on held orders; cash face-to-face is free.", action: "Record payout below" },
+    { title: "Paid out", note: "Pay by hand only after debt check, then mark paid once in the wallet queue so the balance drops once. Buyer fee 6% on held orders; cash face-to-face is free.", action: "Wallet queue below" },
   ];
 
   return (
@@ -3249,6 +3249,11 @@ function AdminPanel() {
               available balance drops and the same money cannot be
               paid out twice. Check the seller's debt above first —
               do not record a payout while debt is owed. */}
+          {/* Night 2026-12-31 HIGH: two live payout paths could pay
+              the same withdrawal twice (manual form + wallet queue
+              mark-paid, unlinked). Once the queue is on, the manual
+              form retires — mark paid in the queue is the one path. */}
+          {walletCounts.notOn ? (
           <section className={roomCls("money")}>
             <h2 className="text-lg font-black text-navy dark:text-white">Record payout</h2>
             <p className="mt-1 text-xs text-neutral-500">
@@ -3307,6 +3312,16 @@ function AdminPanel() {
               </div>
             </form>
           </section>
+          ) : (
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Record payout — retired</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              The wallet queue above is the one payout path now: approve the seller&apos;s
+              request, pay by hand, then mark paid there. The old manual form is hidden so
+              the same withdrawal can never be recorded twice.
+            </p>
+          </section>
+          )}
 
           {/* (e) Locked handoffs */}
           <section className={roomCls("safety")}>

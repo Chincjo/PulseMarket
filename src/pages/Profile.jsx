@@ -68,7 +68,9 @@ export default function Profile({ user, verification }) {
   const sellerIdRef = useRef(false); // 2026-12-30 sync guard, state lags a tick
   useEffect(() => {
     if (!user?.id) return;
+    let alive = true;
     fetchSellerHandle(user.id).then(async (h) => {
+      if (!alive) return;
       if (h) { setSellerId(h); setSavedSellerId(h); return; }
       const pending = await fetchSellerHandleRequest(user.id).catch(() => null);
       const chosen = pending || user.user_metadata?.seller_handle;
@@ -79,6 +81,7 @@ export default function Profile({ user, verification }) {
           : `@${normalizeSellerHandle(chosen)} was your sign-up choice. Tap Reserve ID to hold it until verification approval.`);
       }
     }).catch(() => {});
+    return () => { alive = false; };
   }, [user?.id, user?.user_metadata?.seller_handle]);
   async function handleSellerIdCheck() {
     if (sellerIdRef.current) return;
@@ -106,7 +109,7 @@ export default function Profile({ user, verification }) {
           // Morning 2026-12-31: actually save the choice (the note
           // claimed it was saved; reload used to lose it).
           const { supabase } = await import("../lib/supabase");
-          if (supabase) await supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } }).catch(() => {});
+          if (supabase) await withTimeout(supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } })).catch(() => {});
           setSellerIdNote("Seller ID is not switched on yet — your choice is saved on your account (not reserved yet) and you can claim it here later.");
         }
         return;

@@ -68,6 +68,8 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
     sellerPending: ["held","shipped","delivered"].includes(order.status)
       ? Math.max(0, Number(order.item_price || 0) + (order.gig_direct_pay ? 0 : Math.max(0, Number(order.shipping_fee || 0) - Number(order.handling_fee || 0)))) : 0,
     currency: order.currency || "NGN",
+    state: ended ? "ended" : order.status === "released" ? "released"
+      : ["held","shipped","delivered"].includes(order.status) ? "held" : "not_paid",
   };
   return {
     money,

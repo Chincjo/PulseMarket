@@ -66,6 +66,11 @@ function downscale(file) {
       img.onerror = () => reject(new Error("That file is not a photo — choose an image file."));
       img.onload = () => {
         try {
+          // Night 2026-12-31: a tiny file can decode to a huge
+          // bitmap and crash a low-end phone tab. Real phone
+          // photos pass; decompression bombs are refused plainly.
+          if (img.width > 16000 || img.height > 16000 || img.width * img.height > 100000000)
+            return reject(new Error("That photo is too large — choose a smaller one."));
           const max = 600;
           const scale = Math.min(1, max / Math.max(img.width, img.height));
           const canvas = document.createElement("canvas");

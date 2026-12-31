@@ -168,7 +168,7 @@ export default function Home({ user, verification }) {
     // have settled.
     Promise.all([
       fetchActiveListingsChecked(60),
-      fetchBoostedListingsChecked(200) // 2026-12-31 paid boost must not fall past cap.catch(() => ({ rows: [], failed: true })),
+      fetchBoostedListingsChecked(200).catch(() => ({ rows: [], failed: true })), // 2026-12-31 paid boost must not fall past cap; night check: catch was inside the comment
     ])
       .then(([main, boosted]) => {
         clearTimeout(loadTimer);
