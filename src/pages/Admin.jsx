@@ -286,6 +286,11 @@ function AdminPanel() {
     }, 15000);
   }
   const [notice, setNotice] = useState("");
+  // 2026-12-31 admin Mix A+B: room tabs hide (never unmount) the
+  // existing queues, so forms/state/actions below are untouched.
+  const [room, setRoom] = useState("money");
+  const [walletCounts, setWalletCounts] = useState({ pending: 0, approved: 0, banks: 0, notOn: false });
+  const roomCls = (name, base = "mt-8") => `${base} rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 ${room === name ? "" : "hidden"}`;
   // Milestone 20 (APP-9): paid-but-unconfirmed orders, oldest first.
   const [paidOrders, setPaidOrders] = useState([]);
   const [paidError, setPaidError] = useState("");
@@ -1993,11 +1998,44 @@ function AdminPanel() {
   const reviewableDisputes = [...openDisputes, ...disputes.filter((d) => d.status === "resolved" && d.resolution_outcome === "refund_return")];
   const resolvedDisputes = disputes.filter((d) => d.status === "resolved");
   const selected = disputes.find((d) => d.id === selectedId) || null;
+  const heldByCurrency = heldOrders.reduce((m, o) => { const c = o.currency || "NGN"; m[c] = (m[c] || 0) + (Number(o.total) || 0); return m; }, {});
+  const heldLabel = Object.keys(heldByCurrency).length
+    ? Object.entries(heldByCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ")
+    : formatMoney(0, "NGN");
+  const oldestWaiting = (rows, key = "created_at") => {
+    const times = (rows || []).map((r) => r?.[key]).filter(Boolean).sort();
+    return times.length ? `oldest ${timeAgo(times[0])}` : "none waiting";
+  };
+  const roomCounts = {
+    money: paidOrders.length + heldOrders.length + stuckMoney.length + walletCounts.pending + walletCounts.approved + walletCounts.banks,
+    orders: frozenOrders.length + swapEstimates.length + acceptedSwaps.length + boostRequests.length + planRequests.length + proofQueue.length + staleShipped.length + stuckListings.length,
+    people: pendingVerifications.length + expiryEmails.length,
+    safety: openDisputes.length + lockedHandoffs.length + lockedPins.length,
+  };
+  const needsCards = [
+    { label: "Held money", value: heldLabel, note: `${heldOrders.length} held order${heldOrders.length === 1 ? "" : "s"} · ${oldestWaiting(heldOrders)}`, room: "money", hot: heldOrders.length > 0 },
+    { label: "Open disputes", value: String(openDisputes.length), note: oldestWaiting(openDisputes), room: "safety", hot: openDisputes.length > 0 },
+    { label: "Withdrawals", value: walletCounts.notOn ? "—" : String(walletCounts.pending + walletCounts.approved), note: walletCounts.notOn ? "wallet queue not switched on" : `${walletCounts.pending} to approve · ${walletCounts.approved} to pay`, room: "money", hot: walletCounts.pending + walletCounts.approved > 0 },
+    { label: "Verifications", value: String(pendingVerifications.length), note: oldestWaiting(pendingVerifications), room: "people", hot: pendingVerifications.length > 0 },
+  ];
+  const journeySteps = [
+    { title: "Buyer paid — confirm in Moniepoint", note: `${paidOrders.length} paid order${paidOrders.length === 1 ? "" : "s"} waiting for team confirmation · ${oldestWaiting(paidOrders)}`, action: "Paid orders below" },
+    { title: "Held in PulseMarket", note: `${heldLabel} held across ${heldOrders.length} order${heldOrders.length === 1 ? "" : "s"} — fee and shipping separated, seller pending stays locked`, action: "Held orders below" },
+    { title: "Released to seller", note: "Only after buyer confirms, or 48 hours pass with no dispute. Frozen/disputed money does not move.", action: "Stuck money below" },
+    { title: "Withdrawal requested", note: walletCounts.notOn ? "Wallet queue is built but not switched on yet." : `${walletCounts.pending} waiting for approval · ${walletCounts.approved} approved, waiting to be paid by hand · ${walletCounts.banks} payout bank${walletCounts.banks === 1 ? "" : "s"} to check`, action: "Wallet queue below" },
+    { title: "Paid out", note: "Pay by hand only after debt check, then record/mark paid once so the balance drops once. Buyer fee 6% on held orders; cash face-to-face is free.", action: "Record payout below" },
+  ];
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
-      <h1 className="text-xl font-bold">PulseMarket team</h1>
-      <p className="mt-1 text-sm text-neutral-500">Signed in as {OWNER_EMAIL}</p>
+      <div className="rounded-3xl bg-navy p-5 text-white shadow-sm">
+        <p className="text-xs font-bold uppercase tracking-widest text-white/70">PulseMarket Control Room</p>
+        <h1 className="mt-1 text-2xl font-black">PulseMarket team</h1>
+        <p className="mt-1 text-sm text-white/80">Signed in as {OWNER_EMAIL} · Owner only</p>
+        <p className="mt-3 inline-block rounded-full bg-coral px-3 py-1 text-xs font-black text-white">
+          {roomCounts.money + roomCounts.orders + roomCounts.people + roomCounts.safety} item(s) need attention
+        </p>
+      </div>
 
       {loading ? (
         <p className="mt-6 text-sm text-neutral-500">Loading…</p>
@@ -2005,13 +2043,54 @@ function AdminPanel() {
         <>
           {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
           {photoGuard ? <p className="mt-4 text-sm text-red-600">{photoGuard.message}</p> : null}
-          {notice ? <p className="mt-4 text-sm font-semibold text-brown-dark">{notice}</p> : null}
+          {notice ? <p className="mt-4 text-sm font-semibold text-navy dark:text-white">{notice}</p> : null}
 
-          <UserReportExport />
+          <section aria-label="Needs you now" className="mt-5">
+            <h2 className="text-sm font-black uppercase tracking-wide text-navy dark:text-white">Needs you now</h2>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {needsCards.map((card) => (
+                <button key={card.label} type="button" onClick={() => setRoom(card.room)}
+                  className="min-h-28 rounded-3xl border border-neutral-200 bg-white p-4 text-left shadow-sm transition hover:border-coral focus:outline-none focus:ring-2 focus:ring-navy dark:border-neutral-800 dark:bg-neutral-950">
+                  <span className="text-xs font-black uppercase tracking-wide text-neutral-500">{card.label}</span>
+                  <span className={`mt-2 block break-words text-2xl font-black ${card.hot ? "text-coral" : "text-navy dark:text-white"}`}>{card.value}</span>
+                  <span className="mt-1 block text-xs text-neutral-500">{card.note}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <nav aria-label="Admin rooms" className="sticky top-2 z-10 mt-5 grid grid-cols-4 gap-1 rounded-2xl border border-neutral-200 bg-white p-1 shadow-sm dark:border-neutral-800 dark:bg-neutral-950">
+            {[["money", "Money"], ["orders", "Orders"], ["people", "People"], ["safety", "Safety"]].map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={room === key} onClick={() => setRoom(key)}
+                className={`min-h-11 rounded-xl px-1 text-sm font-black ${room === key ? "bg-navy text-white" : "text-navy hover:bg-navy-soft dark:text-white dark:hover:bg-neutral-900"}`}>
+                {label}{roomCounts[key] ? <span className="ml-1 rounded-full bg-coral px-1.5 py-0.5 text-[11px] text-white">{roomCounts[key]}</span> : null}
+              </button>
+            ))}
+          </nav>
+
+          <section aria-label="Money journey" className={roomCls("money", "mt-5")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Money Journey</h2>
+            <p className="mt-1 text-xs text-neutral-500">Follow buyer money from Moniepoint confirmation to seller payout. Nothing here moves money by itself — every step below still needs your check.</p>
+            <ol className="mt-4 space-y-0">
+              {journeySteps.map((step, i) => (
+                <li key={step.title} className="relative flex gap-3 pb-5 last:pb-0">
+                  {i < journeySteps.length - 1 ? <span aria-hidden="true" className="absolute left-[17px] top-10 h-[calc(100%-2rem)] w-0.5 bg-navy-soft dark:bg-neutral-800" /> : null}
+                  <span className={`z-[1] grid h-9 w-9 flex-none place-items-center rounded-full text-sm font-black text-white ${i === 0 && paidOrders.length ? "bg-coral" : "bg-navy"}`}>{i + 1}</span>
+                  <div className="min-w-0 pt-1">
+                    <p className="font-black text-navy dark:text-white">{step.title}</p>
+                    <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-400">{step.note}</p>
+                    <p className="mt-1 text-xs font-bold text-coral">{step.action} ↓</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <div className={room === "people" ? "mt-5" : "hidden"}><UserReportExport /></div>
 
           {/* Milestone 17 — Pending verifications */}
-          <section className="mt-6">
-            <h2 className="font-semibold">Pending verifications ({pendingVerifications.length})</h2>
+          <section className={roomCls("people")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Pending verifications ({pendingVerifications.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Students and ordinary users waiting for approval. Check both
               sides of a student ID — or the selfie (and government ID, if
@@ -2031,7 +2110,7 @@ function AdminPanel() {
                     key={v.user_id}
                     className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950"
                   >
-                    <span className="inline-block rounded-full bg-brown-soft px-2 py-0.5 text-xs font-bold text-brown-dark">
+                    <span className="inline-block rounded-full bg-navy-soft px-2 py-0.5 text-xs font-bold text-navy dark:text-white">
                       {v.account_type === "ordinary" ? "Ordinary" : "Student"}
                     </span>
                     {v.account_type === "ordinary" ? (
@@ -2228,13 +2307,13 @@ function AdminPanel() {
             )}
           </section>
 
-          <section className="mt-6">
+          <section className={roomCls("safety", "mt-5")}>
             <AdminAiPanel order={selectedOrder} dispute={selected} evidenceCount={selectedEvidence.length} />
           </section>
 
           {/* (a) Open disputes */}
-          <section className="mt-6">
-            <h2 className="font-semibold">Open disputes ({openDisputes.length})</h2>
+          <section className={roomCls("safety")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Open disputes ({openDisputes.length})</h2>
             {reviewableDisputes.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No open disputes.</p>
             ) : (
@@ -2313,7 +2392,7 @@ function AdminPanel() {
                                     href={signedUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="font-semibold text-brown-dark underline"
+                                    className="font-semibold text-navy dark:text-white underline"
                                   >
                                     {kindLabel} — {item.media_type}
                                     {item.media_type === "video" ? ` · ${item.duration_seconds ?? "?"}s` : ""}
@@ -2539,8 +2618,8 @@ function AdminPanel() {
           </section>
 
           {/* (c) Frozen orders */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Frozen orders ({frozenOrders.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Frozen orders ({frozenOrders.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Money on these orders is frozen while a dispute is open. The 48-hour
               auto-release skips frozen orders.
@@ -2563,8 +2642,8 @@ function AdminPanel() {
           </section>
 
           {/* (d) Held orders — seller never ships */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Held orders ({heldOrders.length})</h2>
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Held orders ({heldOrders.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Money is held for these orders. If the seller never ships, refund the buyer
               here — the buyer gets item + shipping back (the fees stay with PulseMarket) and the listing goes
@@ -2601,8 +2680,8 @@ function AdminPanel() {
               arrived yet. Oldest first. Cancelling one is a manual
               return of real money: the team returns the transfer by
               hand, and the cancel is written to the security log. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Paid orders ({paidOrders.length})</h2>
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Paid orders ({paidOrders.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Buyers who marked their order paid, waiting for the team to confirm the transfer
               arrived. Oldest first — check the longest wait first. If the money never arrived
@@ -2650,8 +2729,8 @@ function AdminPanel() {
               real store prices (Back Market, Jumia, Konga, Slot),
               adjust for condition/dents/scratches, set the official
               estimate + a short note users will see. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Swap estimates waiting ({swapEstimates.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Swap estimates waiting ({swapEstimates.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Swap items waiting for the team estimate. Check the photos and video,
               search what the exact item costs new and used, then set the official
@@ -2686,7 +2765,7 @@ function AdminPanel() {
                     ) : null}
                     {l.swap_video_url ? (
                       <p className="mt-2">
-                        <a href={safeMediaHref(l.swap_video_url)} target="_blank" rel="noreferrer" className="font-semibold text-brown underline">
+                        <a href={safeMediaHref(l.swap_video_url)} target="_blank" rel="noreferrer" className="font-semibold text-navy underline dark:text-white">
                           Watch condition video
                         </a>
                       </p>
@@ -2716,8 +2795,8 @@ function AdminPanel() {
             ) : null}
           </section>
 
-          <section className="mt-8">
-            <h2 className="font-semibold">Accepted swaps ({acceptedSwaps.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Accepted swaps ({acceptedSwaps.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Cancel a stuck accepted swap here — the listing goes back live,
               both sides are notified, and a held top-up is marked for return by hand.
@@ -2765,8 +2844,8 @@ function AdminPanel() {
               Confirming marks the request paid and applies the boost
               to the listing. No bank details anywhere — payment is
               confirmed outside the app. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Boost requests ({boostRequests.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Boost requests ({boostRequests.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Sellers who asked for a boost. Confirm only after the payment has arrived by hand —
               confirming marks the request paid and boosts the listing.
@@ -2803,8 +2882,8 @@ function AdminPanel() {
             ) : null}
           </section>
 
-          <section className="mt-8">
-            <h2 className="font-semibold">Plan requests ({planRequests.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Plan requests ({planRequests.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               2mo ₦1,500 · 4mo ₦2,500 · 6mo ₦3,500 · 8mo ₦4,500 · 1yr ₦6,000.
               Confirm only after the payment has arrived by hand.
@@ -2837,8 +2916,8 @@ function AdminPanel() {
             ) : null}
           </section>
 
-          <section className="mt-8">
-            <h2 className="font-semibold">Expiry emails to send ({expiryEmails.length})</h2>
+          <section className={roomCls("people")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Expiry emails to send ({expiryEmails.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Listing expiry warnings (7/3/1 days). The in-app notification
               already went to the owner; send this email by hand — copy the
@@ -2872,9 +2951,9 @@ function AdminPanel() {
 
           {/* Audit run-2 (M69): shipping proof waiting for team check.
               No approval, no 50% advance — an invented waybill earns nothing. */}
-          <GigAdminQueue />
-          <section className="mt-8">
-            <h2 className="font-semibold">Shipping proof to check ({proofQueue.length})</h2>
+          <div className={room === "orders" ? "" : "hidden"}><GigAdminQueue /></div>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Shipping proof to check ({proofQueue.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Open the waybill and receipt photos. Approve only if they are real
               and match the waybill number — then the seller releases the 50% advance.
@@ -2910,8 +2989,8 @@ function AdminPanel() {
               resolves it by hand — an open dispute in "Open disputes"
               above, or a return the buyer opened, resolved on the
               tracking page. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Shipped orders waiting for the buyer ({staleShipped.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Shipped orders waiting for the buyer ({staleShipped.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Held orders that shipped more than 7 days ago and the buyer still
               has not confirmed delivery. Nothing here confirms or releases
@@ -2976,8 +3055,8 @@ function AdminPanel() {
               status update never landed. Reconciling re-runs the matching
               idempotent action and finishes the status update; the money
               is never moved twice. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Stuck money ({stuckMoney.length})</h2>
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Stuck money ({stuckMoney.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Orders where the ledger and the status disagree — a hold, refund
               or release was written but the order still says paid, held or
@@ -3053,8 +3132,8 @@ function AdminPanel() {
               A delivered cash order is fixed with Reconcile (it
               marks the listing sold); a cancelled or refunded one
               goes back to active. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Stuck listings ({stuckListings.length})</h2>
+          <section className={roomCls("orders")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Stuck listings ({stuckListings.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Listings still marked reserved even though no order is open
               on them — the item cannot be bought again until the team
@@ -3108,14 +3187,14 @@ function AdminPanel() {
             )}
           </section>
 
-          <WalletAdminQueue />
+          <div className={room === "money" ? "" : "hidden"}><WalletAdminQueue onCounts={setWalletCounts} /></div>
           {/* Milestone 19 follow-up — debt check before a manual
               withdrawal payout. Withdrawals are paid by hand by the team
               (the seller emails the team), so this check is the gate:
               while the seller owes money, the payout is refused in plain
               words. This section pays nothing itself. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Withdrawal check — seller debt</h2>
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Withdrawal check — seller debt</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Before paying any withdrawal by hand, check what the seller owes
               from earlier orders (unpaid shipping advances from seller-fault
@@ -3170,8 +3249,8 @@ function AdminPanel() {
               available balance drops and the same money cannot be
               paid out twice. Check the seller's debt above first —
               do not record a payout while debt is owed. */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Record payout</h2>
+          <section className={roomCls("money")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Record payout</h2>
             <p className="mt-1 text-xs text-neutral-500">
               After paying a seller by hand, record the payout here so their available balance drops. Check the
               seller&apos;s debt above first — do not record a payout while debt is owed.
@@ -3230,8 +3309,8 @@ function AdminPanel() {
           </section>
 
           {/* (e) Locked handoffs */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Locked handoffs ({lockedHandoffs.length})</h2>
+          <section className={roomCls("safety")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Locked handoffs ({lockedHandoffs.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Five wrong seller codes locked these meetups — the held money can neither be
               delivered nor released until the handoff is unlocked. Unlocking resets the
@@ -3263,8 +3342,8 @@ function AdminPanel() {
           </section>
 
           {/* (f) Locked delivery PINs */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Locked delivery PINs ({lockedPins.length})</h2>
+          <section className={roomCls("safety")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Locked delivery PINs ({lockedPins.length})</h2>
             <p className="mt-1 text-xs text-neutral-500">
               Two wrong PINs locked these deliveries — the held money can neither be
               delivered nor released until the PIN is unlocked. Unlocking resets the
@@ -3296,8 +3375,8 @@ function AdminPanel() {
           </section>
 
           {/* (b) Security log */}
-          <section className="mt-8">
-            <h2 className="font-semibold">Security log (latest {securityLog.length})</h2>
+          <section className={roomCls("safety")}>
+            <h2 className="text-lg font-black text-navy dark:text-white">Security log (latest {securityLog.length})</h2>
             {securityLog.length === 0 ? (
               <p className="mt-2 text-sm text-neutral-500">No security events yet.</p>
             ) : (

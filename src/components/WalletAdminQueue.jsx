@@ -6,7 +6,7 @@ import { GhostButton, PrimaryButton } from "./ui";
 // 2026-12-31: withdrawal requests + payout-bank name checks.
 // Safe-fails until SQL100 is approved/run. Marking paid is the only
 // action that writes the withdrawal ledger leg (server-side, atomic).
-export default function WalletAdminQueue() {
+export default function WalletAdminQueue({ onCounts } = {}) {
   const [queue, setQueue] = useState(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
@@ -17,6 +17,16 @@ export default function WalletAdminQueue() {
     } catch (e) { setMsg(e.message); setQueue({ requests: [], banks: [] }); }
   }, []);
   useEffect(() => { load(); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!queue || !onCounts) return;
+    const requests = queue.requests || [];
+    onCounts({
+      pending: requests.filter((w) => w.status === "pending").length,
+      approved: requests.filter((w) => w.status === "approved").length,
+      banks: (queue.banks || []).length,
+      notOn: !!queue.notOn,
+    });
+  }, [queue, onCounts]);
   async function act(key, fn, done) {
     if (busy) return;
     if (!window.confirm(done + " Continue?")) return;
@@ -25,10 +35,10 @@ export default function WalletAdminQueue() {
     catch (e) { setMsg(e.message); }
     finally { setBusy(""); }
   }
-  if (!queue) return <section className="mt-8"><h2 className="font-semibold">Wallet queue</h2><p className="text-sm text-neutral-500">Loading…</p></section>;
+  if (!queue) return <section className="mt-8 rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950"><h2 className="text-lg font-black text-navy dark:text-white">Wallet queue</h2><p className="text-sm text-neutral-500">Loading…</p></section>;
   return (
-    <section className="mt-8">
-      <h2 className="font-semibold">Wallet queue — payout banks & withdrawals</h2>
+    <section className="mt-8 rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950">
+      <h2 className="text-lg font-black text-navy dark:text-white">Wallet queue — payout banks & withdrawals</h2>
       <p className="mt-1 text-xs text-neutral-500">
         Check the account name matches the verified seller before approving. Approve a withdrawal only from available balance; pay by hand, then mark paid so the ledger drops once.
       </p>
