@@ -168,7 +168,7 @@ export default function Home({ user, verification }) {
     // have settled.
     Promise.all([
       fetchActiveListingsChecked(60),
-      fetchBoostedListingsChecked(60).catch(() => ({ rows: [], failed: true })),
+      fetchBoostedListingsChecked(200) // 2026-12-31 paid boost must not fall past cap.catch(() => ({ rows: [], failed: true })),
     ])
       .then(([main, boosted]) => {
         clearTimeout(loadTimer);
@@ -372,7 +372,7 @@ export default function Home({ user, verification }) {
             return (
               <>
                 <div className="grid grid-cols-2 gap-[18px]">
-                  {feed.slice(0, 60).map((l, i) => (
+                  {feed.slice(0, tab === "boosted" ? 200 : 60).map((l, i) => (
                     <ListingCard key={l.id} index={i} listing={l} saved={savedIds.has(l.id)} onToggleSave={toggleSave} />
                   ))}
                 </div>

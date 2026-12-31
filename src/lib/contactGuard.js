@@ -48,6 +48,7 @@ export function hasContactDetails(text) {
   v = v.replace(/\blink in (the )?bio of (the )?manufacturer\b/gi, " ");
   v = v.replace(/\b(wa|tg|tt|ig|snap|imo|x)\s*:\s*(waist|button|large|state|thank god)\b/gi, " ");
   v = v.replace(/\bimo state\b/gi, " "); // Imo State is a place, not the app
+  v = v.replace(/\b(from|based in|in) imo\b/gi, " "); // 2026-12-31: "from imo, based in ph" is a place
   v = v.replace(/\bsnap chat (dress|shirt|shoes|bag|cap|hoodie|book|top|skirt|gown|sneakers)\b/gi, " ");
   // Deep check 2026-12-21 honest product phrases (were blocked):
   v = v.replace(/\b(twitter (bird|logo)|telegram app|discord server|instagram (dress|shirt|shoes|bag|cap|hoodie|book)|tiktok (dress|shirt|shoes|bag|cap|hoodie|book|leggings))\b/gi, " ");
@@ -180,7 +181,7 @@ export function hasContactDetails(text) {
     .replace(/\b(opay|palmpay|moniepoint|kuda) [a-z]+ (area|street|road)\b/g, " "); // 2026-12-30 place, not a handle
   if (/\b(opay|palmpay|moniepoint|kuda|gtbank|gtb|access bank|uba|zenith|first bank)\b[^.]{0,15}\d[\d\s-]{7,}\d/i.test(honest)) return true;
   if (/\b(pay|send|transfer) to\s+\d[\d\s-]{7,}\d/i.test(honest)) return true;
-  if (/\b(send|pay|transfer) to (my )?(opay|palmpay|moniepoint|kuda|gtbank|gtb|access|uba|zenith)\s+[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(send|pay|transfer) to (my )?(opay|palmpay|moniepoint|kuda|gtbank|gtb|access|uba|zenith)\s+(?!(area|junction|gate|road|street|branch|office|pos|agent)\b)[\w.]{3,}/i.test(honest)) return true; // 2026-12-31: "transfer to gtb area" is a place
   if (/\b(transfer|pay) first\b[^.]{0,20}\b(ship|send|deliver|release)\b/i.test(honest)) return true;
   if (/\b(pay|deal|chat|talk|move|continue)\b[^.]{0,15}\boutside( the app| app)?\b[^.]{0,20}\b(cheaper|save|no fee|less|discount)\b/i.test(honest)) return true;
   if (/\bdeal outside( the)? app\b/i.test(honest)) return true;
@@ -201,7 +202,7 @@ export function hasContactDetails(text) {
   if (new RegExp("\\b" + plat + "\\s*[:@=/.-]?\\s*@?[\\w.]{2,}").test(honest)) return true;
   if (/\b(whatsapp|telegram|instagram|ig|wa|tg)\s*[=/]\s*@?[\w.]{2,}/i.test(honest)) return true;
   if (/\b(i\.g|w\.a|t\.g)(?:\s+|\s*[:@-]\s*)@?[\w.]{2,}/i.test(honest)) return true; // 2026-12-29: "t.g richard123" 
-  if (/\b(signal|imo)\s+(is\s+)?@?[\w.]{3,}/i.test(honest) && !/\b(signal|imo)\s+(is\s+)?(weak|strong|lost|app|only)\b/i.test(honest)) return true;
+  if (/\b(signal|imo)\s+(is\s+)?@?[\w.]{3,}/i.test(honest) && !/\b(signal|imo)\s+(is\s+)?(weak|strong|lost|app|only|based|state|area|town|boy|girl|man|woman)\b/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+on\s+(whatsapp|signal|imo)\b/i.test(honest)) return true;
   if (/\bgreen app\s*[:@-]\s*@?[\w.]{2,}/i.test(honest)) return true;
   if (/\b(find|search) me on\b/i.test(honest)) return true;
@@ -221,7 +222,7 @@ export function hasContactDetails(text) {
   if (/\b(blue|camera) app\s*[:@-]?\s*@?(?!(themed|style|tutorial|guide|icon|logo|print|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|filter|photo|picture|video)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   // Night 2026-12-27 bypasses: threads, spaced-letter platforms,
   // ig variants, bank-name + account, off-app lures, name pointers.
-  if (/\bthreads\s*(is\s+|[:@-]\s*)?@?(?!(phone|case|cover|app|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|tutorial|dress|sewing|tailor)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bthreads\s*(is\s+|[:@-]\s*)?@?(?!(phone|case|cover|app|themed|style|shirt|dress|bag|shoes|cap|hoodie|book|top|skirt|sneakers|tutorial|dress|sewing|tailor|for|and|needle|pack|set|kit|thread)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+on\s+threads\b/i.test(honest)) return true;
   const spaced = honest.replace(/\b(?:[a-z]\s+){2,}[a-z]\b/g, (m) => m.replace(/\s+/g, ""));
   if (/\b(snapchat|snap|discord|instagram|telegram|tiktok|whatsapp|facebook)\s+@?[\w.]{3,}/i.test(spaced)
@@ -248,7 +249,7 @@ export function hasContactDetails(text) {
   if (/\b(details|contact|number|phone|handle)\s+(is\s+)?in\s+(the\s+|my\s+)?(photo|picture|image)(?!\s+frame\b)\b/i.test(honest)) return true;
   if (/\b(see|check)\s+(the\s+|my\s+)?(photo|picture|image)\s+for\s+(my\s+)?(details|contact|number|phone|handle)\b/i.test(honest)) return true;
   if (/\bpay\s+(me\s+)?direct\b[^.]{0,30}\b(save|cheaper|no fee|no fees|less|discount)\b/i.test(honest)) return true;
-  if (/\b(opay|palmpay|moniepoint|kuda)\s+@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(opay|palmpay|moniepoint|kuda)\s+@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|pos|agent|stand|shop|store|branch|office|area|junction|gate)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b(green one|chat app|bank app)\s+@?(?!(app|account|login|tutorial|guide|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|phone|case|cover)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   // Morning 2026-12-28 (N-Z slice): bare transfer + account number,
   // and name-before-platform for discord/imo/opay.
@@ -294,7 +295,27 @@ export function hasContactDetails(text) {
   if (/\b(see|check)\s+(my\s+)?page\s+for\s+(my\s+)?(number|phone|contact|handle|whatsapp)\b/i.test(honest)) return true;
   if (/\bdiscord\s*\.?\s*gg\b/i.test(honest)) return true; // discord gg invite
   if (/\b[\w.]{3,}\s+on\s+(instagram|ig|tiktok|telegram|twitter|facebook|discord|snapchat)\b/i.test(spaced)) return true; // "r i c h a r d on instagram"
-  if (/\bgtb\s+(is\s+)?@?(?!(app|account|login|bank|themed|style|shirt|dress|bag|cap|hoodie|book|top)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
-  if (/\b(?!(transfer|pay|paid|send|sent|bank|my|the|to|via|using)\b)[a-z][\w.]{2,}\s+gtb\b/i.test(honest)) return true;
+  if (/\bgtb\s+(is\s+)?@?(?!(app|account|login|bank|themed|style|shirt|dress|bag|cap|hoodie|book|top|area|junction|gate|road|street|branch|office|pos|agent|side|front)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(?!(transfer|pay|paid|send|sent|bank|my|the|to|via|using|for|meet|near|at|around|opposite|beside)\b)[a-z][\w.]{2,}\s+gtb\b/i.test(honest)) return true; // 2026-12-31: "meet for gtb" is a place
+    // Morning 2026-12-31 pidgin bypasses: na/dey connectors walked
+  // past every English-connector rule ("my handle na richard",
+  // "number dey my bio", "move am outside make e cheap"). Anchored
+  // so honest pidgin passes ("na new phone", "e dey work well").
+  if (/\b(my\s+)?(handle|username|user name)\s+(na|dey)\s+@?[\w.]{3,}/i.test(honest)) return true;
+  if (/\bna\s+@?[\w.]{3,}\s+be\s+(my\s+)?(ig|insta|instagram|tiktok|telegram|whatsapp|handle|username|snap|snapchat|facebook|fb|twitter|x|discord|youtube|yt)\b/i.test(honest)) return true;
+  if (/\b(ig|insta|instagram|tiktok|telegram|whatsapp|snap|snapchat|facebook|fb|twitter|discord|youtube|yt|twitch|linkedin|github)\s+na\s+@?(?!(themed|style|dress|shirt|bag|cap|hoodie|book|top|skirt|sneakers|app|account|page|shop|seller|buyer|only|please|here|tutorial|video|channel)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(number|phone|contact|details|handle|link)\s+dey\s+(my\s+|the\s+)?(bio|profile|photo|picture|image|page)\b/i.test(honest)) return true;
+  if (/\b(my\s+)?(gmail|yahoo|outlook|hotmail|e-?mail|mail)\s+na\s+@?(?!(app|account|login|broken|wrong|sent|received)\b)[\w.+-]{3,}/i.test(honest)) return true;
+  if (/\b(move|carry|take|continue)\s+(am|it|this|the deal|the chat)?\s*outside\b[^.]{0,30}\b(cheap|cheaper|save|no fee|no fees|less|discount|better price)\b/i.test(honest)) return true;
+  if (/\b(cheap|cheaper|save|no fee|no fees)\b[^.]{0,30}\b(move|carry|take)\s+(am|it)?\s*outside\b/i.test(honest)) return true;
+  // 2026-12-31: bare bank handle for the other banks (fidelity
+  // richard123 passed; only opay-class + gtb were covered) and
+  // youtube/yt/twitch/linkedin/github handles. Digit or connector
+  // required so "youtube tutorial" / "fidelity bank" pass.
+  if (/\b(fidelity|wema|sterling|ecobank|polaris|providus|keystone|heritage|jaiz|lotus|globus|titan|suntrust|parallex|optimus|signature|stanbic)\s+(is\s+|na\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\b(fidelity|wema|sterling|ecobank|polaris|providus|keystone|heritage|jaiz|lotus|globus|titan|suntrust|parallex|optimus|signature|stanbic)\s*[:@-]\s*@?(?!(bank|app|account|login|branch|area|junction|gate)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(youtube|yt|twitch|linkedin|github)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
+  if (/\b(my\s+)?(youtube|yt|twitch|linkedin|github|channel)\s*(is\s+|na\s+|[:@-]\s*)@?(?!(tutorial|video|videos|app|account|page|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|music|song|dance|trend|challenge|only|please|here|tv|news|live|stream|gaming|game|games|football|comedy|skit|skits)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b[\w.]{3,}\s+on\s+(youtube|yt|twitch|linkedin|github)\b/i.test(honest)) return true;
   return false;
 }

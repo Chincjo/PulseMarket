@@ -366,6 +366,7 @@ export default function Swap({ verification }) {
         {swapsState === "ok" && swaps.length === 0 && (
           <p className="text-sm text-neutral-500">No swap items yet — post the first one above.</p>
         )}
+        {swapsState === "ok" && swaps.length >= 100 && <p className="text-sm text-neutral-500">Showing the newest 100 swap items — older ones may not appear here yet.</p>}
         {swaps.filter((l) => l.seller_id === user?.id || visibleTo(l, state, country)).map((l) => (
           <Link key={l.id} to={`/listing/${l.id}`} className="flex gap-3 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-800">
             {l.photos?.[0]

@@ -2068,6 +2068,9 @@ export async function reactivateListing(id) {
       "This item has an open order on it — it stays reserved until that order is cancelled, delivered or refunded."
     );
   }
+  // Morning 2026-12-31: relisting bypassed the seller-debt gate
+  // (insert-only) — a seller owing money could sell again.
+  await assertSellerClearOfDebt(listing.seller_id);
   return updateListing(id, { status: "active" });
 }
 

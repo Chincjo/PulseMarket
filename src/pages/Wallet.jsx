@@ -334,7 +334,7 @@ export default function Wallet() {
                         </>
                       ) : null}
                       {" · "}
-                      {entry.bucket === "held" ? "On hold" : "Available"}
+                      {entry.bucket === "held" ? "On hold" : entry.bucket === "settled" ? "Settled (debt repaid)" : "Available"} // 2026-12-31 settled repayment is not spendable
                       {entry.note ? ` · ${entry.note}` : ""}
                     </span>
                   </span>

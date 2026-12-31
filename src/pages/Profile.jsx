@@ -102,7 +102,13 @@ export default function Profile({ user, verification }) {
         if (r.status === "pending") setSellerIdNote(r.message);
         else if (r.status === "active") { setSavedSellerId(r.handle); setSellerIdNote(`Saved. Your Seller ID is @${r.handle}. Use the same ID in PulseHub.`); }
         else if (r.status === "taken" || r.status === "invalid") setSellerIdNote(r.message);
-        else setSellerIdNote("Seller ID is not switched on yet — your choice is saved on your account and you can claim it here later.");
+        else {
+          // Morning 2026-12-31: actually save the choice (the note
+          // claimed it was saved; reload used to lose it).
+          const { supabase } = await import("../lib/supabase");
+          if (supabase) await supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } }).catch(() => {});
+          setSellerIdNote("Seller ID is not switched on yet — your choice is saved on your account (not reserved yet) and you can claim it here later.");
+        }
         return;
       }
       const h = await withTimeout(saveSellerHandle(user?.id, sellerId));

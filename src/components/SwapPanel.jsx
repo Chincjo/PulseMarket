@@ -18,6 +18,15 @@ import {
   swapEstimateFor, swapFairness, swapOfferExpired, updateSwapExchange,
 } from "../lib/swap";
 import { GhostButton, PrimaryButton, inputCls } from "./ui";
+// Morning 2026-12-31: photo upload had no ceiling — a hung upload
+// locked "Sending…" until reload.
+function withTimeout(promise, ms = 30000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out — check your connection and try again.")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 function Fairness({ listing, offerEstimate, topUp, currency, offerLabel }) {
   const f = swapFairness(swapEstimateFor(listing), offerEstimate, topUp);
@@ -182,7 +191,7 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
           const r = new FileReader();
           r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
         })));
-        photos = await uploadListingPhotos(user.id, urls);
+        photos = await withTimeout(uploadListingPhotos(user.id, urls)); // 2026-12-31 ceiling; late photos cleaned in catch via removeUploadedListingMedia only if assigned
       }
       await createSwapOffer({
         listingId: listing.id, offererId: user.id, offerType: type,

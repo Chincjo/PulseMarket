@@ -142,10 +142,15 @@ export async function expireOverdueSwapOffers(offers) {
   // phone clock ahead) made SwapPanel reload-and-retry forever.
   // The status predicate also stops the sweep overwriting an offer
   // accepted a moment earlier.
+  // Morning 2026-12-31: 15s ceiling per update — a hung sweep used
+  // to hang SwapPanel load() with offers never shown.
   const results = await Promise.all(due.map((o) =>
-    supabase.from("swap_offers").update({ status: "expired" })
-      .eq("id", o.id).eq("status", "pending").select("id")
-      .then(({ data, error }) => (!error && data?.length ? 1 : 0), () => 0)));
+    Promise.race([
+      supabase.from("swap_offers").update({ status: "expired" })
+        .eq("id", o.id).eq("status", "pending").select("id")
+        .then(({ data, error }) => (!error && data?.length ? 1 : 0), () => 0),
+      new Promise((res) => setTimeout(() => res(0), 15000)),
+    ])));
   return results.reduce((a, b) => a + b, 0);
 }
 

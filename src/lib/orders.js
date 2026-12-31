@@ -192,6 +192,14 @@ export async function partialReleased(orderId) {
   return partialAlreadyReleased(orderId);
 }
 
+// Morning 2026-12-31: release confirm/notice read the advance from
+// the ledger, not the shipping_advance_released flag — the flag
+// update is best-effort, so flag-based text overstated the amount
+// when money had moved but the flag had not.
+export async function shippingAdvanceReleased(orderId) {
+  return advanceAlreadyReleased(orderId);
+}
+
 // Night deep check 2026-12-29: a delayed second device finishing an
 // old order used to flip the listing unconditionally — un-reserving
 // a NEW buyer's reservation (back to 'active') or marking their
@@ -213,11 +221,16 @@ async function flipListingIfStillReserved(order, status) {
 // DB still blocks any money move the outcome forbids.
 export async function fetchLatestDisputeOutcome(orderId) {
   if (!supabase || !orderId) return null;
+  // Morning 2026-12-31: null resolved_at sorts FIRST on DESC in
+  // Postgres, so a legacy resolved row masked the real latest
+  // outcome. Filter null outcomes and sort by coalesce like the DB.
   const { data, error } = await supabase.from("disputes")
-    .select("resolution_outcome").eq("order_id", orderId).eq("status", "resolved")
-    .order("resolved_at", { ascending: false }).limit(1).maybeSingle();
+    .select("resolution_outcome, resolved_at, created_at").eq("order_id", orderId).eq("status", "resolved")
+    .not("resolution_outcome", "is", null).limit(20);
   if (error) return null;
-  return data?.resolution_outcome || null;
+  const rows = (data || []).slice().sort((a, b) =>
+    String(b.resolved_at || b.created_at || "").localeCompare(String(a.resolved_at || a.created_at || "")));
+  return rows[0]?.resolution_outcome || null;
 }
 
 // Morning deep check 2026-12-11 (M55 M2): the team confirms the

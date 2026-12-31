@@ -25,7 +25,7 @@ import { fetchEvidenceForOrderChecked, useSignedEvidenceUrls } from "../lib/evid
 import { GigBuyerPanel, GigSellerPanel } from "../components/GigDropoffPanel";
 import { WeightBreakdown } from "../components/ParcelWeightField";
 import MoneyJourney from "../components/MoneyJourney";
-import { fetchLatestDisputeOutcome } from "../lib/orders";
+import { fetchLatestDisputeOutcome, partialReleased } from "../lib/orders";
 import {
   CHECKPOINT_LABELS,
   CHECKPOINT_STATUSES,
@@ -134,6 +134,7 @@ export default function Tracking() {
   const { user } = useAuth();
   const [order, setOrder] = useState(null);
   const [disputeOutcome, setDisputeOutcome] = useState(null);
+  const [partialAmount, setPartialAmount] = useState(0); // 2026-12-31 advance retry gate
   const [listing, setListing] = useState(null);
   const [checkpoints, setCheckpoints] = useState([]);
   // Milestone 20 (M-6): checkpoint, waybill and receipt photos
@@ -209,6 +210,24 @@ export default function Tracking() {
   // Entry guard for run(): `busy` only disables the buttons AFTER a
   // re-render, so two taps in the same tick both fired.
   const busyRef = useRef("");
+  // Morning 2026-12-31: React Router reuses this component when only
+  // the order id changes, so one order's inputs carried into the
+  // next — including the team's return attestation tick, proof
+  // photos and a typed PIN. Reset everything per order+user.
+  const trackKey = `${orderId}:${user?.id || ""}`;
+  const [seenTrackKey, setSeenTrackKey] = useState(trackKey);
+  if (trackKey !== seenTrackKey) {
+    setSeenTrackKey(trackKey);
+    setOrder(null); setListing(null); setCheckpoints([]); setChatId(null);
+    setDisputeOutcome(null); setPartialAmount(0); setNotice(""); setError(""); setCopied("");
+    setWaybillNumber(""); setWaybillPhoto(null); setReceiptPhoto(null);
+    setDriverPhone(""); setTransportName(""); setTransportRef("");
+    setCpStatus("picked_up"); setCpLocation(""); setCpNote(""); setCpPhoto(null);
+    setRiderName(""); setRiderPhone(""); setPinInput("");
+    setReturnReason(RETURN_REASONS[0]); setReturnFault("seller");
+    setReturnAttested(false); setHasVerifiedUnboxing(false);
+    setEvidenceFailed(false); setLoadFailed(false); setLoading(true);
+  }
 
   const isBuyer = user && order && order.buyer_id === user.id;
   const isSeller = user && order && order.seller_id === user.id;
@@ -258,6 +277,7 @@ export default function Tracking() {
       if (result.order) {
         setOrder(result.order);
         fetchLatestDisputeOutcome(result.order.id).then((v) => { if (gen === loadGenRef.current) setDisputeOutcome(v); }).catch(() => {});
+        partialReleased(result.order.id).then((v) => { if (gen === loadGenRef.current) setPartialAmount(v || 0); }).catch(() => {});
         setCheckpoints(result.checkpoints || []);
         // 2026-12-27: sub-reads in parallel, each with its own 15s
         // ceiling — one hung read no longer stalls the rest, and an
@@ -1129,6 +1149,11 @@ export default function Tracking() {
                 // (dispute open) is the same: the team resolves it
                 // first.
                 order.return_status !== "opened" &&
+                // Morning 2026-12-31: after a partial release or a
+                // refund_return/release_part/other outcome the retry
+                // must fail (M95/M96/M93) — do not offer it forever.
+                !(partialAmount > 0) &&
+                !["refund_return", "release_part", "other"].includes(disputeOutcome) &&
                 order.shipping_proof_approved_at &&
                 order.waybill_number &&
                 order.receipt_photo && (

@@ -204,9 +204,13 @@ export async function runAutoReleaseCheck(user) {
     // release_part / other dispute blocks release in the DB (M86) —
     // do not retry hourly in silence; flag it for the team instead.
     if (supabase) {
-      const { data: lastDispute, error: disputeErr } = await supabase.from("disputes")
-        .select("resolution_outcome").eq("order_id", order.id).eq("status", "resolved")
-        .order("resolved_at", { ascending: false }).limit(1).maybeSingle();
+      // 2026-12-31: null resolved_at sorts first on DESC — filter
+      // null outcomes, sort by coalesce(resolved_at, created_at).
+      const { data: disputeRows, error: disputeErr } = await supabase.from("disputes")
+        .select("resolution_outcome, resolved_at, created_at").eq("order_id", order.id).eq("status", "resolved")
+        .not("resolution_outcome", "is", null).limit(20);
+      const lastDispute = (disputeRows || []).slice().sort((a, b) =>
+        String(b.resolved_at || b.created_at || "").localeCompare(String(a.resolved_at || a.created_at || "")))[0] || null;
       if (disputeErr) {
         // Night deep check 2026-12-25: fail closed — an unreadable
         // dispute outcome must never look like "no dispute".

@@ -62,7 +62,7 @@ export default function MoneyJourney({ order, role = "buyer", error = "", disput
       <div className="mj-bento">
         <div className="mj-hero">
           <p className="mj-kicker">{j.ended ? "Journey ended" : cur ? `Now · step ${j.current + 1} of ${total}` : "Journey complete"}</p>
-          <p className="mj-hero-title">{j.ended ? j.action : cur ? cur.label : "Seller paid"}</p>
+          <p className="mj-hero-title">{j.ended ? j.action : cur ? cur.label : j.action} // 2026-12-31 cash complete is not "Seller paid"</p>
           <p className="mj-hero-note">{j.ended ? "No money is moving on this order." : cur ? cur.note : "Every step is done."}</p>
         </div>
         <div className="mj-ring-tile" role="img" aria-label={`Journey progress ${pct} percent, ${done} of ${total} steps done`}>

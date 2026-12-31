@@ -18,6 +18,7 @@ import {
   markPaid,
   partialReleased,
   releaseOrder,
+  shippingAdvanceReleased,
 } from "../lib/orders";
 import {
   OWNER_EMAIL,
@@ -118,6 +119,10 @@ export default function OrderDetail() {
     setSeenLoadKey(loadKey);
     setPinInput(""); setNotice(""); setError(""); setCopied("");
     setReceivedAmount(""); setTransferRef(""); setDisputeOutcome(null);
+    // Morning 2026-12-31: the previous order stayed on screen, fully
+    // actionable, under the new URL until the new one loaded.
+    setOrder(null); setListing(null); setHasVerifiedUnboxing(false);
+    setEvidenceFailed(false); setLoadFailed(false); setLoading(true);
   }
 
   const isBuyer = user && order && order.buyer_id === user.id;
@@ -263,9 +268,7 @@ export default function OrderDetail() {
       if (action === "released" && next) {
         try {
           const partial = await withTimeout(partialReleased(next.id)); // hung read must not hold busy lock; catch marks amount unknown
-          const advance = !next.gig_direct_pay && next.shipping_advance_released
-            ? Math.floor(((next.shipping_fee || 0) - (next.handling_fee || 0)) / 2)
-            : 0;
+          const advance = next.gig_direct_pay ? 0 : await withTimeout(shippingAdvanceReleased(next.id)); // 2026-12-31 ledger, not flag
           amount = formatMoney(
             Math.max(
               0,
@@ -484,7 +487,14 @@ export default function OrderDetail() {
       {order.payment_method === "held" && order.status === "reserved" && (isBuyer || isSeller || isOwner) && (
         <section className="rounded-2xl border border-brown bg-brown-soft p-4">
           <h2 className="text-lg font-bold">{isBuyer ? "How to pay" : "Buyer payment"}</h2>
-          {isBuyer ? (
+          {isBuyer && order.delivery_method === "shipping" && !(order.shipping_fee > 0) ? (
+          <p className="mt-1 text-sm">
+            The team is still pricing your shipping, so the total below does
+            not include shipping yet. Please wait for the team to set the
+            shipping fee before you transfer — then this page will show the
+            exact total to send.
+          </p>
+          ) : isBuyer ? (
           <p className="mt-1 text-sm">
             Transfer exactly <strong>{formatMoney(order.total, order.currency)}</strong> to the PulseMarket
             account, using <strong>{order.code}</strong> as the reference. Then tap
@@ -649,7 +659,8 @@ export default function OrderDetail() {
             Meet in person first — scan the seller code and take handover photos on the Handoff page, then confirm delivery here.
           </p>
         )}
-        {isBuyer && order.payment_method === "held" && order.status === "reserved" && (
+        {isBuyer && order.payment_method === "held" && order.status === "reserved" &&
+          !(order.delivery_method === "shipping" && !(order.shipping_fee > 0)) && ( // 2026-12-31 wait for team shipping price
           <PrimaryButton
             className="w-full py-3"
             busy={busy === "paid"} busyLabel="Please wait — saving…"
@@ -848,7 +859,7 @@ export default function OrderDetail() {
               <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
                 {releaseCountdown.hoursLeft > 0
                   ? `If nobody releases it first, the money goes to the seller automatically in about ${releaseCountdown.hoursLeft} ${releaseCountdown.hoursLeft === 1 ? "hour" : "hours"} (48 hours after delivery).`
-                  : "The 48 hours after delivery are up — the money will be released to the seller automatically the next time the app checks."}
+                  : "The 48-hour safety window is up — the money will be released to the seller automatically the next time the app checks."}
               </p>
             )}
             {/* Morning deep check 2026-11-30 (M13): same as the
@@ -879,9 +890,7 @@ export default function OrderDetail() {
                 let amountText = "the held money";
                 try {
                   const partial = await withTimeout(partialReleased(order.id));
-                  const advance = !order.gig_direct_pay && order.shipping_advance_released
-                    ? Math.floor(((order.shipping_fee || 0) - (order.handling_fee || 0)) / 2)
-                    : 0;
+                  const advance = order.gig_direct_pay ? 0 : await withTimeout(shippingAdvanceReleased(order.id)); // 2026-12-31 ledger, not flag
                   amountText = formatMoney(
                     Math.max(
                       0,

@@ -585,11 +585,29 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   if (kind === "unboxing" && !["shipped", "delivered"].includes(order.status)) {
     throw new Error("Record your unboxing video once the parcel has shipped — it must show the item you actually received.");
   }
-  const { count: kindCount, error: kindCountError } = await supabase
+  // Morning 2026-12-31: cap counts since the last resolved dispute
+  // (SQL99 twin). The old all-time cap locked a buyer out of
+  // disputing forever after 10 dispute clips (re-file needs a fresh
+  // video, old ones cannot be deleted), and 48h auto-release then
+  // paid the seller. A fresh allowance opens only when the team
+  // resolves a dispute, so flooding stays bounded.
+  const { data: resolvedRows, error: resolvedError } = await supabase
+    .from("disputes").select("resolved_at, created_at")
+    .eq("order_id", orderId).eq("status", "resolved");
+  if (resolvedError) {
+    throw new Error("Could not check your evidence — check your connection and try again.");
+  }
+  const cutoff = (resolvedRows || []).reduce((max, d) => {
+    const t = d.resolved_at || d.created_at || "";
+    return t > max ? t : max;
+  }, "");
+  let kindQuery = supabase
     .from("evidence")
     .select("id", { count: "exact", head: true })
     .eq("order_id", orderId)
     .eq("kind", kind);
+  if (cutoff) kindQuery = kindQuery.gt("created_at", cutoff);
+  const { count: kindCount, error: kindCountError } = await kindQuery;
   if (kindCountError) {
     throw new Error("Could not check your evidence — check your connection and try again.");
   }

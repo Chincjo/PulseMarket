@@ -61,14 +61,14 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
     mode: cash ? "Cash · face to face" : meetup ? "Held money · meetup" : "Held money · shipping",
     steps: steps.map((s, i) => ({ ...s, state: ended ? "todo" : i < current ? "done" : i === current ? "current" : "todo" })),
     current, ended, paused,
-    pauseNote: manualFinish && !ended
+    pauseNote: manualFinish && !ended && order.status !== "released"
       ? "The team finishes this dispute outcome by hand — held money does not auto-release."
       : order.frozen
       ? "Paused: a dispute is open, so the money stays frozen. Richard and the team review it — summary only here, nothing is settled automatically."
       : order.return_status === "opened"
         ? "Paused: a return is open, so release waits until the PulseMarket team resolves it."
         : null,
-    action: paused ? "Wait for the PulseMarket team. Do not confirm or release anything." : manualFinish && !ended ? "Wait for the PulseMarket team to finish this by hand." : who,
+    action: paused && order.status !== "released" ? "Wait for the PulseMarket team. Do not confirm or release anything." : manualFinish && !ended && order.status !== "released" ? "Wait for the PulseMarket team to finish this by hand." : who,
     autoReleaseNote: !cash && order.status === "delivered" && !paused && !manualFinish
       ? "48-hour auto-release: if the buyer does not report a problem, held money releases to the seller 48 hours after delivery."
       : null,

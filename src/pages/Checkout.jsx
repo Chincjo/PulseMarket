@@ -495,6 +495,12 @@ export default function Checkout() {
       setError("Still checking your agreed price — wait a moment and try again.");
       return;
     }
+    // Morning 2026-12-31: grace expiry while checkout sat open
+    // silently raised the charged total above the shown total.
+    if (graceFeeWaived() !== graceWaived) {
+      setError("Your free-fee days just changed, so the total updated — check the new total, then tap Reserve again.");
+      return;
+    }
     // Validation runs BEFORE the reserve guard below (night deep
     // check 2026-11-28): these checks used to sit after
     // reservingRef.current = true, so a validation error left the
@@ -976,8 +982,8 @@ export default function Checkout() {
               </label>
             )}
             <div className="mix-trust space-y-2 p-4">
-              <p className="text-sm font-bold">{/gig/i.test(listingTransport || "") ? "Where should GIG bring it?" : "Where should the transport bring it?"}</p>
-              <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them.{/gig/i.test(listingTransport || "") ? " We use your area to find your nearest GIG park." : " The team confirms the exact transport cost with the seller before the parcel is sent."}</p>
+              <p className="text-sm font-bold">{/\bgig\b/i.test(listingTransport || "") ? "Where should GIG bring it?" : "Where should the transport bring it?"}</p>
+              <p className="text-xs text-neutral-500">Private: only you and the PulseMarket team see your address and phone. The seller never sees them.{/\bgig\b/i.test(listingTransport || "") ? " We use your area to find your nearest GIG park." : " The team confirms the exact transport cost with the seller before the parcel is sent."}</p>
               {[["city","City","e.g. Port Harcourt"],["area","Area","e.g. Choba"],["address","Delivery address","House / street / landmark"],["phone","Phone for delivery","e.g. 0803 000 0000"]].map(([k,label,ph]) => (
                 <label key={k} className="block text-sm font-semibold">{label}
                   <input value={buyerDelivery[k]} maxLength={k === "address" ? 240 : 80} placeholder={ph}
@@ -986,14 +992,14 @@ export default function Checkout() {
                 </label>
               ))}
               <div className="grid grid-cols-2 gap-2">
-                {[["pickup",/gig/i.test(listingTransport || "") ? "🏢 GIG park pickup" : "🏢 Park / office pickup",/gig/i.test(listingTransport || "") ? "We show your nearest park + pickup code" : "Team confirms the pickup place + code"],["home","🏠 Home delivery","Team confirms first — not promised yet"]].map(([v,t,d]) => (
+                {[["pickup",/\bgig\b/i.test(listingTransport || "") ? "🏢 GIG park pickup" : "🏢 Park / office pickup",/\bgig\b/i.test(listingTransport || "") ? "We show your nearest park + pickup code" : "Team confirms the pickup place + code"],["home","🏠 Home delivery","Team confirms first — not promised yet"]].map(([v,t,d]) => (
                   <button key={v} type="button" onClick={() => setBuyerDelivery({ ...buyerDelivery, preference: v })}
                     className={optionCls(buyerDelivery.preference === v)}>{t}<span className="block text-xs font-normal text-neutral-500">{d}</span></button>
                 ))}
               </div>
             </div>
             <WeightBreakdown listing={listing} className="text-sm"/>
-            {/gig/i.test(listingTransport || "")
+            {/\bgig\b/i.test(listingTransport || "")
               ? <p className="text-sm">Shipping money goes to PulseMarket for GIG booking — PulseMarket pays GIG, seller only drops the parcel at the nearest GIG park and does not pay at the park.</p>
               : <p className="text-sm">Shipping shown is an estimate with handling. The team confirms the exact {listingTransport || "transport"} cost with the seller before the parcel is sent, and any difference is settled openly.</p>}
             {zone?.blocked ? (

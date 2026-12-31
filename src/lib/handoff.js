@@ -601,6 +601,7 @@ export async function fetchLockedHandoffs() {
       .from("orders")
       .select("*")
       .eq("handoff_locked", true)
+      .not("status", "in", "(cancelled,refunded,released)") // 2026-12-31 closed orders buried the queue
       .order("created_at", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
@@ -657,7 +658,8 @@ export async function fetchLockedPins() {
       .range(from, from + PAGE - 1);
     if (error) throw error;
     all.push(
-      ...(data || []).map((row) => ({
+      // 2026-12-31: closed orders leave the locked-PIN queue.
+      ...(data || []).filter((row) => !["cancelled", "refunded", "released", "delivered"].includes(row.orders?.status)).map((row) => ({
         id: row.order_id,
         code: row.orders?.code || row.order_id,
         status: row.orders?.status || "",

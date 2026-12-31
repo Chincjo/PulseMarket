@@ -911,8 +911,8 @@ function AdminPanel() {
     // Night deep check 2026-12-09: an empty/0 amount used to reach
     // the confirm ("Send ₦0 … This cannot be undone") and only fail
     // after confirming. Refuse it before the confirm.
-    if (amount <= 0) {
-      setError("Enter an amount over 0 to send to the seller.");
+    if (amount <= 0 || !Number.isInteger(amount)) { // 2026-12-31: 10.5 reached confirm, server rejects decimals
+      setError("Enter a whole amount over 0 to send to the seller.");
       return;
     }
     if (!partialReason.trim()) { setError("Write the reason first — the server requires it."); return; }

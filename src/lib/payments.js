@@ -95,6 +95,5 @@ export function shippingZone(buyerState, sellerState, buyerCountry = "Nigeria", 
   return gigQuote({ sellerState, buyerState, weightKg, sellerCountry, buyerCountry, currency });
 }
 
-export function shippingFeeForStates(buyerState, sellerState, weightKg = null) {
-  return shippingZone(buyerState, sellerState, "Nigeria", "Nigeria", "NGN", weightKg).fee;
-}
+// 2026-12-31: shippingFeeForStates removed — unused, and it returned
+// carrier-only fee (no handling), a future undercharge trap.

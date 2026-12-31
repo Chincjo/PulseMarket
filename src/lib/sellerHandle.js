@@ -64,17 +64,22 @@ export function validateSellerHandle(value) {
       // Morning 2026-12-29: @helpmarket/@markethelp/@teammarket/
       // @sellerteam/@therichard/@pmreal/@realpm walked past.
       || /^(help|team|seller|support|official|real|the)?(market|pm)(help|team|support|official|real)?$/.test(noTrail) || /^(seller|help|support)(team|desk)$/.test(noTrail)
-      || /^(the)?(richard|rio)(real|official)?$/.test(noTrail) && noTrail !== "richardshop"
+      || /^(the)?(richard|rio)(real|official)?$/.test(noTrail) && handle !== "richardshop"
       // Night 2026-12-29: staff/team impersonation (@theteamshop,
       // @realstaff, @realteam, @mystaff). Anchored, so honest
       // @teamwear/@badminton/@helpfulshop pass; @richardshop is
       // the example ID shown to sellers, so it stays allowed.
-      || /^(the|real|my|official)?(team|staff|admin|support|help|owner|system|mod|rio|richard)(shop|store|ng|pm|official|team|support)?$/.test(noTrail) && noTrail !== "richardshop"
+      || /^(the|real|my|official)?(team|staff|admin|support|help|owner|system|mod|rio|richard)(shop|store|ng|pm|official|team|support)?$/.test(noTrail) && handle !== "richardshop"
       // Night 2026-12-30: @richardshop lookalikes + team-sounding
       // IDs. Anchored, so @teamwear/@carefulshop pass; the exact
       // example @richardshop stays allowed (noTrail strips digits,
       // so @richardshop1 lands here too — exact handle exempted).
-      || (/^richard(shop(ng|s|team)?|help)$/.test(noTrail) && h !== "richardshop")
+      || (/^richard(shop(ng|s|team)?|help)$/.test(noTrail) && handle !== "richardshop")
+      // Morning 2026-12-31: leet folds landed exactly on the exempt
+      // name (@r1chardshop, @richardsh0p passed) and
+      // @therealrichardshop passed. Any handle containing the
+      // example name is a lookalike unless it IS the exact name.
+      || (squashed.includes("richardshop") && handle !== "richardshop")
       || /^(pmshopng|careteam|customercare|service(center|centre|desk)|trustandsafety|fraudteam|disputeteam|resolutionteam)$/.test(noTrail);
   };
   const base = handle.replace(/[0-9]+$/, "");

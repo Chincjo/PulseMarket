@@ -302,7 +302,10 @@ export default function Verify({ onVerified, initialVerification }) {
     if (sp?.sellerHandle) setSellerId((v) => v || normalizeSellerHandle(sp.sellerHandle));
     Promise.all([fetchSellerHandle(user.id), fetchSellerHandleRequest(user.id)]).then(([active, pending]) => {
       const held = active || pending;
-      if (held) { setSellerId(held); setSellerIdLocked(true); setSellerIdNote(active ? `Your Seller ID is @${held}.` : `@${held} is reserved. It becomes active after verification approval.`); }
+      // Morning 2026-12-31: only an ACTIVE ID locks. A pending
+      // reservation with a typo was locked through verification,
+      // then the 7-day cooldown blocked fixing it for a week.
+      if (held) { setSellerId(held); setSellerIdLocked(Boolean(active)); setSellerIdNote(active ? `Your Seller ID is @${held}.` : `@${held} is reserved. It becomes active after verification approval. You can still change it before approval.`); }
     }).catch(() => {});
     if (sp?.fullName) {
       saveSignupProfile(sp)
@@ -574,8 +577,11 @@ export default function Verify({ onVerified, initialVerification }) {
         const { error } = await supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } });
         if (error) { setFormError("Could not save your Seller ID — check your connection and try again."); return false; }
       }
-      setSellerIdLocked(true);
-      setSellerIdNote(`@${normalizeSellerHandle(sellerId)} is reserved. It becomes active after verification approval.`);
+      setSellerIdLocked(req.status !== "not-on");
+      // 2026-12-31: not-on means saved as a choice only, NOT reserved.
+      setSellerIdNote(req.status === "not-on"
+        ? `@${normalizeSellerHandle(sellerId)} is saved as your choice, not reserved yet. It becomes active after verification approval if it is still free.`
+        : `@${normalizeSellerHandle(sellerId)} is reserved. It becomes active after verification approval.`);
       return true;
     } catch { setFormError("Could not check that Seller ID — check your connection and try again."); return false; }
   }
@@ -1244,9 +1250,12 @@ export default function Verify({ onVerified, initialVerification }) {
     setReplaceError("");
     setReplaceDone("");
     setFile(f);
+    const token = (pickTokenRef.current.get(setPreview) || 0) + 1; // 2026-12-31 preview race
+    pickTokenRef.current.set(setPreview, token);
     const r = new FileReader();
-    r.onload = () => setPreview(r.result);
+    r.onload = () => { if (pickTokenRef.current.get(setPreview) === token) setPreview(r.result); };
     r.onerror = () => {
+      if (pickTokenRef.current.get(setPreview) !== token) return;
       setReplaceError("Could not read that photo — try picking it again.");
       e.target.value = "";
       setPreview(null);
@@ -1355,9 +1364,12 @@ export default function Verify({ onVerified, initialVerification }) {
     setReplaceFaceError("");
     setReplaceFaceDone("");
     setFile(f);
+    const token = (pickTokenRef.current.get(setPreview) || 0) + 1; // 2026-12-31 preview race
+    pickTokenRef.current.set(setPreview, token);
     const r = new FileReader();
-    r.onload = () => setPreview(r.result);
+    r.onload = () => { if (pickTokenRef.current.get(setPreview) === token) setPreview(r.result); };
     r.onerror = () => {
+      if (pickTokenRef.current.get(setPreview) !== token) return;
       setReplaceFaceError("Could not read that photo — try picking it again.");
       e.target.value = "";
       setPreview(null);

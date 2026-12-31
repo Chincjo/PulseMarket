@@ -8,7 +8,7 @@ import { assignGigDelivery, assignGigDropoff, clearGigDirectPay, fetchGigDeliver
 const gigOrder = (o) => Boolean(o.gig_direct_pay) || ((o.currency || "NGN") === "NGN"
   && (!o.ship_to_country || o.ship_to_country === "Nigeria")
   && (!o.country || o.country === "Nigeria")
-  && (!o.courier || /gig/i.test(o.courier))); // gig_direct_pay wins over courier text
+  && (!o.courier || /\bgig\b/i.test(o.courier))); // gig_direct_pay wins over courier text
 
 // Seller panel: request nearest park, then drop parcel. No exact home address.
 export function GigSellerPanel({ order }) {
@@ -17,6 +17,7 @@ export function GigSellerPanel({ order }) {
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   const busyRef = useRef(false); // synchronous double-tap guard (busy state lags a render)
   const [loadedFor, setLoadedFor] = useState(null); const [failedFor, setFailedFor] = useState(null);
+  const [editingFor, setEditingFor] = useState(null); // 2026-12-31 correct details while requested
   const loaded = loadedFor === order.id; const loadFailed = failedFor === order.id;
   useEffect(() => { let live = true;
     fetchGigDropoff(order.id).then((r) => { if (live) { setRow(r); setLoadedFor(order.id); } })
@@ -37,7 +38,15 @@ export function GigSellerPanel({ order }) {
         onClick={() => run(() => requestGigDropoff(order, f), "Request sent. We will find your nearest GIG park and pay GIG.")}>Request my GIG park</PrimaryButton>
     </> : !row ? <p className="text-sm">This order already shipped without a GIG park request.</p>
     : row.status === "cancelled" ? <p className="text-sm">GIG direct-pay was cancelled for this order — ship it yourself and add proof below.</p>
-    : row.status === "requested" ? <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
+    : row.status === "requested" ? <div className="space-y-3">
+        <p className="text-sm font-semibold">Finding your nearest GIG park… We will notify you here.</p>
+        {editingFor === order.id ? <>
+          {["area", "city", "state"].map((k) => <label key={k} className="block text-sm font-semibold capitalize">{k === "area" ? "Your area (not exact home address)" : k}
+            <input className={`${inputCls} mt-1`} value={f[k]} maxLength={80} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+          <PrimaryButton className="w-full py-3" disabled={busy || !f.area.trim() || !f.city.trim() || !f.state.trim()}
+            onClick={() => run(async () => { const r = await requestGigDropoff(order, f); setEditingFor(null); return r; }, "Details corrected. We will find your nearest GIG park.")}>Save corrected details</PrimaryButton>
+        </> : <GhostButton disabled={busy} onClick={() => { setF({ area: row.seller_area || "", city: row.seller_city || "", state: row.seller_state || "" }); setEditingFor(order.id); }}>Correct my area / city / state</GhostButton>}
+      </div>
     : <div className="space-y-2 text-sm">
         <p><b>Park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>
         <p><b>Show this code:</b> <span className="text-xl font-bold tracking-widest">{row.drop_code}</span>{row.booking_ref ? <> · Booking <b>{row.booking_ref}</b></> : null}</p>
@@ -82,7 +91,11 @@ export function GigAdminQueue() {
         <label className="flex gap-2"><input type="checkbox" checked={f.paid} onChange={(e) => set(r.order_id, r, false, "paid", e.target.checked)} /> Richard has paid GIG</label>
         {r.order?.frozen && <p className="font-semibold text-red-600">Frozen — a dispute is open. Do not pay GIG or assign until the team resolves it.</p>}
         <PrimaryButton className="w-full py-3" disabled={!!busyId || r.order?.frozen || !f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()}
-          onClick={() => runRow(r.order_id, async () => { try { const s = await assignGigDropoff(r, f); setMsg(`Seller notified. Difference ${formatMoney(s.difference || 0, r.order?.currency)} (${s.payment_status}).`); await load(); } catch (e) { setMsg(e.message); } })}>
+          onClick={() => runRow(r.order_id, async () => {
+            // Morning 2026-12-31: actual above estimate = buyer top-up
+            // they never approved. Hard-confirm before recording paid.
+            if (f.paid && Number(f.actualCost) > est && !window.confirm(`Actual GIG cost ${formatMoney(Number(f.actualCost), r.order?.currency)} is above the buyer estimate ${formatMoney(est, r.order?.currency)}. The buyer has not approved the ${formatMoney(Number(f.actualCost) - est, r.order?.currency)} top-up. Only continue if the buyer agreed first.`)) return;
+            try { const s = await assignGigDropoff(r, f); setMsg(`Seller notified. Difference ${formatMoney(s.difference || 0, r.order?.currency)} (${s.payment_status}).`); await load(); } catch (e) { setMsg(e.message); } })}>
           Assign park + notify seller</PrimaryButton>
         {!r.paid_at && <GhostButton disabled={!!busyId} onClick={() => runRow(r.order_id, async () => { if (!window.confirm("Undo GIG direct-pay for this order? The seller ships it themselves and gets the carrier money at release. Only while GIG is unpaid.")) return; try { await clearGigDirectPay(r.order_id); setMsg("GIG direct-pay undone — seller can request again or ship themselves."); await load(); } catch (e) { setMsg(e.message); } })}>Undo GIG direct-pay (unpaid only)</GhostButton>}
       </div>;
@@ -126,6 +139,7 @@ export function GigBuyerPanel({ order }) {
   const msg = msgState.for === order.id ? msgState.text : "";
   const setMsg = (text) => setMsgState({ for: order.id, text });
   const [busy, setBusy] = useState(false);
+  const [editingFor, setEditingFor] = useState(null); // 2026-12-31 correct details while requested
   const busyRef = useRef(false); // synchronous double-tap guard (busy state lags a render)
   // Night 2026-12-27: keyed by order — order A's park/pickup code and
   // typed address/phone must never show on order B.
@@ -161,6 +175,15 @@ export function GigBuyerPanel({ order }) {
     </> : <div className="space-y-2 text-sm">
       <p><b>You chose:</b> {row.preference === "home" ? "Home delivery — team confirms with GIG first" : "GIG park pickup"} · {row.buyer_area}, {row.buyer_city}, {order.ship_to_state}</p>
       {row.status === "requested" && <p className="font-semibold">Finding your nearest GIG park… We will show it here.</p>}
+      {row.status === "requested" && !ended && (editingFor === order.id ? <>
+        {[["city","City"],["area","Area"],["address","Delivery address"],["phone","Phone for GIG"]].map(([k,label]) =>
+          <label key={k} className="block text-sm font-semibold">{label}
+            <input className={`${inputCls} mt-1`} value={f[k]} maxLength={k === "address" ? 240 : 80}
+              inputMode={k === "phone" ? "tel" : undefined}
+              onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+        <PrimaryButton className="w-full py-3" disabled={busy || !f.city.trim() || !f.area.trim() || !f.address.trim() || !f.phone.trim()}
+          onClick={async () => { await save(); setEditingFor(null); }}>Save corrected details</PrimaryButton>
+      </> : <GhostButton disabled={busy} onClick={() => { setF({ city: row.buyer_city || "", area: row.buyer_area || "", address: row.buyer_address || "", phone: row.buyer_phone || "", preference: row.preference || "pickup" }); setEditingFor(order.id); }}>Correct my delivery details</GhostButton>)}
       {row.mode === "home" && row.status !== "requested" && <p>🏠 Home delivery confirmed by the team. Keep your phone close — GIG will call you.</p>}
       {row.mode === "pickup" && row.park_name && <>
         <p><b>Your GIG park:</b> {row.park_name} — {row.park_address}, {row.park_city}</p>

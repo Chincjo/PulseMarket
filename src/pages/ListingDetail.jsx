@@ -542,11 +542,20 @@ export default function ListingDetail() {
     duplicateRef.current = true; ownerRef.current = true; setOwnerBusy(true);
     setDuplicating(true);
     setError("");
+    // Morning 2026-12-31: on timeout the copy may still land — keep
+    // the lock until it settles, or a retry makes two live copies.
+    const work = duplicateListing(listing);
     try {
-      const copy = await withTimeout(duplicateListing(listing)); // 2026-12-30
+      const copy = await withTimeout(work);
       navigate(`/listing/${copy.id}`);
     } catch (err) {
-      setError(err?.message || "Could not duplicate the listing. Try again.");
+      if (/timed out/i.test(err?.message || "")) {
+        setError("Still copying — please wait, do not tap again. Check your dashboard before retrying.");
+        try { const copy = await work; navigate(`/listing/${copy.id}`); }
+        catch (err2) { setError(err2?.message || "Could not duplicate the listing. Try again."); }
+      } else {
+        setError(err?.message || "Could not duplicate the listing. Try again.");
+      }
     } finally {
       duplicateRef.current = false; ownerRef.current = false; setOwnerBusy(false);
       setDuplicating(false);

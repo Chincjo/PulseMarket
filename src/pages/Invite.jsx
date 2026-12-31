@@ -50,7 +50,10 @@ export default function Invite() {
         try {
           const joined = await fetchReferralCount(inviteCode);
           if (!alive) return;
-          setCount(joined);
+          // 2026-12-31: fetchReferralCount returns null on error
+          // (never throws) — null used to spin "Loading…" forever.
+          if (joined === null) setCountFailed(true);
+          else setCount(joined);
         } catch {
           if (!alive) return;
           setCountFailed(true);

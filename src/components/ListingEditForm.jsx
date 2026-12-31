@@ -108,6 +108,9 @@ export default function ListingEditForm({ listing, onSave, onCancel }) {
   return (
     <div className="space-y-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
       <p className="font-bold">Edit listing</p>
+      {listing.listing_type === "swap" && (
+        <p className="text-sm text-neutral-500">Note: saving changes to a swap listing declines any pending swap offers on it, so offerers are not left waiting on old terms.</p>
+      )}
       <label className="block text-sm font-semibold">
         Item name
         <input value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} maxLength={120} className={`${inputCls} mt-1`} />
