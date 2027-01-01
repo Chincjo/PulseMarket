@@ -12,6 +12,7 @@ import { PLANS, cancelOwnPlanRequest, currentPlan, fetchMyPlans, planBoostsLeft,
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { withTimeout } from "../lib/email";
+import { fetchVerificationRowChecked } from "../lib/listings";
 
 const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -26,6 +27,19 @@ export default function Plans() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const busyRef = useRef(false);
+  // 2027-01-01: plans belong to verified sellers — an unverified
+  // seller used to be able to request (and pay for) one.
+  const [verif, setVerif] = useState({ uid: null, status: null });
+  const verifStatus = user && verif.uid === user.id ? verif.status : null; // null=checking
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    fetchVerificationRowChecked(user.id)
+      .then(({ row, failed }) => { if (alive) setVerif({ uid: user.id, status: failed ? "failed" : row?.status || "none" }); })
+      .catch(() => { if (alive) setVerif({ uid: user.id, status: "failed" }); });
+    return () => { alive = false; };
+  }, [user]);
+  const notVerified = Boolean(user) && verifStatus !== null && verifStatus !== "approved";
 
   async function reload() {
     if (!user) { setLoading(false); return; }
@@ -53,7 +67,7 @@ export default function Plans() {
 
   async function choose(plan) {
     if (!user) { setError("Sign in first — plans belong to your seller account."); return; }
-    if (busyRef.current || loadFailed || pending) return; // 2026-12-30
+    if (busyRef.current || loadFailed || pending || stacked || notVerified || verifStatus === null) return; // 2026-12-30; 2027-01-01 stacked/unverified too
     // No-auto-renew terms stated before every purchase (2026-12-16).
     if (!window.confirm(
       `${plan.label} plan — ${formatMoney(plan.amount, "NGN")}, paid once by hand. ` +
@@ -124,6 +138,18 @@ export default function Plans() {
           Another plan is already paid and starts {fmtDate(stacked.starts_at)} — you do not need to buy again yet.
         </p>
       ) : null}
+      {notVerified ? (
+        <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+          {verifStatus === "failed"
+            ? "Could not check your verification — check your connection and reload before choosing a plan."
+            : verifStatus === "rejected"
+              ? "Your verification was not approved. Submit it again first — plans open once the team approves you as a seller."
+              : verifStatus === "none"
+                ? "Verify as a seller first — plans open once the team approves your verification."
+                : "Your verification is still waiting for team approval. Plans open once you are approved — please wait."}{" "}
+          <Link to="/verify" className="font-semibold text-brown underline">Verification</Link>
+        </p>
+      ) : null}
       {!loading && pending ? (
         <div className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
           <p className="font-bold">Plan waiting for payment confirmation</p>
@@ -157,7 +183,7 @@ export default function Plans() {
                 (1/month, ₦500 value each) · team posting help
               </p>
             </div>
-            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={!user || busy !== null || !!pending || loadFailed || notOn || (loading && !!user)}>
+            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={!user || busy !== null || !!pending || !!stacked || notVerified || verifStatus === null || loadFailed || notOn || (loading && !!user)}>
               Choose
             </PrimaryButton>
           </div>

@@ -315,7 +315,7 @@ export function hasContactDetails(text) {
   if (/\b(fidelity|wema|sterling|ecobank|polaris|providus|keystone|heritage|jaiz|lotus|globus|titan|suntrust|parallex|optimus|signature|stanbic)\s+(is\s+|na\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
   if (/\b(fidelity|wema|sterling|ecobank|polaris|providus|keystone|heritage|jaiz|lotus|globus|titan|suntrust|parallex|optimus|signature|stanbic)\s*[:@-]\s*@?(?!(bank|app|account|login|branch|area|junction|gate)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b(youtube|yt|twitch|linkedin|github)\s+(is\s+)?@?[\w.]*\d[\w.]*/i.test(honest)) return true;
-  if (/\b(my\s+)?(youtube|yt|twitch|linkedin|github|channel)\s*(is\s+|na\s+|[:@-]\s*)@?(?!(tutorial|video|videos|app|account|page|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|music|song|dance|trend|challenge|only|please|here|tv|news|live|stream|gaming|game|games|football|comedy|skit|skits)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(my\s+)?(youtube|yt|twitch|linkedin|github|channel)\s*(is\s+|na\s+|[:@-]\s*)@?(?!(tutorial|video|videos|app|account|page|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|music|song|dance|trend|challenge|only|please|here|tv|news|live|stream|gaming|game|games|football|comedy|skit|skits|cooking|food|recipes|baking|fitness|fashion|beauty|study|school|travel|movies|anime|books|tech|art)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\b[\w.]{3,}\s+on\s+(youtube|yt|twitch|linkedin|github)\b/i.test(honest)) return true;
   // Night 2026-12-31 bypasses: digits/QR hidden in the photo,
   // search-me-elsewhere, green chat / wa me, proton/icloud mail,
@@ -335,5 +335,15 @@ export function hasContactDetails(text) {
   if (/\b(proton|icloud)\s+mail\s+@?(?!(app|account|login|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|storage)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\bmail me\s+@?[\w.]*\d[\w.]*/i.test(honest)) return true;
   if (/\bfirst\s+\d+\s+digits?\b[^.]{0,40}\blast\s+\d+\b/i.test(honest)) return true;
+  // 2027-01-01 bypasses: whats4pp / tgram + bare handle, mail +
+  // digit handle, split "disc ord", photo-pointer phrases.
+  // Product/topic words still pass ("tgram tutorial",
+  // "disc ord shirt", "second photo has my item").
+  if (/\bwhats4pp\s*[:@-]?\s*@?(?!(phone|case|cover|themed|style|worthy|app|shirt|shoes|dress|bag|hoodie|top|skirt|sneakers|cap|tutorial)\b)[\w.]{3,}/i.test(honest)) return true;
+  if (/\btgram\s+@?(?!(tutorial|app|themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|channel|group|link)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(my\s+)?mail\s+(is\s+)?@?[a-z][\w.+-]*\d[\w.+-]*/i.test(honest)) return true;
+  if (/\bdisc\s+ord\s*[:@-]?\s*@?(?!(shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|themed|style|app|server|tutorial)\b)[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(second|2nd|next|last|other)\s+(photo|picture|image)\b[^.]{0,30}\b(digits|number|phone|contact|handle|whatsapp|details)\b/i.test(honest)) return true;
+  if (/\b(photo|picture|image)\s+for\s+(my\s+)?(digits|number|phone|contact|handle)\b/i.test(honest)) return true;
   return false;
 }

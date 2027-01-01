@@ -706,7 +706,12 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
   // exists"). Date.now() stays for sortability; the random tail
   // makes the path unique.
   const sessionTag = /^[0-9a-f-]{36}$/i.test(String(sessionId || "")) ? `-s${sessionId}` : "";
-  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${sessionTag}.${ext}`;
+  // 2027-01-01: randomUUID is missing on some old browsers /
+  // insecure contexts — fall back instead of failing the upload.
+  const randTail = globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 10);
+  const path = `${user.id}/evidence-${orderId}-${kind}-${Date.now()}-${randTail}${sessionTag}.${ext}`;
   const { error: uploadError } = await supabase.storage
     .from(EVIDENCE_BUCKET)
     .upload(path, blob, { contentType: contentTypeFor(ext, mediaType), upsert: false });
@@ -864,6 +869,30 @@ export async function fetchMyEvidenceChecked(userId, { before } = {}) {
 
 // Owner of the row only. Also deletes the storage object, so no orphan
 // file is left in the evidence-media bucket.
+// 2027-01-01: which of these orders have an open/under-review
+// dispute or an opened return, so the locker can lock Delete
+// (the DB guard in milestone-102 is the backstop). failed=true
+// means "could not tell" — callers lock unknown orders.
+export async function fetchEvidenceLockStates(orderIds) {
+  const ids = [...new Set((orderIds || []).filter(Boolean))];
+  if (!supabase || ids.length === 0) return { lockedIds: new Set(), failed: !supabase && ids.length > 0 };
+  const lockedIds = new Set();
+  const [ordersRes, disputesRes] = await Promise.all([
+    supabase.from("orders").select("id, frozen, return_status").in("id", ids),
+    supabase.from("disputes").select("order_id").in("order_id", ids)
+      .in("status", ["open", "under_review"]),
+  ]);
+  if (ordersRes.error || disputesRes.error) {
+    dbError(ordersRes.error || disputesRes.error, "fetch evidence lock states");
+    return { lockedIds, failed: true };
+  }
+  for (const o of ordersRes.data || []) {
+    if (o.frozen || o.return_status === "opened") lockedIds.add(o.id);
+  }
+  for (const d of disputesRes.data || []) lockedIds.add(d.order_id);
+  return { lockedIds, failed: false };
+}
+
 export async function deleteEvidence(id) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!id) throw new Error("Missing evidence.");

@@ -319,11 +319,20 @@ export async function fetchMyRatingForOrder(orderId) {
 // first — Verify.jsx creates the row), or when the update fails. A
 // code collision (unique index) is rare; retry with a fresh code.
 export async function getOrCreateInviteCode(userId) {
-  if (!supabase || !userId) return null;
+  const { code } = await getInviteCodeState(userId);
+  return code;
+}
+
+// 2027-01-01: the invite code only shows once verification is
+// APPROVED — a pending/rejected row used to hand out a working
+// code. Returns { code, status } so the page can say "wait".
+export async function getInviteCodeState(userId) {
+  if (!supabase || !userId) return { code: null, status: null };
   const row = await fetchVerificationRow(userId);
-  if (!row) return null;
+  if (!row) return { code: null, status: null };
+  if (row.status !== "approved") return { code: null, status: row.status || null };
   const existing = String(row.inviteCode || "").trim();
-  if (existing) return existing;
+  if (existing) return { code: existing, status: row.status };
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateInviteCode();
@@ -357,17 +366,17 @@ export async function getOrCreateInviteCode(userId) {
       // 0 rows matched this guard — try the other one (or the
       // re-read below finds the code another tab just claimed).
     }
-    if (claimed) return code;
+    if (claimed) return { code, status: row.status };
     if (guardError && guardError.code !== "23505") {
       lastError = guardError;
       break;
     }
     lastError = guardError;
     const fresh = await fetchVerificationRow(userId);
-    if (fresh?.inviteCode) return String(fresh.inviteCode).trim();
+    if (fresh?.inviteCode && fresh.status === "approved") return { code: String(fresh.inviteCode).trim(), status: fresh.status };
   }
   dbError(lastError, "create invite code");
-  return null;
+  return { code: null, status: row.status };
 }
 
 // How many students joined with this invite code (verifications rows

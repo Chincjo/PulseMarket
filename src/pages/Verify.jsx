@@ -997,11 +997,16 @@ export default function Verify({ onVerified, initialVerification }) {
       const inviteCode =
         isResubmit && keptCode ? keptCode : generateInviteCode();
       // Milestone 11: a referral code is accepted only in the real
-      // PM-XXXXXX shape; anything else is ignored, never blocks joining.
+      // PM-XXXXXX shape. 2027-01-01: a mistyped code gets the same
+      // plain error as the ordinary path instead of a silent drop.
       // Your own invite code can never count as your referrer — the code
       // is generated first so it can be compared here, and
       // saveVerificationRow drops a self-referral too.
       const cleanReferral = referralCode.trim().toUpperCase();
+      if (cleanReferral && !/^PM-[A-HJ-NP-Z2-9]{6}$/.test(cleanReferral)) {
+        setFormError("That invite code does not look right — check it and try again, or clear it to continue without one.");
+        return;
+      }
       if (cleanReferral && cleanReferral === inviteCode) {
         setFormError("That is your own invite code — ask the student who invited you for theirs.");
         return;

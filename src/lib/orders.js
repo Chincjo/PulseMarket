@@ -224,13 +224,15 @@ export async function fetchLatestDisputeOutcome(orderId) {
   // Morning 2026-12-31: null resolved_at sorts FIRST on DESC in
   // Postgres, so a legacy resolved row masked the real latest
   // outcome. Filter null outcomes and sort by coalesce like the DB.
+  // 2027-01-01: server-side newest first, one row (see autoRelease).
   const { data, error } = await supabase.from("disputes")
     .select("resolution_outcome, resolved_at, created_at").eq("order_id", orderId).eq("status", "resolved")
-    .not("resolution_outcome", "is", null).limit(20);
+    .not("resolution_outcome", "is", null)
+    .order("resolved_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(1);
   if (error) return null;
-  const rows = (data || []).slice().sort((a, b) =>
-    String(b.resolved_at || b.created_at || "").localeCompare(String(a.resolved_at || a.created_at || "")));
-  return rows[0]?.resolution_outcome || null;
+  return data?.[0]?.resolution_outcome || null;
 }
 
 // Morning deep check 2026-12-11 (M55 M2): the team confirms the

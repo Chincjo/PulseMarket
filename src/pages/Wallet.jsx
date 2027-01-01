@@ -89,12 +89,13 @@ export default function Wallet() {
   const [pendingFailed, setPendingFailed] = useState(false);
   const [withdrawals, setWithdrawals] = useState([]);
   const [withdrawalsNotOn, setWithdrawalsNotOn] = useState(false);
+  const [withdrawalsFailed, setWithdrawalsFailed] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState("");
-  const [withdrawCurrency, setWithdrawCurrency] = useState("NGN");
   const [withdrawMsg, setWithdrawMsg] = useState("");
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [copied, setCopied] = useState("");
   const loadGenRef = useRef(0); // stale load-more guard (user switch)
+  const withdrawBusyRef = useRef(false); // 2027-01-01 synchronous submit guard
 
   useEffect(() => {
     loadGenRef.current += 1;
@@ -104,13 +105,15 @@ export default function Wallet() {
       // money on sign-out/switch — it used to stay on screen.
       setBalances({ byCurrency: {} }); setLedger([]); setShowWithdraw(false);
       setPending({ byCurrency: {}, orders: [] }); setWithdrawals([]);
-      setBalanceFailed(false); setLedgerFailed(false);
+      setBalanceFailed(false); setLedgerFailed(false); setPendingFailed(false); setWithdrawalsFailed(false);
       setLoading(false);
       return;
     }
     setLoading(true);
     setBalanceFailed(false);
     setLedgerFailed(false);
+    setPendingFailed(false);
+    setWithdrawalsFailed(false);
     // Night deep check 2026-12-04: ~15s ceiling (ChatThread's
     // pattern) — a hung fetch used to sit on "Loading wallet…" for
     // ever with no retry. Cleared when the reads settle; a late
@@ -120,6 +123,8 @@ export default function Wallet() {
       if (!cancelled) {
         setBalanceFailed(true);
         setLedgerFailed(true);
+        setPendingFailed(true); // 2027-01-01 timeout must not leave pending looking like ₦0 truth
+        setWithdrawalsFailed(true);
         setLoading(false);
       }
     }, 15000);
@@ -136,6 +141,7 @@ export default function Wallet() {
         setLedgerFailed(l.failed);
         setPending(pend); setPendingFailed(pend.failed);
         setWithdrawals(req.data || []); setWithdrawalsNotOn(req.notOn === true);
+        setWithdrawalsFailed(req.failed === true); // 2027-01-01 failed read is not "no requests"
         setLoading(false);
       })
       .catch(() => {
@@ -143,6 +149,8 @@ export default function Wallet() {
           clearTimeout(loadTimer);
           setBalanceFailed(true);
           setLedgerFailed(true);
+          setPendingFailed(true);
+          setWithdrawalsFailed(true);
           setLoading(false);
         }
       });
@@ -162,8 +170,10 @@ export default function Wallet() {
   // actually has available money (USD-only sellers were stuck
   // submitting NGN and failing server-side). Derived, not state.
   const availCurrencies = currencies.filter((c) => (byCurrency[c]?.available || 0) > 0);
-  const effectiveWithdrawCurrency = availCurrencies.includes(withdrawCurrency)
-    ? withdrawCurrency : availCurrencies[0] || withdrawCurrency;
+  // 2027-01-01: payout bank is Nigerian and no conversion rule is
+  // set, so only NGN can be requested; other currencies stay put.
+  const effectiveWithdrawCurrency = "NGN";
+  const otherCurrencies = availCurrencies.filter((c) => c !== "NGN");
 
   // Next page of the ledger, from the last row's created_at.
   async function loadMoreLedger() {
@@ -302,25 +312,31 @@ export default function Wallet() {
           <p className="mt-2 text-sm leading-relaxed">
             Only available balance can be withdrawn. Pending balance stays locked until buyer confirmation or 48 hours with no dispute. The team must approve your payout bank and this request before paying by hand.
           </p>
+          {otherCurrencies.length > 0 && (
+            <p className="mt-2 text-sm">Withdrawals pay into a Nigerian bank account, so only NGN can be requested for now. Your {otherCurrencies.join(", ")} balance stays in your wallet until a conversion rule is set — contact the team about it.</p>
+          )}
           <form className="mt-4 flex flex-wrap gap-2" onSubmit={async (e) => {
-            e.preventDefault(); if (withdrawBusy) return;
+            e.preventDefault(); if (withdrawBusy || withdrawBusyRef.current) return;
             const amount = Number(withdrawAmount);
+            if (!availCurrencies.includes("NGN")) { setWithdrawMsg("Only NGN can be withdrawn into a Nigerian bank account for now — contact the team about your other-currency balance."); return; }
             if (!Number.isInteger(amount) || amount <= 0) { setWithdrawMsg("Enter a whole amount above zero."); return; }
+            withdrawBusyRef.current = true;
             setWithdrawBusy(true); setWithdrawMsg("");
             try {
               const r = await requestWithdrawal(amount, effectiveWithdrawCurrency);
               if (r.notOn) setWithdrawMsg("Withdrawal requests are built but not switched on yet — email the team for now.");
               else { setWithdrawMsg("Withdrawal requested. The team will check and approve before paying."); setWithdrawAmount("");
-                const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); }
+                try { const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); setWithdrawalsFailed(req.failed === true); }
+                catch { setWithdrawalsFailed(true); } }
             } catch (err) { setWithdrawMsg(err.message); }
-            finally { setWithdrawBusy(false); }
+            finally { withdrawBusyRef.current = false; setWithdrawBusy(false); }
           }}>
             <input aria-label="Withdrawal amount" inputMode="numeric" value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value.replace(/\D/g, ""))}
               placeholder="Amount" className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900" />
-            <select aria-label="Withdrawal currency" value={effectiveWithdrawCurrency} onChange={(e) => setWithdrawCurrency(e.target.value)}
+            <select aria-label="Withdrawal currency" value={effectiveWithdrawCurrency} onChange={() => {}}
               className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900">
-              {currencies.filter((c) => (byCurrency[c]?.available || 0) > 0).map((c) => <option key={c} value={c}>{c}</option>)}
+              {availCurrencies.includes("NGN") ? <option value="NGN">NGN</option> : <option value="NGN">NGN only</option>}
             </select>
             <button type="submit" disabled={withdrawBusy} className="pressable min-h-11 rounded-full bg-brown px-6 font-bold text-white disabled:opacity-50">
               {withdrawBusy ? "Requesting…" : "Request withdrawal"}
@@ -339,11 +355,12 @@ export default function Wallet() {
 
       {pendingFailed && <p className="mt-2 text-sm font-semibold text-red-600">Could not load your pending balance — the pending figure above may be incomplete. Pull to retry or reload.</p>}
       <PayoutBankCard />
-      {(pending.orders?.length > 0 || withdrawals.length > 0) && (
+      {(pending.orders?.length > 0 || withdrawals.length > 0 || withdrawalsFailed) && (
         <section className={cardCls}>
           <div className="px-[18px] py-4">
             <h2 className="text-lg font-bold">Pending orders & withdrawals</h2>
             {pendingFailed && <p className="mt-1 text-sm text-red-600">Could not load pending orders — try again.</p>}
+            {withdrawalsFailed && <p className="mt-1 text-sm text-red-600">Could not load your withdrawal requests — the list below may be missing requests. <button type="button" className="font-semibold underline" onClick={() => setReloadKey((k) => k + 1)}>Try again</button></p>}
             {(pending.orders || []).map((o) => (
               <p key={o.id} className="mt-2 text-sm">
                 <Link to={`/order/${o.id}`} className="font-semibold text-brown">{o.code}</Link>
@@ -353,18 +370,25 @@ export default function Wallet() {
             ))}
             {withdrawals.map((w) => (
               <p key={w.id} className="mt-2 text-sm">Withdrawal {formatMoney(w.amount, w.currency)} — <strong>{w.status}</strong>{w.admin_note ? ` · ${w.admin_note}` : ""}
-                {["pending", "approved"].includes(w.status) && (
+                {w.status === "pending" && (
                   <button type="button" className="ml-2 font-semibold text-brown underline" disabled={withdrawBusy}
                     onClick={async () => {
+                      if (withdrawBusyRef.current) return;
                       if (!window.confirm("Cancel this withdrawal request? The money stays in your available balance.")) return;
+                      withdrawBusyRef.current = true;
                       setWithdrawBusy(true);
                       try {
                         const r = await cancelWithdrawalRequest(w.id);
                         if (r.notOn) setWithdrawMsg("Cancelling switches on after the next wallet database update — email the team to cancel for now.");
-                        else { const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); setWithdrawMsg("Withdrawal request cancelled."); }
+                        else { setWithdrawMsg("Withdrawal request cancelled.");
+                          try { const req = await fetchWithdrawalRequests(); setWithdrawals(req.data || []); setWithdrawalsFailed(req.failed === true); }
+                          catch { setWithdrawalsFailed(true); } }
                       } catch (err) { setWithdrawMsg(err.message); }
-                      finally { setWithdrawBusy(false); }
+                      finally { withdrawBusyRef.current = false; setWithdrawBusy(false); }
                     }}>Cancel request</button>
+                )}
+                {w.status === "approved" && (
+                  <span className="ml-2 text-neutral-500">The team is paying this — contact the team if you need to cancel it.</span>
                 )}
               </p>
             ))}

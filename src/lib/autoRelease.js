@@ -206,11 +206,15 @@ export async function runAutoReleaseCheck(user) {
     if (supabase) {
       // 2026-12-31: null resolved_at sorts first on DESC — filter
       // null outcomes, sort by coalesce(resolved_at, created_at).
+      // 2027-01-01: server-side newest first, one row — the old
+      // unordered limit-20 could miss the real latest outcome.
       const { data: disputeRows, error: disputeErr } = await supabase.from("disputes")
         .select("resolution_outcome, resolved_at, created_at").eq("order_id", order.id).eq("status", "resolved")
-        .not("resolution_outcome", "is", null).limit(20);
-      const lastDispute = (disputeRows || []).slice().sort((a, b) =>
-        String(b.resolved_at || b.created_at || "").localeCompare(String(a.resolved_at || a.created_at || "")))[0] || null;
+        .not("resolution_outcome", "is", null)
+        .order("resolved_at", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
+        .limit(1);
+      const lastDispute = (disputeRows || [])[0] || null;
       if (disputeErr) {
         // Night deep check 2026-12-25: fail closed — an unreadable
         // dispute outcome must never look like "no dispute".

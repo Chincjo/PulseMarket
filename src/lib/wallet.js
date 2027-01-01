@@ -369,13 +369,12 @@ export const reviewWithdrawalRequest = (id, action, note = "") =>
   walletRpc("admin_review_withdrawal", { p_request_id: id, p_action: action, p_note: note || null });
 // Night 2026-12-31: pass the account number the team actually saw,
 // so an approval cannot land on a bank swapped in after the queue
-// loaded (SQL101 checks it). Until SQL101 runs, the old 3-arg
-// function answers instead — fall back so bank checks keep working.
+// loaded (SQL101 checks it). 2027-01-01: SQL101 is live, so the
+// old 3-arg fallback is gone — fail closed instead of approving
+// a bank the team may not have seen.
 export async function reviewPayoutBank(sellerId, action, note = "", expectedAccount = null) {
-  const r = await walletRpc("admin_review_payout_bank",
+  return walletRpc("admin_review_payout_bank",
     { p_seller_id: sellerId, p_action: action, p_note: note || null, p_expected_account_number: expectedAccount });
-  if (!r.notOn) return r;
-  return walletRpc("admin_review_payout_bank", { p_seller_id: sellerId, p_action: action, p_note: note || null });
 }
 export const cancelWithdrawalRequest = (id) =>
   walletRpc("cancel_my_withdrawal", { p_request_id: id });

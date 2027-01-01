@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { fetchReferralCount, getOrCreateInviteCode } from "../lib/ratings";
+import { fetchReferralCount, getInviteCodeState } from "../lib/ratings";
 import { EmptyState, GhostButton, PrimaryButton } from "../components/ui";
 
 export default function Invite() {
@@ -21,6 +21,7 @@ export default function Invite() {
   const [countFailed, setCountFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [noVerification, setNoVerification] = useState(false);
+  const [verifStatus, setVerifStatus] = useState(null);
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
   const [error, setError] = useState("");
@@ -34,8 +35,9 @@ export default function Invite() {
         return;
       }
       try {
-        const inviteCode = await getOrCreateInviteCode(user.id);
+        const { code: inviteCode, status } = await getInviteCodeState(user.id);
         if (!alive) return;
+        setVerifStatus(status);
         if (!inviteCode) {
           setNoVerification(true);
           setLoading(false);
@@ -126,8 +128,12 @@ export default function Invite() {
     // verification for both and offered no way back but /verify.
     return (
       <EmptyState
-        title="No invite code yet"
-        body="Your invite code is created with your student verification. Finish verification and your code will show here — or try loading it again if you are already verified."
+        title={verifStatus && verifStatus !== "rejected" ? "Your invite code is not ready yet" : "No invite code yet"}
+        body={verifStatus === "rejected"
+          ? "Your verification was not approved, so there is no invite code yet. Submit verification again with clear photos, and your code will show here once the team approves it."
+          : verifStatus
+            ? "Your verification is still waiting for team approval. Your invite code will show here as soon as you are approved — please wait for the team to check it."
+            : "Your invite code is created with your student verification. Finish verification and your code will show here — or try loading it again if you are already verified."}
         action={
           <div className="flex flex-wrap justify-center gap-2">
             <Link to="/verify">

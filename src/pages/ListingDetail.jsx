@@ -268,6 +268,11 @@ export default function ListingDetail() {
       }
     }, 15000);
     setLoading(true);
+    // 2027-01-01: never carry the previous account's saved/state/
+    // country into a sign-out or account switch.
+    setSaved(false);
+    setBuyerState("");
+    setBuyerCountry("");
     // A new listing starts at its first photo: without this, viewing
     // photo 3 of one listing then opening another kept the old index
     // and a 1-photo listing rendered a broken image.

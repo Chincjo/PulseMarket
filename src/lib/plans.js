@@ -204,6 +204,21 @@ export async function cancelOwnBoostRequest(listingId) {
   return true;
 }
 
+// 2027-01-01: which of the seller's listings actually have a
+// pending boost request, so Dashboard only shows "Cancel pending
+// boost" where one exists. failed=true hides the button.
+export async function fetchMyPendingBoostListingIds(userId) {
+  if (!supabase || !userId) return { ids: [], failed: true };
+  const { data, error } = await supabase
+    .from("boost_purchases")
+    .select("listing_id")
+    .eq("seller_id", userId)
+    .eq("status", "pending_payment")
+    .limit(1000);
+  if (error) return { ids: [], failed: true };
+  return { ids: [...new Set((data || []).map((r) => r.listing_id).filter(Boolean))], failed: false };
+}
+
 export async function cancelOwnPlanRequest() {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { error } = await supabase.rpc("cancel_own_plan_request");

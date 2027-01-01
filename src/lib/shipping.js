@@ -349,6 +349,11 @@ async function withBuyerDeliveryPin(order, viewer) {
   });
   if (!error && data) return { ...order, delivery_pin: data };
   if (isMissingRpc(error)) return order;
+  if (error) {
+    // 2027-01-01: a real load failure is not "no PIN" — the page
+    // must say so and hold PIN confirm until the PIN is known.
+    return { ...order, delivery_pin: null, pin_load_failed: true };
+  }
   return { ...order, delivery_pin: null };
 }
 

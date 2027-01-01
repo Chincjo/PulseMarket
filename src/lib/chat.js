@@ -104,15 +104,20 @@ async function currentUserId() {
 
 // The server verification row for a student, or null if they have none
 // (or the verifications table / chat_verified_only column is not there yet).
-async function fetchVerification(userId) {
-  if (!supabase || !userId) return null;
+// 2027-01-01: a failed read is not "no verification row" —
+// callers show a connection message instead of "get verified".
+async function fetchVerificationChecked(userId) {
+  if (!supabase || !userId) return { row: null, failed: true };
   const { data, error } = await supabase
     .from("verifications")
     .select("user_id, status, chat_verified_only, flagged")
     .eq("user_id", userId)
     .maybeSingle();
-  if (error) return dbError(error, "fetch verification for chat");
-  return data;
+  if (error) {
+    dbError(error, "fetch verification for chat");
+    return { row: null, failed: true };
+  }
+  return { row: data, failed: false };
 }
 
 async function isBlockedBetween(a, b, { failClosed = false } = {}) {
@@ -152,7 +157,7 @@ async function isBlockedBetween(a, b, { failClosed = false } = {}) {
 // { userId: true/false }; a user the caller shares no conversation
 // with simply has no entry. This is the ONLY way to learn the
 // OTHER side's status: the verifications SELECT policy only lets
-// a student read their own row, so fetchVerification(otherId)
+// a student read their own row, so fetchVerificationChecked(otherId)
 // always comes back empty (see startConversation). Fails OPEN
 // ({}): if the RPC is missing (SQL not run yet) or errors, the
 // caller carries on and the database triggers refuse the write
@@ -267,7 +272,10 @@ async function verificationGateRefusal(
     openOrderUnknown
       ? "Could not check your order — check your connection and try again."
       : msg;
-  const mine = await fetchVerification(userId);
+  const { row: mine, failed: mineFailed } = await fetchVerificationChecked(userId);
+  if (mineFailed) {
+    return "Could not check your verification — check your connection and try again.";
+  }
   if (!mine) {
     return refuse("Only verified students can chat. Get verified first.");
   }
@@ -327,7 +335,14 @@ export async function startConversation(listing) {
   // not enough — Milestone 17: the row must be APPROVED. A student
   // under review waits; a rejected student is told to submit again
   // instead of being left wondering why chat never opens.
-  const buyerVerification = await fetchVerification(buyerId);
+  const { row: buyerVerification, failed: buyerVerifFailed } =
+    await fetchVerificationChecked(buyerId);
+  if (buyerVerifFailed) {
+    return {
+      conversation: null,
+      error: "Could not check your verification — check your connection and try again.",
+    };
+  }
   if (!buyerVerification) {
     return {
       conversation: null,
@@ -371,7 +386,7 @@ export async function startConversation(listing) {
   // server-side by the conversation-insert trigger — the app cannot
   // read another student's verification row at all (the SELECT
   // policy only lets a student read their own row, so
-  // fetchVerification(seller) always comes back empty; the old
+  // fetchVerificationChecked(seller) always comes back empty; the old
   // flagged check here could never fire either). Do not "fix" it
   // back in: use fetchParticipantsVerified() if the seller's status
   // is ever needed in the app.
@@ -1088,8 +1103,10 @@ export async function respondOffer(messageId, decision) {
   // blocked check, so this app-side check is the ONLY thing
   // stopping a blocked student from answering an offer — if the
   // check itself errors, refuse rather than let the answer through.
-  const selfWithdraw = msg.sender_id === me && decision === "declined";
-  if (!selfWithdraw && await blockedWithOther(msg.conversation_id, me, { failClosed: true })) {
+  // 2027-01-01: declining/withdrawing is always allowed (matches
+  // DB M99) — blocked/verification gates only guard accepting.
+  const declining = decision === "declined";
+  if (!declining && await blockedWithOther(msg.conversation_id, me, { failClosed: true })) {
     lastGateError = "You cannot message this student.";
     dbError("You cannot message this student.", "respond to offer");
     return false;
@@ -1100,7 +1117,7 @@ export async function respondOffer(messageId, decision) {
   // agreed price. (The database refuses the message update too,
   // but answering also sets conversations.agreed_price, so refuse
   // here first — same reasoning as the blocked check above.)
-  const gateRefusal = selfWithdraw ? null : await verificationGateRefusal(msg.conversation_id, me);
+  const gateRefusal = declining ? null : await verificationGateRefusal(msg.conversation_id, me);
   if (gateRefusal) {
     lastGateError = gateRefusal;
     dbError(gateRefusal, "respond to offer");

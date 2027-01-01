@@ -22,7 +22,7 @@ import { fetchSaveCounts, notifyPriceDrop } from "../lib/ideas";
 import { SellerRadar } from "../components/RioUpgrades";
 import {
   currentPlan, expiryCountdown, fetchMyPlans, isListingExpired, listingDaysLeft, planBoostsLeft,
-  cancelOwnBoostRequest, redeemPlanBoost, renewListing,
+  cancelOwnBoostRequest, fetchMyPendingBoostListingIds, redeemPlanBoost, renewListing,
 } from "../lib/plans";
 import { fetchWelcomeBonus, redeemWelcomeBoost } from "../lib/signup";
 
@@ -79,6 +79,7 @@ export default function Dashboard() {
   const [myPlan, setMyPlan] = useState(null);
   const [welcomeBoost, setWelcomeBoost] = useState("");
   const [boostReadFailed, setBoostReadFailed] = useState(false);
+  const [pendingBoostIds, setPendingBoostIds] = useState([]);
   // Fix 7 (Richard design 2): Buying / Selling rows filter the
   // orders list below and scroll to it. "all" = everything.
   const [orderFilter, setOrderFilter] = useState("all");
@@ -101,7 +102,7 @@ export default function Dashboard() {
     // never re-ran once auth had settled on no user.
     if (!user) {
       reloadGenRef.current++;
-      if (mounted.current) { setListings([]); setOrders([]); setMyPlan(null); setWelcomeBoost(""); setSaveCounts({}); setLoading(false); }
+      if (mounted.current) { setListings([]); setOrders([]); setMyPlan(null); setWelcomeBoost(""); setPendingBoostIds([]); setSaveCounts({}); setLoading(false); }
       return;
     }
     const gen = ++reloadGenRef.current;
@@ -126,16 +127,18 @@ export default function Dashboard() {
       // banner timer alone left reload()'s promise pending forever
       // on a hung fetch, and every action awaits reload() before
       // clearing its busy lock.
-      const [listingsRes, ordersRes, plansRes, bonusRes] = await Promise.race([
+      const [listingsRes, ordersRes, plansRes, bonusRes, pendingBoostRes] = await Promise.race([
         Promise.all([
         fetchMyListingsChecked(user.id),
         fetchMyOrdersChecked(user.id),
         fetchMyPlans(user.id).then((r) => ({ rows: r.rows || [], failed: Boolean(r.error && !r.notOn) }), () => ({ rows: [], failed: true })),
         fetchWelcomeBonus().then((r) => ({ ...r, failed: r.status === "error" }), () => ({ status: "", failed: true })),
+        fetchMyPendingBoostListingIds(user.id).catch(() => ({ ids: [], failed: true })),
         ]),
         new Promise((resolve) => setTimeout(() => resolve([
           { rows: [], failed: true }, { rows: [], failed: true },
           { rows: [], failed: true }, { status: "", failed: true },
+          { ids: [], failed: true },
         ]), 15000)),
       ]);
       if (mounted.current && gen === reloadGenRef.current) {
@@ -144,6 +147,7 @@ export default function Dashboard() {
         // 2026-12-19: failed plan/bonus read must not flip a free
         // boost into a paid one.
         setBoostReadFailed(Boolean(plansRes.failed || bonusRes.failed));
+        setPendingBoostIds(pendingBoostRes?.failed ? [] : pendingBoostRes?.ids || []);
       }
       if (mounted.current && gen === reloadGenRef.current) {
         if (listingsRes.failed || ordersRes.failed) {
@@ -669,7 +673,7 @@ export default function Dashboard() {
                     </GhostButton>
                   )
                 ) : null}
-                {d.status === "active" && d.listing_type !== "swap" && !isBoosted(d) ? (
+                {d.status === "active" && d.listing_type !== "swap" && !isBoosted(d) && pendingBoostIds.includes(d.id) ? (
                   <GhostButton disabled={busyId !== null} onClick={() => lifeAction(d, "cancel-boost")}>Cancel pending boost</GhostButton>
                 ) : null}
                 <GhostButton disabled={busyId !== null} onClick={() => remove(d)}>Delete</GhostButton>

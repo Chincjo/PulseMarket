@@ -251,6 +251,7 @@ export default function Tracking() {
   // The PIN confirm is gated on the buyer's verified unboxing video
   // (lib rule in orders.js) — disable the button with a hint when
   // it is missing, instead of letting the tap fail.
+  const pinLoadFailed = Boolean(isBuyer && order?.pin_load_failed && order.status === "shipped");
   const unboxingMissing =
     order?.delivery_method === "shipping" &&
     order.status === "shipped" &&
@@ -875,6 +876,13 @@ export default function Tracking() {
           </p>
         </section>
       )}
+      {pinLoadFailed && (
+        <section className="rounded-2xl border border-red-300 bg-red-50 p-4 text-center dark:border-red-900 dark:bg-red-950">
+          <h2 className="text-lg font-bold">Delivery PIN</h2>
+          <p className="mt-2 text-sm">Could not load your delivery PIN — check your connection. Do not confirm delivery until you can see the PIN.</p>
+          <GhostButton className="mt-3" onClick={() => load()}>Try again</GhostButton>
+        </section>
+      )}
       {isBuyer && order.delivery_pin && order.status === "delivered" && (
         <section className="rounded-2xl border border-brown bg-brown-soft p-4 text-center">
           <h2 className="text-lg font-bold">Delivery PIN</h2>
@@ -909,11 +917,12 @@ export default function Tracking() {
             maxLength={6}
             placeholder="Enter the 6-digit delivery PIN"
             value={pinInput}
+            disabled={pinLoadFailed}
             onChange={(e) => setPinInput(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
           />
           <PrimaryButton
             className="w-full py-3"
-            disabled={busy !== "" || pinInput.length !== 6 || unboxingMissing || evidenceFailed}
+            disabled={busy !== "" || pinInput.length !== 6 || unboxingMissing || evidenceFailed || pinLoadFailed}
             onClick={() =>
               run("pin", () => confirmDeliveryWithPin(order.id, pinInput, user.id).finally(() => setPinInput("")), () => setPinInput(""))
             }

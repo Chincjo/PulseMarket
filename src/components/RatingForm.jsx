@@ -131,17 +131,37 @@ export default function RatingForm({ order, onSubmitted }) {
     }
     setBusy(true);
     submitRef.current = true;
+    // 2027-01-01: a timeout does not cancel the insert — keep the
+    // lock until the insert itself settles, and a late success
+    // still shows as the saved rating (no second submit).
+    const insert = submitRating(order.id, { stars, comment });
+    let settled = false;
+    let timedOut = false;
+    insert.then(
+      (rating) => {
+        settled = true;
+        setError("");
+        setExisting(rating);
+        submitRef.current = false;
+        setBusy(false);
+      },
+      (err) => {
+        settled = true;
+        if (timedOut) setError(err?.message || "Could not save your rating. Try again.");
+        submitRef.current = false;
+        setBusy(false);
+      }
+    );
     try {
-      const rating = await withTimeout(submitRating(order.id, { stars, comment }));
-      setExisting(rating);
+      const rating = await withTimeout(insert);
       if (onSubmitted) onSubmitted(rating);
     } catch (err) {
-      setError(err?.message || "Could not save your rating. Try again.");
-    } finally {
-      // finally, not after the catch: if onSubmitted throws, the
-      // button must not stay stuck on "Saving…".
-      submitRef.current = false;
-      setBusy(false);
+      if (!settled && /timed out/i.test(err?.message || "")) {
+        timedOut = true;
+        setError("That is taking long — your rating may still save. Please wait here; do not submit again.");
+      } else if (settled || !/timed out/i.test(err?.message || "")) {
+        setError(err?.message || "Could not save your rating. Try again.");
+      }
     }
   }
 

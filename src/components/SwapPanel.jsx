@@ -158,15 +158,33 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
   const busyRef = useRef(false);
 
   const myEstimate = estimateSwapValue({ newPrice, condition, category, damage, currency });
-  const load = async (retried = false) => {
+  // 2027-01-01: poll + focus refresh so the other side's answer
+  // shows without a manual reload; generation guard stops a stale
+  // load overwriting a newer one.
+  const loadGenRef = useRef(0);
+  const load = async (retried = false, { silent = false, gen = null } = {}) => {
+    const myGen = gen ?? ++loadGenRef.current;
     try {
       const rows = await fetchSwapOffers(listing.id);
+      if (myGen !== loadGenRef.current) return;
       // One reload after a real expiry flip, never a loop.
-      if (!retried && await expireOverdueSwapOffers(rows)) return load(true);
+      if (!retried && await expireOverdueSwapOffers(rows)) return load(true, { silent, gen: myGen });
+      if (myGen !== loadGenRef.current) return;
       setOffersState({ key: offersKey, rows });
-    } catch { setError("Could not load swap offers — check your connection and reload."); }
+    } catch {
+      if (!silent && myGen === loadGenRef.current) {
+        setError("Could not load swap offers — check your connection and reload.");
+      }
+    }
   };
-  useEffect(() => { if (user) load(); }, [listing.id, user?.id]); // eslint-disable-line
+  useEffect(() => {
+    if (!user) return;
+    load();
+    const timer = setInterval(() => load(false, { silent: true }), 20000);
+    const onFocus = () => load(false, { silent: true });
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(timer); window.removeEventListener("focus", onFocus); };
+  }, [listing.id, user?.id]); // eslint-disable-line
 
   async function send() {
     if (busy || busyRef.current) return;

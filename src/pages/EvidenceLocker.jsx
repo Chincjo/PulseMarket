@@ -20,6 +20,7 @@ import { fetchListingsByIds } from "../lib/listings";
 import {
   EVIDENCE_RULES,
   deleteEvidence,
+  fetchEvidenceLockStates,
   fetchMyEvidenceChecked,
   recordVideo,
   startEvidenceSession,
@@ -92,7 +93,7 @@ function timeAgo(iso) {
 
 // One evidence item: thumbnail, kind, duration, brown ✓ when verified,
 // plain reason when not.
-function EvidenceItem({ item, onDeleted, showOrderLink }) {
+function EvidenceItem({ item, onDeleted, showOrderLink, locked }) {
   const [deleting, setDeleting] = useState(false);
   // Morning deep check 2026-12-08: a synchronous ref guard — the
   // state-only guard let two clicks landing before the re-render
@@ -171,14 +172,20 @@ function EvidenceItem({ item, onDeleted, showOrderLink }) {
           </p>
         ) : null}
       </div>
-      <button
-        type="button"
-        onClick={handleDelete}
-        disabled={deleting}
-        className="self-start text-xs font-semibold text-neutral-500 underline disabled:opacity-50"
-      >
-        {deleting ? "Deleting…" : "Delete"}
-      </button>
+      {locked ? (
+        <span className="self-start text-right text-xs font-semibold text-neutral-500">
+          Locked while a dispute or return is open
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={handleDelete}
+          disabled={deleting}
+          className="self-start text-xs font-semibold text-neutral-500 underline disabled:opacity-50"
+        >
+          {deleting ? "Deleting…" : "Delete"}
+        </button>
+      )}
     </li>
   );
 }
@@ -534,6 +541,10 @@ export default function EvidenceLocker() {
   // or evidence on older orders never renders.
   const [hasMoreEvidence, setHasMoreEvidence] = useState(false);
   const [evidence, setEvidence] = useState([]);
+  // 2027-01-01: orders with an open dispute / opened return —
+  // their evidence cannot be deleted (DB guard is the backstop).
+  const [lockedOrderIds, setLockedOrderIds] = useState(() => new Set());
+  const [lockCheckFailed, setLockCheckFailed] = useState(false);
   // Night deep check 2026-12-07: the paging cursor for evidence.
   // loadMoreOrders used to page from the last VISIBLE row, so after
   // deleting every visible recording while more waited, there was
@@ -633,6 +644,20 @@ export default function EvidenceLocker() {
       }
     };
   }, [load]);
+
+  useEffect(() => {
+    const ids = [...new Set(evidence.map((r) => r.order_id).filter(Boolean))];
+    if (ids.length === 0) return;
+    let alive = true;
+    fetchEvidenceLockStates(ids)
+      .then(({ lockedIds, failed }) => {
+        if (!alive) return;
+        setLockedOrderIds(lockedIds);
+        setLockCheckFailed(failed);
+      })
+      .catch(() => { if (alive) setLockCheckFailed(true); });
+    return () => { alive = false; };
+  }, [evidence]);
 
   // Next page of orders, from the last row's created_at — with
   // titles for the new rows, so the older orders show their item
@@ -810,7 +835,7 @@ export default function EvidenceLocker() {
                   ) : (
                     <ul className="mt-3 space-y-2">
                       {items.map((item) => (
-                        <EvidenceItem key={item.id} item={item} onDeleted={handleDeleted} />
+                        <EvidenceItem key={item.id} item={item} onDeleted={handleDeleted} locked={Boolean(order.frozen || order.return_status === "opened" || lockedOrderIds.has(order.id))} />
                       ))}
                     </ul>
                   )}
@@ -848,7 +873,7 @@ export default function EvidenceLocker() {
                 </p>
                 <ul className="mt-3 space-y-2">
                   {orphanEvidence.map((item) => (
-                    <EvidenceItem key={item.id} item={item} onDeleted={handleDeleted} showOrderLink />
+                    <EvidenceItem key={item.id} item={item} onDeleted={handleDeleted} showOrderLink locked={lockedOrderIds.has(item.order_id) || lockCheckFailed} />
                   ))}
                 </ul>
               </section>
