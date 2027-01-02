@@ -1,3 +1,6 @@
+-- NOTE 2027-01-02: the morning version of this file RAN once on
+-- 2027-01-01. Night additions below were added after it ran and
+-- are carried in milestone-103.sql instead. DO NOT re-run this file.
 -- =====================================================================
 -- MILESTONE 102 — DRAFT ONLY, DO NOT RUN until Richard approves the
 -- code push first, then this SQL once separately (2027-01-01).
@@ -9,13 +12,19 @@
 -- are NGN-only until a conversion rule exists, and the payout-bank
 -- row is locked in request + mark-paid; (3) evidence of every kind
 -- is delete-locked while a dispute is open/under review, return
--- photos while a return is open; (4) a direct manual withdrawal
+-- evidence while a return is open; (4) a direct manual withdrawal
 -- ledger leg is refused while the seller has an open withdrawal
 -- request in that currency (mark-paid's own leg carries a
 -- transaction-local flag); (5) identical 'New message' notices
--- dedupe for 10 minutes.
+-- dedupe for 2 minutes. Night check 2027-01-01 also: NULL/unknown
+-- admin action can never mean paid, non-NGN cannot be approved into
+-- a stuck state, bank snapshot compares name+number+account name,
+-- paid keeps the approval note and notifies the seller, cancel
+-- takes the wallet lock, return-open locks every evidence kind.
 -- =====================================================================
 begin;
+-- Night check 2027-01-01: (6) shipping advance legs need team
+-- proof approval in the DB, not only in the app.
 
 -- (1) Cancel only pending (M101 body, minimal change).
 create or replace function public.cancel_my_withdrawal(p_request_id uuid)
@@ -23,6 +32,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare w record;
 begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
+  perform pg_advisory_xact_lock(hashtext('pm-wallet-' || auth.uid()::text));
   select * into w from public.withdrawal_requests
    where id = p_request_id and seller_id = auth.uid() for update;
   if not found then raise exception 'Withdrawal request not found.'; end if;
@@ -86,15 +96,21 @@ end $$;
 -- paid, transaction-local flag for the ledger leg (M101 body).
 create or replace function public.admin_review_withdrawal(p_request_id uuid, p_action text, p_note text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare w record; v_bank record; v_available bigint; v_status text;
+declare w record; v_bank record; v_available bigint; v_status text; v_seller uuid;
 begin
   if not public.pm_is_owner() then raise exception 'Only the PulseMarket team can review withdrawals.'; end if;
-  if p_action not in ('approve','reject','paid') then raise exception 'Unknown withdrawal action.'; end if;
+  if p_action is null or p_action not in ('approve','reject','paid') then raise exception 'Unknown withdrawal action.'; end if;
+  select seller_id into v_seller from public.withdrawal_requests where id=p_request_id;
+  if not found then raise exception 'Withdrawal request not found.'; end if;
+  -- Lock order matches cancel/request: wallet lock, then row lock.
+  perform pg_advisory_xact_lock(hashtext('pm-wallet-' || v_seller::text));
   select * into w from public.withdrawal_requests where id=p_request_id for update;
   if not found then raise exception 'Withdrawal request not found.'; end if;
-  perform pg_advisory_xact_lock(hashtext('pm-wallet-' || w.seller_id::text));
   if p_action='approve' then
     if w.status <> 'pending' then raise exception 'Only a pending withdrawal can be approved.'; end if;
+    if w.currency <> 'NGN' then
+      raise exception 'This withdrawal is not NGN. Do not approve it for a Nigerian bank account — reject it or contact the seller about conversion first.';
+    end if;
     v_status:='approved';
   elsif p_action='reject' then
     if w.status not in ('pending','approved') then raise exception 'This withdrawal cannot be rejected now.'; end if;
@@ -108,7 +124,9 @@ begin
     end if;
     select * into v_bank from public.payout_bank_accounts where seller_id=w.seller_id for update; -- M102: lock the bank row while paying
     if not found or v_bank.status <> 'approved' or v_bank.cooling_until > now()
-       or v_bank.account_number is distinct from w.account_number then
+       or v_bank.account_number is distinct from w.account_number
+       or v_bank.bank_name is distinct from w.bank_name
+       or v_bank.account_name is distinct from w.account_name then
       raise exception 'The seller payout bank changed or is no longer approved/cooled — do not pay this request. Reject it and ask the seller to request again.';
     end if;
     if exists (select 1 from public.wallet_ledger
@@ -128,13 +146,14 @@ begin
     v_status:='paid';
   end if;
   update public.withdrawal_requests set status=v_status,
-    admin_note=nullif(btrim(coalesce(p_note,'')),''), reviewed_by=auth.uid(),
+    admin_note=coalesce(nullif(btrim(coalesce(p_note,'')),''), admin_note), reviewed_by=auth.uid(),
     reviewed_at=now(), paid_at=case when v_status='paid' then now() else paid_at end,
     updated_at=now() where id=w.id;
-  if v_status in ('approved','rejected') then
+  if v_status in ('approved','rejected','paid') then
     insert into public.notifications(user_id,kind,title,body,link)
     values(w.seller_id,'system','Withdrawal '||v_status,
       case when v_status='approved' then 'Your withdrawal was approved. The team will pay by hand, then mark it paid.'
+           when v_status='paid' then 'Your withdrawal was paid by the PulseMarket team. Check your bank account.'
            else 'Your withdrawal request was rejected. Your available balance was not touched.' end,'/wallet');
   end if;
   return jsonb_build_object('id',w.id,'status',v_status);
@@ -156,6 +175,7 @@ begin
   -- approved request; the flag only counts when it matches this
   -- leg's seller, currency and amount exactly.
   if NEW.kind = 'withdrawal' and NEW.amount < 0 then
+    perform pg_advisory_xact_lock(hashtext('pm-wallet-' || NEW.user_id::text));
     v_flag := coalesce(current_setting('pm.withdrawal_leg_ok', true), '');
     if not (
       v_flag ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -191,6 +211,9 @@ begin
   if auth.uid() is null then
     return OLD;
   end if;
+  -- Lock the order row first so a dispute/return opening in a
+  -- parallel transaction cannot slip past the checks below.
+  perform 1 from public.orders where id = OLD.order_id for update;
   -- M102: ALL kinds are locked while a dispute is open/under
   -- review on the order (packing/unboxing/waybill photos are
   -- dispute proof too), and return photos while a return is open.
@@ -201,11 +224,11 @@ begin
   ) then
     raise exception 'This evidence belongs to an order with an open report — it cannot be deleted until the report is resolved.';
   end if;
-  if OLD.kind = 'return' and exists (
+  if exists (
     select 1 from public.orders
     where id = OLD.order_id and return_status = 'opened'
   ) then
-    raise exception 'This return photo cannot be deleted while the return is open.';
+    raise exception 'This evidence cannot be deleted while the return is open.';
   end if;
   return OLD;
 end;
@@ -247,7 +270,7 @@ begin
       raise exception 'That notification does not match a real message.';
     end if;
     -- M102: identical 'New message' notices (same sender,
-    -- recipient, chat link and body) dedupe for 10 minutes, so a
+    -- recipient, chat link and body) dedupe for 2 minutes, so a
     -- double-send / retry cannot spam the recipient. The app's
     -- notifyUser never throws, so a refused repeat breaks nothing.
     perform pg_advisory_xact_lock(727099,
@@ -260,7 +283,7 @@ begin
                   and n.title = 'New message'
                   and n.link is not distinct from new.link
                   and n.body is not distinct from new.body
-                  and n.created_at > now() - interval '10 minutes') then
+                  and n.created_at > now() - interval '2 minutes') then
       raise exception 'That notification was already sent.';
     end if;
     return new;
@@ -311,6 +334,27 @@ drop trigger if exists pm_m99_notice_binding_guard on public.notifications;
 create trigger pm_m99_notice_binding_guard
   before insert on public.notifications
   for each row execute function public.pm_m99_notice_binding_guard();
+
+-- (6) Shipping advance needs team proof approval (night check
+-- 2027-01-01). The app already checks; this closes direct-API
+-- inserts of the paired advance legs before approval.
+create or replace function public.pm_m102_shipping_advance_proof()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if NEW.kind = 'shipping_advance' and not exists (
+    select 1 from public.orders o
+     where o.id = NEW.order_id
+       and o.shipping_proof_approved_at is not null
+  ) then
+    raise exception 'Shipping advance needs team proof approval first.';
+  end if;
+  return NEW;
+end $$;
+revoke all on function public.pm_m102_shipping_advance_proof() from public, anon, authenticated;
+drop trigger if exists pm_m102_shipping_advance_proof on public.wallet_ledger;
+create trigger pm_m102_shipping_advance_proof
+before insert on public.wallet_ledger
+for each row execute function public.pm_m102_shipping_advance_proof();
 
 revoke all on function public.request_withdrawal(integer,text),
   public.cancel_my_withdrawal(uuid),

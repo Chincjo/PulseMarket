@@ -8,7 +8,7 @@
 // (setConfirmedShippingFee), or shipping checkout is blocked until
 // the seller adds the parcel weight. Server twin: SQL88
 // pm_gig_rate() — keep both sides identical.
-import { ngnRateFor } from "./data.js";
+import { isKnownCurrency, ngnRateFor } from "./data.js";
 
 export const MAX_PARCEL_WEIGHT_KG = 200;
 export const GIG_WEIGHT_CHOICES = [0.5, 1, 2, 3, 5, 10];
@@ -162,7 +162,9 @@ export function gigQuote({ sellerState, buyerState, weightKg,
     { fromStation: from, toStation: to, weightKg: w });
   const ngn = gigCarrierRateNgn(zone, w);
   if (!ngn) return team("over_50kg", { zone, fromStation: from, toStation: to, weightKg: w });
-  const carrierFee = Math.max(1, Math.round(ngn / ngnRateFor(currency || "NGN")));
+  const cur = String(currency || "NGN").trim().toUpperCase();
+  if (!isKnownCurrency(cur)) return team("unknown_currency", { zone, weightKg: w });
+  const carrierFee = Math.max(1, Math.round(ngn / ngnRateFor(cur)));
   const handlingFee = Math.round(carrierFee * 0.05);
   return {
     key: "gig", label: "Shipping", zone,

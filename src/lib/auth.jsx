@@ -185,7 +185,7 @@ export function AuthProvider({ children }) {
       // out (the background sign-out may still land) — the device
       // copy must not survive for the next signer on a shared phone.
       saveVerification(null);
-      try { sessionStorage.removeItem("pm-recovery"); sessionStorage.removeItem("pm-signup-profile"); localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30 invite code must not ride to the next signer
+      try { sessionStorage.removeItem("pm-recovery"); sessionStorage.removeItem("pm-signup-profile"); localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30 invite code must not ride to the next signer
     }
   }
 

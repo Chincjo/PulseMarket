@@ -444,11 +444,14 @@ export async function fileDispute(orderId, { category, explanation, email, agree
   // while the order is already frozen: deleting the report then
   // would leave a frozen order with no dispute to resolve, and the
   // money would sit frozen until someone intervened by hand.
-  const { error: freezeError } = await supabase
+  // 2027-01-02: confirm a row actually changed — a 0-row update
+  // (RLS/state moved) used to read as success and notify frozen.
+  const { data: frozenRows, error: freezeError } = await supabase
     .from("orders")
     .update({ frozen: true, updated_at: new Date().toISOString() })
-    .eq("id", orderId);
-  if (freezeError) {
+    .eq("id", orderId)
+    .select("id, frozen");
+  if (freezeError || !frozenRows?.length || !frozenRows[0].frozen) {
     const { data: fresh } = await supabase
       .from("orders")
       .select("frozen")
@@ -682,11 +685,12 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
   // fails — an order must never sit unfrozen with a live dispute
   // because a re-freeze write silently failed.
   async function refreezeOrder(orderId) {
-    const { error: refreezeError } = await supabase
+    const { data: refrozenRows, error: refreezeError } = await supabase
       .from("orders")
       .update({ frozen: true, updated_at: new Date().toISOString() })
-      .eq("id", orderId);
-    if (refreezeError) {
+      .eq("id", orderId)
+      .select("id, frozen");
+    if (refreezeError || !refrozenRows?.length || !refrozenRows[0].frozen) {
       throw new Error(
         `Could not put the freeze back on order ${orderId} — freeze it by hand in the database before doing anything else with this order.`
       );
@@ -717,11 +721,17 @@ export async function resolveDispute(disputeId, { resolutionNote, outcome }) {
   // surfaces, so the team resolves the new dispute).
   async function unfreezeUnlessNewDispute(orderId) {
     await assertNoOtherOpenDispute(orderId);
-    const { error: unfreezeError } = await supabase
+    // 2027-01-02: 0 rows changed = not unfrozen — throw plainly
+    // instead of notifying "money is no longer frozen".
+    const { data: unfrozenRows, error: unfreezeError } = await supabase
       .from("orders")
       .update({ frozen: false, updated_at: new Date().toISOString() })
-      .eq("id", orderId);
+      .eq("id", orderId)
+      .select("id, frozen");
     if (unfreezeError) throw unfreezeError;
+    if (!unfrozenRows?.length || unfrozenRows[0].frozen) {
+      throw new Error("The money could not be unfrozen — no order row changed. The team must unfreeze it by hand before anything else moves.");
+    }
     try {
       await assertNoOtherOpenDispute(orderId);
     } catch (err) {

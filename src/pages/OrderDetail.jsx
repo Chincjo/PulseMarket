@@ -13,7 +13,7 @@ import {
   cancelOrder,
   confirmDelivery,
   confirmReceipt,
-  fetchLatestDisputeOutcome,
+  fetchLatestDisputeOutcomeChecked,
   fetchOrderChecked,
   markPaid,
   partialReleased,
@@ -84,6 +84,9 @@ export default function OrderDetail() {
   // release_part / other / refund_return stop auto-release in the DB,
   // so the 48h countdown and Release button must not show for them.
   const [disputeOutcome, setDisputeOutcome] = useState(null);
+  // A failed outcome read is not "no dispute": Release stays hidden
+  // until the outcome is known (manual-finish money is team-only).
+  const [disputeOutcomeFailed, setDisputeOutcomeFailed] = useState(false);
   // Night deep check 2026-12-09: the amount that actually arrived
   // in the bank transfer + its reference, which the team enters
   // before confirming receipt (confirmReceipt refuses a shortfall).
@@ -118,7 +121,7 @@ export default function OrderDetail() {
   if (loadKey !== seenLoadKey) { // reset per-order inputs on id/user change
     setSeenLoadKey(loadKey);
     setPinInput(""); setNotice(""); setError(""); setCopied("");
-    setReceivedAmount(""); setTransferRef(""); setDisputeOutcome(null);
+    setReceivedAmount(""); setTransferRef(""); setDisputeOutcome(null); setDisputeOutcomeFailed(false);
     // Morning 2026-12-31: the previous order stayed on screen, fully
     // actionable, under the new URL until the new one loaded.
     setOrder(null); setListing(null); setHasVerifiedUnboxing(false);
@@ -166,11 +169,10 @@ export default function OrderDetail() {
       setLoadFailed(false);
       setOrder(row);
       if (row) {
-        // Fail-soft (null on error): only used to hide a false
-        // auto-release countdown; the DB blocks the move anyway.
-        const outcome = await fetchLatestDisputeOutcome(row.id);
+        const { outcome, failed: outcomeFailed } = await fetchLatestDisputeOutcomeChecked(row.id);
         if (stale()) return true;
         setDisputeOutcome(outcome);
+        setDisputeOutcomeFailed(outcomeFailed);
         const item = await fetchListing(row.listing_id);
         if (stale()) return true;
         setListing(item);
@@ -849,9 +851,11 @@ export default function OrderDetail() {
           </p>
         )}
         {(isOwner || isBuyer) && order.status === "delivered" && order.payment_method === "held" && !order.frozen && order.return_status !== "opened" && (
-          ["release_part", "other", "refund_return"].includes(disputeOutcome) ? (
+          disputeOutcomeFailed || disputeOutcome === "refund_return" || (["release_part", "other"].includes(disputeOutcome) && !isOwner) ? (
             <p className="rounded-xl bg-neutral-100 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900">
-              The PulseMarket team is finishing this money by hand after the dispute — it will not release automatically. The team will refund or release it as decided.
+              {disputeOutcomeFailed
+                ? "Could not check the dispute outcome, so release is paused — reload the page. The money has not moved."
+                : "The PulseMarket team is finishing this money by hand after the dispute — it will not release automatically. The team will refund or release it as decided."}
             </p>
           ) : (
           <>

@@ -86,6 +86,8 @@ export default function MoneyJourney({ order, role = "buyer", error = "", disput
               reserved is not "buyer paid", released/ended has
               nothing locked. */}<p className="mj-hero-note">{j.money.state === "not_paid"
               ? `Buyer will pay ${formatMoney(j.money.buyerPaid, j.money.currency)} in total (PulseMarket fee ${formatMoney(j.money.serviceFee, j.money.currency)}, shipping ${formatMoney(j.money.shipping, j.money.currency)}). Nothing is held yet.`
+              : j.money.state === "awaiting_confirmation"
+              ? `Buyer says they paid ${formatMoney(j.money.buyerPaid, j.money.currency)} in total — awaiting team confirmation. Nothing is held until the team confirms it arrived.`
               : j.money.state === "released"
               ? `Buyer paid ${formatMoney(j.money.buyerPaid, j.money.currency)} in total. Held money has been released to the seller's available balance; withdrawal needs team approval.`
               : j.money.state === "ended"

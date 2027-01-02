@@ -195,7 +195,7 @@ export default function Swap({ verification }) {
     } catch (err) {
       if (/check My listings/i.test(err?.message || "") && insert) {
         keepLocked = true;
-        insert.then((row) => setPublished(row), async () => {
+        insert.then((row) => { setPublished(row); postingRef.current = false; setPosting(false); }, async () => {
           await removeUploadedListingMedia(uploaded);
           setError("That post did not go live — check My listings, then you can try again.");
           postingRef.current = false; setPosting(false);
@@ -221,7 +221,7 @@ export default function Swap({ verification }) {
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <PrimaryButton onClick={() => navigate(`/listing/${published.id}`)}>View your swap item</PrimaryButton>
-          <GhostButton onClick={() => { setPublished(null); setName(""); setCondition(""); setCategory(""); setDamage(""); setNewPrice(""); setWants(""); setDescription(""); setPhotos([]); setVideo(null); setDelivery(""); setCourier(""); setShipsTo(""); setSpot(""); setPrice(""); setError(""); setParcelWeight({normal:"",packaging:"",total:"",totalOnly:false}); setRegion(""); }}>Post another</GhostButton>
+          <GhostButton onClick={() => { setPublished(null); setName(""); setCondition(""); setCategory(""); setDamage(""); setNewPrice(""); setWants(""); setDescription(""); setPhotos([]); setVideo(null); setDelivery(""); setCourier(""); setShipsTo(""); setSpot(""); setPrice(""); setError(""); setParcelWeight({normal:"",packaging:"",total:"",totalOnly:false}); setRegion(""); postingRef.current = false; setPosting(false); }}>Post another</GhostButton>
         </div>
       </div>
     );

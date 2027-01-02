@@ -251,6 +251,14 @@ export function generateDeliveryPin() {
 // 2026-12-02). The backstop is the team's spot-check of unboxing
 // videos, with server-side attestation as the future fix.
 async function toBlob(fileOrDataUrl) {
+  // Night check 2027-01-01: size cap BEFORE decode/compare so a
+  // huge file cannot crash a weak phone before any refusal.
+  if (typeof fileOrDataUrl === "string" && fileOrDataUrl.length > 14 * 1024 * 1024) {
+    throw new Error("That photo is too big — keep photos under 10MB.");
+  }
+  if (fileOrDataUrl && typeof fileOrDataUrl !== "string" && fileOrDataUrl.size > 10 * 1024 * 1024) {
+    throw new Error("That photo is too big — keep photos under 10MB.");
+  }
   if (typeof fileOrDataUrl === "string") {
     if (!fileOrDataUrl.startsWith("data:image/")) {
       throw new Error("Take a photo with the in-app camera first — a photo from the web cannot be used as shipping proof.");

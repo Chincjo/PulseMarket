@@ -67,6 +67,21 @@ export default function Chat({ verification }) {
   // older chats on the next refresh.
   const pagesLoaded = useRef(1);
   const loadingMoreRef = useRef(false);
+  // 2027-01-02: account switch on a shared phone must not show the
+  // previous account's chats while the new load runs (or keep them
+  // if it fails — hasLoadedOnce made a failed poll keep the list).
+  const [chatUid, setChatUid] = useState(user?.id || null);
+  if (chatUid !== (user?.id || null)) {
+    setChatUid(user?.id || null);
+    setConversations([]); setHasMore(false); setLoadingMore(false);
+    setLoading(true); setRefreshError(""); setLoadFailed(false); setQuery("");
+    setUnverifiedSellerIds({}); setUnverifiedBuyerIds({}); setVerifiedIds({});
+  }
+  useEffect(() => { // ref half of the account-switch reset above
+    hasLoadedOnce.current = false; loadRunning.current = false;
+    loadingMoreRef.current = false; pagesLoaded.current = 1;
+    loadGenRef.current++; // late loads from the old account land nowhere
+  }, [user?.id]);
 
   // Fetch `count` pages in order, using each page's last row as the
   // cursor for the next. Stops early when a page is short or its last
@@ -133,8 +148,7 @@ export default function Chat({ verification }) {
       if (gen === loadGenRef.current)
         setRefreshError("Could not load older chats — check your connection. Your chats are still here.");
     } finally {
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
+      if (gen === loadGenRef.current) { loadingMoreRef.current = false; setLoadingMore(false); }
     }
   }
 

@@ -8,7 +8,11 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
   const cash = order.payment_method === "cash";
   const meetup = order.delivery_method === "meetup";
   const ended = ["cancelled", "refunded"].includes(order.status);
-  const paused = Boolean(order.frozen || order.return_status === "opened");
+  // 2027-01-02: an ended/released order is not "paused" — a stale
+  // frozen flag on it must not show a dispute pause or block the
+  // ended/released wording.
+  const paused = !ended && order.status !== "released"
+    && Boolean(order.frozen || order.return_status === "opened");
   // 2026-12-27: these resolved outcomes stop auto-release in the DB
   // (team finishes by hand) — never promise the 48h release for them.
   const manualFinish = ["refund_return", "release_part", "other"].includes(disputeOutcome);
@@ -40,8 +44,8 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
     current = { reserved: 0, paid: 0, held: 1, shipped: 2, delivered: 4, released: 5 }[order.status] ?? 0;
   }
   if (!cash && ["reserved","paid"].includes(order.status)) {
-    steps[0] = { ...steps[0], label: order.status === "paid" ? "Team confirms payment" : "Pay through the app",
-      note: order.status === "paid" ? "Money is held only after the team confirms it arrived." : "Money is not held yet." };
+    steps[0] = { ...steps[0], label: order.status === "paid" ? "Awaiting confirmation" : "Pay through the app",
+      note: order.status === "paid" ? "Buyer says they paid — money is held only after the team confirms it arrived." : "Money is not held yet." };
   }
   if (order.gig_direct_pay) steps = steps.map((s) => s.key === "paid" ? { ...s, note: "Seller receives the item price. PulseMarket pays GIG directly — no shipping advance." } : s);
   if (ended) current = -1;
@@ -60,16 +64,31 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
   // 2026-12-31: order money timeline amounts. Display only; the
   // ledger remains truth. Seller pending excludes buyer fees and,
   // on GIG direct-pay, carrier money (Richard pays GIG himself).
+  // 2027-01-02: callers pass the order row only (no ledger), so
+  // pending cannot normally subtract advance/partial/refund. If a
+  // caller does supply those amounts (fields or ledgerRows),
+  // subtract them; otherwise pending is the full entitlement.
+  const ledgerRows = Array.isArray(order.ledgerRows) ? order.ledgerRows : [];
+  const alreadyOut = ledgerRows.reduce((sum, r) => {
+    const amt = Number(r?.amount || 0);
+    if (r?.bucket === "available" && ["shipping_advance", "partial_release"].includes(r?.kind)) return sum + Math.max(0, amt);
+    if (r?.kind === "refund" && r?.bucket === "held" && amt < 0) return sum - amt;
+    return sum;
+  }, 0)
+    + Math.max(0, Number(order.shipping_advance_amount || 0))
+    + Math.max(0, Number(order.partial_release_amount || 0))
+    + Math.max(0, Number(order.refund_amount || 0));
   const money = cash ? null : {
     buyerPaid: Number(order.total || 0),
     serviceFee: Number(order.service_fee || 0) + Number(order.secure_fee || 0),
     shipping: Number(order.shipping_fee || 0),
     handling: Number(order.handling_fee || 0),
     sellerPending: ["held","shipped","delivered"].includes(order.status)
-      ? Math.max(0, Number(order.item_price || 0) + (order.gig_direct_pay ? 0 : Math.max(0, Number(order.shipping_fee || 0) - Number(order.handling_fee || 0)))) : 0,
+      ? Math.max(0, Number(order.item_price || 0) + (order.gig_direct_pay ? 0 : Math.max(0, Number(order.shipping_fee || 0) - Number(order.handling_fee || 0))) - alreadyOut) : 0,
     currency: order.currency || "NGN",
     state: ended ? "ended" : order.status === "released" ? "released"
-      : ["held","shipped","delivered"].includes(order.status) ? "held" : "not_paid",
+      : ["held","shipped","delivered"].includes(order.status) ? "held"
+      : order.status === "paid" ? "awaiting_confirmation" : "not_paid",
   };
   return {
     money,
@@ -78,12 +97,12 @@ export function moneyJourney(order, role = "buyer", disputeOutcome = null) {
     current, ended, paused,
     pauseNote: manualFinish && !ended && order.status !== "released"
       ? "The team finishes this dispute outcome by hand — held money does not auto-release."
-      : order.frozen
+      : paused && order.frozen
       ? "Paused: a dispute is open, so the money stays frozen. Richard and the team review it — summary only here, nothing is settled automatically."
-      : order.return_status === "opened"
+      : paused && order.return_status === "opened"
         ? "Paused: a return is open, so release waits until the PulseMarket team resolves it."
         : null,
-    action: paused && order.status !== "released" ? "Wait for the PulseMarket team. Do not confirm or release anything." : manualFinish && !ended && order.status !== "released" ? "Wait for the PulseMarket team to finish this by hand." : who,
+    action: paused ? "Wait for the PulseMarket team. Do not confirm or release anything." : manualFinish && !ended && order.status !== "released" ? "Wait for the PulseMarket team to finish this by hand." : who,
     autoReleaseNote: !cash && order.status === "delivered" && !paused && !manualFinish
       ? "48-hour auto-release: if the buyer does not report a problem, held money releases to the seller 48 hours after delivery."
       : null,

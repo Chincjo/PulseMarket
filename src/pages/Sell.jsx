@@ -16,7 +16,7 @@
 // bypassing this form.
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
+import { CATEGORIES, CONDITIONS, GENERIC_MEETUP_SPOTS, NIGERIAN_STATES, SAFE_MEETUP_SPOTS, currencySymbol, universityState } from "../lib/data";
 import { feeBreakdown, formatMoney, serviceFeeLabel, suggestPrice } from "../lib/fees";
 import { createListingRow, LISTING_PHOTOS_BUCKET, maxPriceFor, sellerLabelFor, uploadListingPhotos } from "../lib/listings";
 import { assertSellerClearOfDebt } from "../lib/shipping";
@@ -601,13 +601,20 @@ export default function Sell({ verification }) {
               <p className="mt-1 text-neutral-500">Your country is locked from your verification — it cannot be changed here.</p>
               <label className="mt-3 block text-sm font-semibold">
                 State / region
-                <input
-                  value={region}
-                  onChange={(e) => setRegion(e.target.value)}
-                  maxLength={120}
-                  placeholder="Your state or region"
-                  className={`${inputCls} mt-1`}
-                />
+                {country === "Nigeria" ? (
+                  <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${inputCls} mt-1`}>
+                    <option value="">Choose your state</option>
+                    {NIGERIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value)}
+                    maxLength={120}
+                    placeholder="Your state or region"
+                    className={`${inputCls} mt-1`}
+                  />
+                )}
               </label>
               <p className="mt-1 text-neutral-500">Where in {country} is the item? Buyers nearby see it first.</p>
             </>

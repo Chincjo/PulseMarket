@@ -95,6 +95,24 @@ export default function Dashboard() {
   const mounted = useRef(true);
   const reloadGenRef = useRef(0); // night 2026-12-28
   const userIdRef = useRef(user?.id); userIdRef.current = user?.id; // live uid for load-more stale guard
+  // 2027-01-02: account switch must clear the previous account's
+  // listings/orders/plan at once — a failed reload keeps what is on
+  // screen, so without this the old account's data stayed visible.
+  const [dashUid, setDashUid] = useState(user?.id || null);
+  if (dashUid !== (user?.id || null)) {
+    setDashUid(user?.id || null);
+    setListings([]); setSaveCounts({}); setLoading(true);
+    setHasMoreListings(false); setLoadingMore(false);
+    setOrders([]); setHasMoreOrders(false); setLoadingMoreOrders(false);
+    setEditingId(null); setError(""); setLoadError(""); setBusyId(null);
+    setOrdersFailed(false); setMyPlan(null); setWelcomeBoost("");
+    setBoostReadFailed(false); setPendingBoostIds([]);
+    setOrderFilter("all"); setPlanNotice("");
+  }
+  useEffect(() => { // ref half of the account-switch reset above
+    busyRef.current = null;
+    reloadGenRef.current++; // late reloads from the old account land nowhere
+  }, [user?.id]);
 
   async function reload() {
     // A signed-out visitor used to stare at "Loading your orders…"
@@ -111,7 +129,7 @@ export default function Dashboard() {
     // for ever with no retry. The timer frees loading and shows the
     // loadError banner; a late fetch still heals the page.
     const loadTimer = setTimeout(() => {
-      if (mounted.current) {
+      if (mounted.current && gen === reloadGenRef.current) {
         setLoadError("Could not load your listings and orders. Check your connection and try again.");
         setLoading(false);
       }
@@ -170,10 +188,10 @@ export default function Dashboard() {
         setOrdersFailed(ordersRes.failed === true);
       }
     } catch (err) {
-      if (mounted.current) setLoadError(err?.message || "Could not load your listings. Try again.");
+      if (mounted.current && gen === reloadGenRef.current) setLoadError(err?.message || "Could not load your listings. Try again.");
     } finally {
       clearTimeout(loadTimer);
-      if (mounted.current) setLoading(false);
+      if (mounted.current && gen === reloadGenRef.current) setLoading(false);
     }
   }
 
@@ -206,7 +224,7 @@ export default function Dashboard() {
     } catch (err) {
       if (mounted.current && !stale()) setError(err?.message || "Could not load more orders. Try again.");
     } finally {
-      if (mounted.current) setLoadingMoreOrders(false);
+      if (mounted.current && !stale()) setLoadingMoreOrders(false);
     }
   }
 
@@ -241,7 +259,7 @@ export default function Dashboard() {
     } catch (err) {
       if (mounted.current && !stale()) setError(err?.message || "Could not load more listings. Try again.");
     } finally {
-      if (mounted.current) setLoadingMore(false);
+      if (mounted.current && !stale()) setLoadingMore(false);
     }
   }
 

@@ -1510,14 +1510,16 @@ export function currencyForCountry(code) {
 }
 
 export function currencySymbol(currency) {
-  const row = COUNTRIES.find((c) => c.currency === currency);
-  return row?.symbol || (currency === "NGN" ? "₦" : currency + " ");
+  const code = String(currency || "NGN").trim().toUpperCase() || "NGN";
+  const row = COUNTRIES.find((c) => c.currency === code);
+  return row?.symbol || (code === "NGN" ? "₦" : code + " ");
 }
 
 // NGN per 1 unit of a currency (static reference rate, estimate).
 // Unknown currencies fall back to the USD rate — never null, never 0.
 export function ngnRateFor(currency) {
-  const row = COUNTRIES.find((c) => c.currency === currency);
+  const code = String(currency || "").trim().toUpperCase();
+  const row = COUNTRIES.find((c) => c.currency === code);
   return row?.ngnRate || 1450;
 }
 

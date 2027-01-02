@@ -138,12 +138,25 @@ export async function fetchMyPlans(userId) {
   return { rows: data || [], notOn: false };
 }
 
+// 2027-01-02: client-side idempotency — one in-flight request at
+// a time. A caller that timed out and retries joins the same RPC
+// instead of sending a second plan request.
+let planRequestInFlight = null; // { months, promise }
 export async function requestPlan(months) {
   if (!supabase) throw new Error("Supabase is not configured.");
   if (!PLANS.some((p) => p.months === months)) throw new Error("Choose a plan.");
-  const { error } = await supabase.rpc("request_seller_plan", { p_months: months });
-  if (error) throw new Error(notOn(error) ? NOT_ON : error.message || "Could not request that plan.");
-  return true;
+  if (planRequestInFlight) {
+    if (planRequestInFlight.months === months) return planRequestInFlight.promise;
+    throw new Error("A plan request is already being sent — wait for it to finish before choosing again.");
+  }
+  const promise = (async () => {
+    const { error } = await supabase.rpc("request_seller_plan", { p_months: months });
+    if (error) throw new Error(notOn(error) ? NOT_ON : error.message || "Could not request that plan.");
+    return true;
+  })();
+  planRequestInFlight = { months, promise };
+  try { return await promise; }
+  finally { if (planRequestInFlight?.promise === promise) planRequestInFlight = null; }
 }
 
 // Free renew: +30 days, only when expired or within 7 days of

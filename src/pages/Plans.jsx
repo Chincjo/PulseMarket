@@ -25,6 +25,10 @@ export default function Plans() {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
+  // 2027-01-02: a timed-out request may still land after the
+  // auto-reload — Choose stays blocked until a later reload the
+  // seller taps for succeeds and shows the true state.
+  const [requestUncertain, setRequestUncertain] = useState(false);
   const [notice, setNotice] = useState("");
   const busyRef = useRef(false);
   // 2027-01-01: plans belong to verified sellers — an unverified
@@ -34,15 +38,16 @@ export default function Plans() {
   useEffect(() => {
     if (!user) return;
     let alive = true;
-    fetchVerificationRowChecked(user.id)
+    Promise.race([fetchVerificationRowChecked(user.id),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000))])
       .then(({ row, failed }) => { if (alive) setVerif({ uid: user.id, status: failed ? "failed" : row?.status || "none" }); })
       .catch(() => { if (alive) setVerif({ uid: user.id, status: "failed" }); });
     return () => { alive = false; };
   }, [user]);
   const notVerified = Boolean(user) && verifStatus !== null && verifStatus !== "approved";
 
-  async function reload() {
-    if (!user) { setLoading(false); return; }
+  async function reload(clearUncertain = false) {
+    if (!user) { setLoading(false); return false; }
     try {
       const res = await Promise.race([fetchMyPlans(user.id),
         new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000))]); // 2026-12-23 load ceiling
@@ -51,11 +56,15 @@ export default function Plans() {
       // 2026-12-15: a failed load must keep Choose disabled (a
       // pending/active plan may exist server-side), and a good
       // reload clears the old error.
-      if (res.error && !res.notOn) { setLoadFailed(true); setError("Could not load your plan — check your connection and refresh before choosing again."); }
-      else { setLoadFailed(false); setError(""); }
+      if (res.error && !res.notOn) { setLoadFailed(true); setError("Could not load your plan — check your connection and refresh before choosing again."); return false; }
+      setLoadFailed(false);
+      if (clearUncertain) { setRequestUncertain(false); setError(""); }
+      else if (!requestUncertain) setError("");
+      return true;
     } catch {
       setLoadFailed(true);
       setError("Could not load your plan — check your connection and refresh before choosing again.");
+      return false;
     } finally { setLoading(false); }
   }
   useEffect(() => { reload(); /* eslint-disable-next-line */ }, [user]);
@@ -67,7 +76,7 @@ export default function Plans() {
 
   async function choose(plan) {
     if (!user) { setError("Sign in first — plans belong to your seller account."); return; }
-    if (busyRef.current || loadFailed || pending || stacked || notVerified || verifStatus === null) return; // 2026-12-30; 2027-01-01 stacked/unverified too
+    if (busyRef.current || loadFailed || requestUncertain || pending || stacked || notVerified || verifStatus === null) return; // 2026-12-30; 2027-01-01 stacked/unverified too
     // No-auto-renew terms stated before every purchase (2026-12-16).
     if (!window.confirm(
       `${plan.label} plan — ${formatMoney(plan.amount, "NGN")}, paid once by hand. ` +
@@ -90,9 +99,12 @@ export default function Plans() {
     } catch (err) {
       // On timeout the request may still have landed — reload so
       // the pending row shows and Choose stays blocked (2026-12-30).
-      if (/timed out/i.test(err?.message || "")) await reload();
+      // 2027-01-02: that auto-reload does NOT unblock Choose (the
+      // request can land after it) — only a later successful
+      // refresh the seller taps for does.
+      if (/timed out/i.test(err?.message || "")) { setRequestUncertain(true); await reload(); }
       setError(/timed out/i.test(err?.message || "")
-        ? "That timed out — your plan request may still have gone through. Refresh this page and check above before requesting again, so you do not request or pay twice."
+        ? "That timed out — your plan request may still have gone through. Tap Refresh my plan below and check above before requesting again, so you do not request or pay twice."
         : err?.message || "Could not request that plan. Try again.");
     } finally {
       busyRef.current = false;
@@ -114,6 +126,9 @@ export default function Plans() {
 
       {notice ? <p className="rounded-xl bg-brown-soft p-3 text-sm text-brown-dark">{notice}</p> : null}
       {error ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</p> : null}
+      {(requestUncertain || loadFailed) && user ? (
+        <GhostButton disabled={busy !== null} onClick={() => reload(true)}>Refresh my plan</GhostButton>
+      ) : null}
       {notOn ? (
         <p className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
           Plans are not switched on yet — the team is setting them up. Prices below are final.
@@ -183,7 +198,7 @@ export default function Plans() {
                 (1/month, ₦500 value each) · team posting help
               </p>
             </div>
-            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={!user || busy !== null || !!pending || !!stacked || notVerified || verifStatus === null || loadFailed || notOn || (loading && !!user)}>
+            <PrimaryButton onClick={() => choose(plan)} busy={busy === plan.months} busyLabel="Requesting…" disabled={!user || busy !== null || !!pending || !!stacked || notVerified || verifStatus === null || loadFailed || requestUncertain || notOn || (loading && !!user)}>
               Choose
             </PrimaryButton>
           </div>

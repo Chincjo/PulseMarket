@@ -66,13 +66,15 @@ export default function Profile({ user, verification }) {
   const [sellerIdNote, setSellerIdNote] = useState("");
   const [sellerIdBusy, setSellerIdBusy] = useState(false);
   const sellerIdRef = useRef(false); // 2026-12-30 sync guard, state lags a tick
+  const sellerIdDirtyRef = useRef(false); // 2027-01-02: late fetch must not overwrite typing
   useEffect(() => {
     if (!user?.id) return;
     let alive = true;
     fetchSellerHandle(user.id).then(async (h) => {
       if (!alive) return;
-      if (h) { setSellerId(h); setSavedSellerId(h); return; }
+      if (h) { if (!sellerIdDirtyRef.current) setSellerId(h); setSavedSellerId(h); return; }
       const pending = await fetchSellerHandleRequest(user.id).catch(() => null);
+      if (!alive || sellerIdDirtyRef.current) return;
       const chosen = pending || user.user_metadata?.seller_handle;
       if (chosen) {
         setSellerId(normalizeSellerHandle(chosen));
@@ -192,7 +194,7 @@ export default function Profile({ user, verification }) {
           <div className="flex items-center rounded-[14px] border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-[#0F172A]">
             <span className="font-bold text-neutral-500">@</span>
             <input value={sellerId} maxLength={24} autoCapitalize="none" autoCorrect="off"
-              onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+              onChange={(e) => { sellerIdDirtyRef.current = true; setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
               placeholder="richardshop" aria-label="Seller ID"
               className="min-h-12 w-full bg-transparent px-1 text-base outline-none" />
           </div>

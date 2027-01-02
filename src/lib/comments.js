@@ -56,7 +56,7 @@ export async function postListingComment({ listingId, userId, kind, body }) {
   if (!supabase) throw new Error("Comments are being switched on — please check back shortly.");
   const { data, error } = await timed(supabase
     .from("listing_comments")
-    .insert({ listing_id: listingId, user_id: userId, kind, body: body.trim() })
+    .insert({ listing_id: listingId, user_id: userId, kind, body: String(body).trim() })
     .select("id, listing_id, user_id, kind, body, status, created_at")
     .single()).catch(() => ({ data: null, error: true }));
   if (error) throw new Error(error?.code === "PGRST205" || error?.code === "42P01"

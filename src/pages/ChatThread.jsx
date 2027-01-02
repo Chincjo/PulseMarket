@@ -111,7 +111,10 @@ export default function ChatThread({ verification }) {
   // two participants for this conversation's listing. Plain messages
   // stay open for that order (the note below says so, and the
   // message box stays enabled); offers and meetups stay paused.
-  const [hasOpenOrder, setHasOpenOrder] = useState(false);
+  // 2027-01-02: null = not checked yet / could not tell (the lib
+  // returns null on a failed read) — offers stay paused then too,
+  // instead of unknown reading as "no open order".
+  const [hasOpenOrder, setHasOpenOrder] = useState(null);
   // Milestone 40 (D-M3): the live listing's delivery details, read
   // only while a price was agreed — the banner below compares them
   // with the agreed snapshot and says when the seller changed them
@@ -523,6 +526,17 @@ export default function ChatThread({ verification }) {
     }
     if (otherNoLongerVerified) {
       setError("New offers and meetups are paused for this chat — the other person is no longer verified.");
+      return;
+    }
+    // 2027-01-02: re-check open-order state here too — the submit
+    // button is disabled while an order is open or the check is
+    // unknown, but the handler must not rely on the button alone.
+    if (hasOpenOrder === true) {
+      setError("An order is already open for this item — offers pause until it finishes.");
+      return;
+    }
+    if (hasOpenOrder !== false) {
+      setError("Could not check whether an order is already open for this item — check your connection and try again in a moment.");
       return;
     }
     // No in-flight guard before: a double-tap sent the same offer
@@ -1099,8 +1113,12 @@ export default function ChatThread({ verification }) {
               // letting the tap fail, and say so below.
               const offerAgeMs = m.created_at ? nowMs - new Date(m.created_at).getTime() : 0;
               const offerExpired = Number.isFinite(offerAgeMs) && offerAgeMs > OFFER_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-              const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired && !hasOpenOrder;
-              const canDeclineExpired = !mine && m.offer_status === "pending" && offerExpired && !isBlocked; // 2026-12-30 clear stale offers
+              const canRespond = !mine && m.offer_status === "pending" && !otherNoLongerVerified && !isBlocked && !offerExpired && hasOpenOrder === false;
+              // 2027-01-02: Decline is always available on a pending
+              // offer (expired, blocked, unverified, open/unknown
+              // order) — only Accept is gated. Withdraw (mine,
+              // below) was already always shown.
+              const canDecline = !mine && m.offer_status === "pending";
               return (
                 <div key={m.id} className="space-y-3">
                   {daySep}
@@ -1152,10 +1170,10 @@ export default function ChatThread({ verification }) {
                       </GhostButton>
                     </div>
                   ) : null}
-                  {canDeclineExpired ? (
+                  {canDecline && !canRespond ? (
                     <div className="mt-3">
                       <GhostButton disabled={respondingId === m.id} onClick={() => handleRespond(m.id, "declined")}>
-                        {respondingId === m.id ? "Saving…" : "Decline expired offer"}
+                        {respondingId === m.id ? "Saving…" : offerExpired ? "Decline expired offer" : "Decline"}
                       </GhostButton>
                     </div>
                   ) : null}
@@ -1244,7 +1262,7 @@ export default function ChatThread({ verification }) {
       <div className="flex gap-2.5">
         <button
           type="button"
-          disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+          disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder !== false}
           onClick={() => {
             setBargainMode(true);
             setShowOffer(true);
@@ -1313,7 +1331,7 @@ export default function ChatThread({ verification }) {
                 placeholder="e.g. 45000"
               />
             </label>
-            <PrimaryButton type="submit" busy={sending} busyLabel="Sending…" disabled={!verification || isBlocked || otherNoLongerVerified}>
+            <PrimaryButton type="submit" busy={sending} busyLabel="Sending…" disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder !== false}>
               {bargainMode ? "Send bargain price" : "Send offer"}
             </PrimaryButton>
             <GhostButton
@@ -1331,6 +1349,11 @@ export default function ChatThread({ verification }) {
                 through the app adds the 6% service fee on top; cash face-to-face has no fee.
               </p>
             ) : null}
+            {hasOpenOrder === true ? (
+              <p className="w-full text-sm text-neutral-500">An order is already open for this item — offers pause until it finishes.</p>
+            ) : hasOpenOrder !== false ? (
+              <p className="w-full text-sm text-neutral-500">Checking whether an order is already open for this item — offers unlock once that check finishes.</p>
+            ) : null}
           </form>
         ) : (
           <>
@@ -1340,7 +1363,7 @@ export default function ChatThread({ verification }) {
                 setBargainMode(false);
                 setShowOffer(true);
               }}
-              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder !== false}
             >
               Make an offer
             </GhostButton>
@@ -1349,7 +1372,7 @@ export default function ChatThread({ verification }) {
                 setBargainMode(true);
                 setShowOffer(true);
               }}
-              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder}
+              disabled={!verification || isBlocked || otherNoLongerVerified || hasOpenOrder !== false}
             >
               Bargain completed
             </GhostButton>
@@ -1360,9 +1383,13 @@ export default function ChatThread({ verification }) {
               and a refused error. Pause them with a plain note
               instead. Pickup planning stays live: it is how the
               open order's meetup gets planned. */}
-          {hasOpenOrder ? (
+          {hasOpenOrder === true ? (
             <p className="mt-2 text-sm text-neutral-500">
               An order is already open for this item — offers pause until it finishes.
+            </p>
+          ) : hasOpenOrder !== false ? (
+            <p className="mt-2 text-sm text-neutral-500">
+              Checking whether an order is already open for this item — offers unlock once that check finishes.
             </p>
           ) : null}
           </>

@@ -50,12 +50,18 @@ export default function Invite() {
         // Morning deep check 2026-12-01 (m41): the count read fails
         // on its own — the code above still shows when it does.
         try {
-          const joined = await fetchReferralCount(inviteCode);
+          // 2027-01-02: the count read had no ceiling — a hung read
+          // spun "Loading how many people joined…" for ever (the
+          // page timer only set the code error, already hidden).
+          const joined = await Promise.race([
+            fetchReferralCount(inviteCode),
+            new Promise((resolve) => setTimeout(() => resolve(null), 15000)),
+          ]);
           if (!alive) return;
           // 2026-12-31: fetchReferralCount returns null on error
           // (never throws) — null used to spin "Loading…" forever.
           if (joined === null) setCountFailed(true);
-          else setCount(joined);
+          else { setCount(joined); setCountFailed(false); }
         } catch {
           if (!alive) return;
           setCountFailed(true);
@@ -77,6 +83,7 @@ export default function Invite() {
       // showing a load error to a signed-out visit.
       if (alive && user) {
         setError((prev) => prev || "Could not load your invite code. Check your connection and try again.");
+        setCountFailed(true); // 2027-01-02: count still unknown at the ceiling
         setLoading(false);
       }
     }, 15000);

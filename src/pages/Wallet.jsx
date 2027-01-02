@@ -317,6 +317,7 @@ export default function Wallet() {
           )}
           <form className="mt-4 flex flex-wrap gap-2" onSubmit={async (e) => {
             e.preventDefault(); if (withdrawBusy || withdrawBusyRef.current) return;
+            if (!/^\d+$/.test(withdrawAmount.trim())) { setWithdrawMsg("Enter a whole naira amount — no decimals or commas."); return; }
             const amount = Number(withdrawAmount);
             if (!availCurrencies.includes("NGN")) { setWithdrawMsg("Only NGN can be withdrawn into a Nigerian bank account for now — contact the team about your other-currency balance."); return; }
             if (!Number.isInteger(amount) || amount <= 0) { setWithdrawMsg("Enter a whole amount above zero."); return; }
@@ -332,7 +333,7 @@ export default function Wallet() {
             finally { withdrawBusyRef.current = false; setWithdrawBusy(false); }
           }}>
             <input aria-label="Withdrawal amount" inputMode="numeric" value={withdrawAmount}
-              onChange={(e) => setWithdrawAmount(e.target.value.replace(/\D/g, ""))}
+              onChange={(e) => setWithdrawAmount(e.target.value)}
               placeholder="Amount" className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900" />
             <select aria-label="Withdrawal currency" value={effectiveWithdrawCurrency} onChange={() => {}}
               className="min-h-11 rounded-full border border-neutral-300 px-4 dark:border-neutral-700 dark:bg-neutral-900">

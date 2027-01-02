@@ -209,7 +209,7 @@ export function PayoutBankCard() {
   useEffect(() => { load(); }, [load]);
   async function save(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || loadFailed) return; // 2027-01-02: never re-save over an unread bank
     if (!bank.trim() || !/^\d{10}$/.test(number) || name.trim().length < 3) {
       setMsg("Enter bank name, 10-digit account number, and the exact account name.");
       return;
@@ -244,7 +244,8 @@ export function PayoutBankCard() {
           inputMode="numeric" maxLength={10} placeholder="10-digit account number" className={inputCls} />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Exact account name" className={inputCls} />
         {msg ? <p className="text-sm font-semibold text-brown-dark dark:text-[#FFB59F]">{msg}</p> : null}
-        <PrimaryButton type="submit" disabled={busy}>{busy ? "Saving…" : "Save for team check"}</PrimaryButton>
+        {loadFailed ? <GhostButton type="button" onClick={load}>Try loading again</GhostButton> : null}
+        <PrimaryButton type="submit" disabled={busy || loadFailed}>{busy ? "Saving…" : loadFailed ? "Load your bank first" : "Save for team check"}</PrimaryButton>
       </form>
     </section>
   );

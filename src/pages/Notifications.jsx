@@ -109,9 +109,11 @@ export default function Notifications() {
   // clears the timer when it settles; a late fetch still heals
   // the page (load() clears the error once the lists land).
   const loadTimerRef = useRef(null);
-  function armLoadTimer() {
+  const loadGenRef = useRef(0); // 2027-01-02: late loads must not land on a switched account
+  function armLoadTimer(gen = loadGenRef.current) {
     if (loadTimerRef.current) clearTimeout(loadTimerRef.current);
     loadTimerRef.current = setTimeout(() => {
+      if (gen !== loadGenRef.current) return;
       setError("Could not load notifications. Try again.");
       setLoading(false);
     }, 15000);
@@ -122,6 +124,20 @@ export default function Notifications() {
   // for mark-all-read — the `busy` state only disables the button
   // after a re-render, so two taps in the same tick both fired.
   const markAllRef = useRef(false);
+  // 2027-01-02: clear the previous account's notices/orders/listings
+  // the moment the signed-in account changes.
+  const [notesUid, setNotesUid] = useState(user?.id || null);
+  if (notesUid !== (user?.id || null)) {
+    setNotesUid(user?.id || null);
+    setItems([]); setItemsHasMore(false); setLoadingMore(false);
+    setOrders([]); setListings([]); setLoading(true);
+    setBusy(false); setError("");
+  }
+  useEffect(() => { // ref half of the account-switch reset above
+    markAllRef.current = false;
+    loadGenRef.current++;
+    if (loadTimerRef.current) { clearTimeout(loadTimerRef.current); loadTimerRef.current = null; }
+  }, [user?.id]);
 
   // Night deep check 2026-12-07: the open-return cards below used
   // to hide when this device's copy of the settings had disputes
@@ -134,6 +150,8 @@ export default function Notifications() {
       setLoading(false);
       return;
     }
+    const gen = ++loadGenRef.current;
+    const stale = () => gen !== loadGenRef.current;
     try {
       // Clear a stale error from an earlier failed load, or the
       // banner stays up forever even after a later load succeeds.
@@ -154,6 +172,7 @@ export default function Notifications() {
         fetchAttentionOrdersChecked(user.id),
         fetchMyListingsChecked(user.id),
       ]);
+      if (stale()) return;
       let anyFailed = false;
       if (notesRes.failed) {
         anyFailed = true;
@@ -179,13 +198,15 @@ export default function Notifications() {
         setError("");
       }
     } catch (err) {
-      setError(err?.message || "Could not load notifications. Try again.");
+      if (!stale()) setError(err?.message || "Could not load notifications. Try again.");
     } finally {
-      if (loadTimerRef.current) {
-        clearTimeout(loadTimerRef.current);
-        loadTimerRef.current = null;
+      if (!stale()) {
+        if (loadTimerRef.current) {
+          clearTimeout(loadTimerRef.current);
+          loadTimerRef.current = null;
+        }
+        setLoading(false);
       }
-      setLoading(false);
     }
     // Night deep check 2026-12-04: setError is listed so the
     // manual memoization stays preservable (the compiler infers
@@ -194,7 +215,7 @@ export default function Notifications() {
   }, [user, setError]);
 
   useEffect(() => {
-    armLoadTimer();
+    armLoadTimer(loadGenRef.current + 1); // the gen load() takes next
     load();
     return () => {
       if (loadTimerRef.current) {
@@ -247,22 +268,24 @@ export default function Notifications() {
     // see markAllRef above.
     if (markAllRef.current) return;
     markAllRef.current = true;
+    const gen = loadGenRef.current;
     setBusy(true);
     try {
       const ok = await withTimeout(markAllRead(user.id));
+      if (gen !== loadGenRef.current) return;
       if (ok) setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
       else setError("Could not mark all as read. Try again.");
     } catch (err) {
-      setError(err?.message || "Could not mark all as read. Try again.");
+      if (gen === loadGenRef.current) setError(err?.message || "Could not mark all as read. Try again.");
     } finally {
-      markAllRef.current = false;
-      setBusy(false);
+      if (gen === loadGenRef.current) { markAllRef.current = false; setBusy(false); }
     }
   }
 
   // Next page of stored notifications, from the last row's created_at.
   async function loadMoreItems() {
     if (!user || loadingMore || !itemsHasMore || items.length === 0) return;
+    const gen = loadGenRef.current;
     setLoadingMore(true);
     try {
       // Night deep check 2026-12-01: the checked fetch tells a
@@ -273,6 +296,7 @@ export default function Notifications() {
       const { rows, failed } = await withTimeout(fetchNotificationsChecked(user.id, {
         before: { created_at: items[items.length - 1].created_at, id: items[items.length - 1].id },
       }));
+      if (gen !== loadGenRef.current) return;
       if (failed) {
         setError("Could not load older notifications. Try again.");
         return;
@@ -286,9 +310,9 @@ export default function Notifications() {
       });
       setItemsHasMore(rows.hasMore === true);
     } catch {
-      setError("Could not load older notifications. Try again.");
+      if (gen === loadGenRef.current) setError("Could not load older notifications. Try again.");
     } finally {
-      setLoadingMore(false);
+      if (gen === loadGenRef.current) setLoadingMore(false);
     }
   }
 
@@ -360,7 +384,7 @@ export default function Notifications() {
       {error && (
         <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}{" "}
-          <button type="button" className="font-semibold underline" onClick={() => { setLoading(true); armLoadTimer(); load(); }}>
+          <button type="button" className="font-semibold underline" onClick={() => { setLoading(true); armLoadTimer(loadGenRef.current + 1); load(); }}>
             Try again
           </button>
         </p>
@@ -551,7 +575,7 @@ export default function Notifications() {
                     team flag would be needed to label those exactly. */}
                     {item.sender_id === user?.id
                       ? "From you"
-                      : item.kind === "system"
+                      : item.kind === "system" && !item.sender_id
                         ? "From PulseMarket"
                         : !item.sender_id
                           ? "Sender not shown"

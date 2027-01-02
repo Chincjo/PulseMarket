@@ -27,17 +27,30 @@ export default function Home({ user, verification }) {
   const [retryTick, setRetryTick] = useState(0);
   // Fix 9: feed tabs + saved (watchlist) ids for the bookmark button.
   const [tab, setTab] = useState("foryou");
-  const [savedIds, setSavedIds] = useState(() => new Set());
-  const saveDirtyRef = useRef(new Map()); // 2026-12-30 toggles before first fetch lands
+  // 2027-01-02: saved ids are keyed to the account that loaded
+  // them — a switch on a shared phone must not show (or toggle
+  // against) the previous account's watchlist.
+  const [savedBox, setSavedBox] = useState(() => ({ uid: null, ids: new Set() }));
+  const savedIds = savedBox.uid === (user?.id || null) ? savedBox.ids : new Set();
+  const setSavedIds = (fn) => setSavedBox((prev) => {
+    const base = prev.uid === (user?.id || null) ? prev.ids : new Set();
+    return { uid: user?.id || null, ids: typeof fn === "function" ? fn(base) : fn };
+  });
+  const saveDirtyRef = useRef(new Map()); // 2026-12-30 toggles before first fetch lands; keyed uid:id
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    fetchWatchlistIds(user.id).then((ids) => {
+    const uid = user.id;
+    fetchWatchlistIds(uid).then((ids) => {
       if (cancelled) return;
-      setSavedIds((prev) => {
+      setSavedBox(() => {
         const s = new Set(ids);
-        for (const [id, val] of saveDirtyRef.current) { if (val) s.add(id); else s.delete(id); }
-        return s.size || prev.size ? s : prev;
+        for (const [key, val] of saveDirtyRef.current) {
+          if (!key.startsWith(`${uid}:`)) continue;
+          const id = key.slice(uid.length + 1);
+          if (val) s.add(id); else s.delete(id);
+        }
+        return { uid, ids: s };
       });
     });
     return () => { cancelled = true; };
@@ -45,15 +58,21 @@ export default function Home({ user, verification }) {
   const saveBusyRef = useRef(new Set());
   const toggleSave = async (listing) => {
     if (!user) { navigate("/signin"); return; }
-    if (saveBusyRef.current.has(listing.id)) return;
-    saveBusyRef.current.add(listing.id);
+    const uid = user.id;
+    const busyKey = `${uid}:${listing.id}`;
+    if (saveBusyRef.current.has(busyKey)) return;
+    saveBusyRef.current.add(busyKey);
     const next = !savedIds.has(listing.id);
-    saveDirtyRef.current.set(listing.id, next);
+    saveDirtyRef.current.set(busyKey, next);
     setSavedIds((prev) => { const s = new Set(prev); if (next) s.add(listing.id); else s.delete(listing.id); return s; });
     try {
-      const ok = await setWatchlisted(user.id, listing.id, next);
-      if (!ok) setSavedIds((prev) => { const s = new Set(prev); if (next) s.delete(listing.id); else s.add(listing.id); return s; });
-    } finally { saveBusyRef.current.delete(listing.id); }
+      const ok = await setWatchlisted(uid, listing.id, next);
+      if (!ok) setSavedBox((prev) => { // roll back only this account's box
+        if (prev.uid !== uid) return prev;
+        const s = new Set(prev.ids); if (next) s.delete(listing.id); else s.add(listing.id);
+        return { uid, ids: s };
+      });
+    } finally { saveBusyRef.current.delete(busyKey); }
   };
   // Milestone 42 (B2): the new-user grace picker. `graceRow`
   // starts undefined (not loaded yet); null means "loaded, no

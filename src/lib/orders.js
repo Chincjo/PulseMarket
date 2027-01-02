@@ -216,11 +216,11 @@ async function flipListingIfStillReserved(order, status) {
   return true;
 }
 
-// Latest resolved dispute outcome for an order, or null. Fail-soft:
-// a failed read returns null so callers keep their normal UI — the
-// DB still blocks any money move the outcome forbids.
-export async function fetchLatestDisputeOutcome(orderId) {
-  if (!supabase || !orderId) return null;
+// Latest resolved dispute outcome for an order, checked: a failed
+// read is reported as failed, never as "no dispute" — money paths
+// (releaseOrder) and the Release button fail closed on it.
+export async function fetchLatestDisputeOutcomeChecked(orderId) {
+  if (!supabase || !orderId) return { outcome: null, failed: true };
   // Morning 2026-12-31: null resolved_at sorts FIRST on DESC in
   // Postgres, so a legacy resolved row masked the real latest
   // outcome. Filter null outcomes and sort by coalesce like the DB.
@@ -231,8 +231,15 @@ export async function fetchLatestDisputeOutcome(orderId) {
     .order("resolved_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(1);
-  if (error) return null;
-  return data?.[0]?.resolution_outcome || null;
+  if (error) return { outcome: null, failed: true };
+  return { outcome: data?.[0]?.resolution_outcome || null, failed: false };
+}
+
+// Fail-soft wrapper for display-only callers (Tracking): a failed
+// read returns null so the page keeps its normal UI.
+export async function fetchLatestDisputeOutcome(orderId) {
+  const { outcome } = await fetchLatestDisputeOutcomeChecked(orderId);
+  return outcome;
 }
 
 // Morning deep check 2026-12-11 (M55 M2): the team confirms the
@@ -1747,6 +1754,25 @@ export async function releaseOrder(orderId, user) {
   if (order.return_status === "opened") {
     throw new Error("A return is open for this order — the PulseMarket team resolves it first.");
   }
+  // Manual-finish dispute outcomes: resolving unfreezes the order so
+  // the team can finish the money by hand, but that must not let the
+  // buyer release it first. Fail closed on the outcome read.
+  // refund_return money goes back to the buyer, so nobody releases
+  // it to the seller; release_part / other remainder is owner-only
+  // (the OrderDetail manual-finish path). Auto-release already
+  // skips all three before calling here.
+  {
+    const { outcome, failed } = await fetchLatestDisputeOutcomeChecked(orderId);
+    if (failed) {
+      throw new Error("Could not check the dispute outcome — check your connection and try again. The money has not moved.");
+    }
+    if (outcome === "refund_return") {
+      throw new Error("This dispute was resolved as refund and return — the held money must be refunded by the PulseMarket team, not released to the seller.");
+    }
+    if (["release_part", "other"].includes(outcome) && !(isOwner(user) && user?.id)) {
+      throw new Error("The PulseMarket team is finishing this money by hand after the dispute — only the team can release the remainder.");
+    }
+  }
   // Milestone 7 gate: a meet-in-person order releases only after the
   // handoff is complete — code scanned, both photos, both confirmations.
   if (order.delivery_method === "meetup" && !handoffComplete(order)) {
@@ -2804,7 +2830,7 @@ export async function fetchStuckMoneyOrders(user) {
         // dispute, so after resolve it is refused — never advise it.
         stuck.push({
           order: withoutPin(order, null),
-          problem: `Dispute resolved as ${latestOutcome.get(order.id) === "release_part" ? "release in part" : "other"} — the held money will not release on its own. Send the refund here, or ${order.status === "shipped" ? "the buyer confirms delivery to release the remainder" : "the buyer releases the remainder from the order page"}.`,
+          problem: `Dispute resolved as ${latestOutcome.get(order.id) === "release_part" ? "release in part" : "other"} — the held money will not release on its own. Send the refund here, or ${order.status === "shipped" ? "after delivery is confirmed, the team releases the remainder from the order page" : "the team releases the remainder from the order page (Release to seller)"}.`,
           action: "dispute-team-decides",
         });
       } else if (

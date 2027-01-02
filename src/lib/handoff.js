@@ -322,6 +322,25 @@ export async function scanSellerCode(orderId, code) {
   const { order, failed: orderReadFailed } = await readOrderChecked(orderId);
   if (orderReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!order) throw new Error("Order not found.");
+  // 2027-01-02: only the buyer scans, only on a meetup, and never
+  // when locked or already scanned — a re-scan burned attempts and
+  // a seller/third party reaching the RPC got a raw server refusal.
+  if (order.delivery_method !== "meetup") {
+    throw new Error("This handoff is only for meet-in-person orders.");
+  }
+  const { id: userId, failed: userReadFailed } = await currentUserIdChecked();
+  if (userReadFailed) {
+    throw new Error("Could not check who is signed in — check your connection and try again.");
+  }
+  if (!userId || userId !== order.buyer_id) {
+    throw new Error("Only the buyer can scan the seller code for this order.");
+  }
+  if (order.handoff_locked) {
+    throw new Error("Too many wrong codes — this handoff is locked. Contact support.");
+  }
+  if (order.handoff_scanned_at) {
+    throw new Error("This seller code was already scanned — the handoff is already started.");
+  }
   if (order.frozen) {
     throw new Error("This order has an open dispute — the PulseMarket team resolves it first.");
   }
@@ -338,7 +357,9 @@ export async function scanSellerCode(orderId, code) {
     p_code: typed,
   });
   if (error) throw new Error(error.message || "Could not check the seller code. Try again.");
-  if (data) return readOrder(orderId);
+  // 2027-01-02: strip the delivery PIN from the returned row, the
+  // same rule ensureSellerCode/confirmHandoff already apply.
+  if (data) return stripDeliveryPin(await readOrder(orderId));
   const { order: fresh, failed: freshReadFailed } = await readOrderChecked(orderId);
   if (freshReadFailed) throw new Error("Could not check this order — check your connection and try again.");
   if (!fresh) throw new Error("Order not found.");

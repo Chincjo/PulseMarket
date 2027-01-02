@@ -366,7 +366,11 @@ export function visibleTo(listing, buyerState, buyerCountry = null) {
     return listing.ships_to === "nationwide";
   }
   if (!buyerState) return true;
-  return listing.state === buyerState || listing.ships_to === "nationwide";
+  // Night check 2027-01-01: ordinary sellers typed free-text region
+  // ("Rivers State", "port harcourt") — exact match hid same-state
+  // listings. Normalise case + trailing "state" for comparison.
+  const normState = (v) => String(v || "").trim().toLowerCase().replace(/\s+state$/, "");
+  return normState(listing.state) === normState(buyerState) || listing.ships_to === "nationwide";
 }
 
 // Milestone 40 (D-M3) — agreed-terms snapshot. When an offer is
@@ -2019,6 +2023,10 @@ export async function updateListing(id, patch, opts = {}) {
     }
   }
   let query = supabase.from("listings").update(clean).eq("id", id);
+  // Night check 2027-01-01: only write if status is still what we
+  // checked — a reserve/sale landing between check and write must
+  // not be overwritten. Boost apply keeps its own guard below.
+  if (!opts.boostGuardIso && listing.status) query = query.eq("status", listing.status);
   if (opts.boostGuardIso) {
     // (2026-12-12 morning check) Conditional boost apply: only
     // while the listing is still active with no live boost, so
@@ -2467,7 +2475,12 @@ export async function confirmBoostPurchase(row) {
         "This listing already has a live boost — confirming this purchase would take the money without applying a new boost. Refund the buyer instead."
       );
     }
-    return true;
+    // Re-confirm is only success when THIS purchase applied (stamp
+    // checked above); a different purchase's live boost must not
+    // hide that this seller paid and got nothing.
+    throw new Error(
+      "This boost purchase is marked paid but was never applied (another boost is live). Refund the buyer instead — do not confirm it as done."
+    );
   }
   // (The listing-status check now sits after the expired-boost
   // trace below — night deep check 2026-12-03.)

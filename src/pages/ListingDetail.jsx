@@ -611,7 +611,7 @@ export default function ListingDetail() {
   // static rate the fee breakdown uses); the "Far state" range
   // converts both ends.
   const parcelWeight = validParcelWeightKg(listing.parcel_weight_kg);
-  const shippingEstimate = parcelWeight && parcelWeight <= 50
+  const shippingEstimate = parcelWeight && parcelWeight <= 50 && /gig/i.test(listing.courier || "")
     && listing.ships_to === "nationwide" && (listing.country || "Nigeria") === "Nigeria"
     ? (() => { const totals = [1, 2, 3, 4].map((z) => { const c = Math.max(1, Math.round(gigCarrierRateNgn(z, parcelWeight) / ngnRateFor(listingCurrency))); return c + Math.round(c * 0.05); });
         return `${formatMoney(Math.min(...totals), listingCurrency)}–${formatMoney(Math.max(...totals), listingCurrency)} depending on distance`; })()
@@ -752,7 +752,9 @@ export default function ListingDetail() {
                 ? <>This parcel is over 50kg — the team confirms shipping before any money is held.</>
                 : parcelWeight
                   ? <>Exact shipping is shown at checkout.</>
-                : <>The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced until they edit the listing and add it.</>}
+                : /gig/i.test(listing.courier || "")
+                  ? <>The seller has not added this item's parcel weight yet, so GIG shipping cannot be priced until they edit the listing and add it.</>
+                  : <>Exact shipping is shown at checkout.</>}
           </p>
         ) : null}
       </div>

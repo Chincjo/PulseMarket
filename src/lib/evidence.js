@@ -550,6 +550,12 @@ export async function uploadEvidence(orderId, { kind, mediaType, fileOrBlob, ses
       mediaType === "video" ? "Record a video first." : "Take a photo first."
     );
   }
+  // 2027-01-02: a video with no valid recording session must not
+  // be stored verified — the session is what proves real in-app
+  // recording time. Refuse before any upload, record it again.
+  if (mediaType === "video" && !/^[0-9a-f-]{36}$/i.test(String(sessionId || ""))) {
+    throw new Error("This video has no recording session, so it cannot earn a verified tick — record it again in the app.");
+  }
   const user = await currentUser();
   if (!user) throw new Error("Sign in first to upload evidence.");
   const { data: order, error: orderError } = await supabase

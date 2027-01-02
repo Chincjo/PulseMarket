@@ -859,7 +859,7 @@ export default function Checkout() {
         </>
       ) : null}
       <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold dark:border-neutral-800">
-        <dt>Total{zone?.teamConfirmed ? " to pay now" : ""}</dt><dd>{totalLabel}</dd>
+        <dt>Total{zone?.teamConfirmed ? " before shipping" : ""}</dt><dd>{totalLabel}</dd>
       </div>
       {showApproxTotal ? (
         <div className="flex justify-between text-xs text-neutral-500">
@@ -1009,7 +1009,7 @@ export default function Checkout() {
             ) : zone ? (
               <p className="text-sm text-neutral-500">
                 {zone.teamConfirmed
-                  ? "Shipping to be confirmed by the team. Reserve now, pay the item total, and top up the shipping amount the team confirms before the parcel is booked."
+                  ? "Shipping to be confirmed by the team. Reserve now, but do not transfer yet — wait for the team to set the shipping fee, then the order page will show the exact total to send."
                   : `Shipping ${formatMoney(shippingFee, listingCurrency)} for this ${zone.weightKg}kg total parcel (includes handling). If the parcel weighs more at drop-off, we will tell you the difference first.`}
               </p>
             ) : null}
@@ -1042,7 +1042,7 @@ export default function Checkout() {
       <section className="rounded-3xl border border-neutral-200 p-5 dark:border-neutral-800">
         {breakdown}
         {zone?.teamConfirmed && !zone.blocked ? (
-          <p className="mt-2 text-xs text-neutral-500">Shipping to be confirmed by the PulseMarket team — no shipping fee is included above yet. Transfer the total above now; the team confirms the shipping amount (includes handling) and you top up that amount before the money is held and the parcel is booked.</p>
+          <p className="mt-2 text-xs text-neutral-500">Shipping to be confirmed by the PulseMarket team — no shipping fee is included above yet. Do not transfer yet: wait for the team to set the shipping fee (includes handling), then the order page will show the exact total to send before the money is held and the parcel is booked.</p>
         ) : null}
       </section>
 

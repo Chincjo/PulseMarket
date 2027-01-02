@@ -237,9 +237,20 @@ export default function Verify({ onVerified, initialVerification }) {
   const [govId, setGovId] = useState(null);
   const [selfieFile, setSelfieFile] = useState(null);
   const [govIdFile, setGovIdFile] = useState(null);
-  const [referralCode, setReferralCode] = useState(savedForUser?.referredBy || (() => {
-    try { const c = localStorage.getItem("pm-invite-code") || ""; return /^PM-[A-Z0-9]{6}$/.test(c) ? c : ""; }
-    catch { return ""; }
+  const [referralCode, setReferralCode] = useState(() => savedForUser?.referredBy || (() => {
+    try {
+      const c = localStorage.getItem("pm-invite-code") || "";
+      const at = Number(localStorage.getItem("pm-invite-code-at") || 0);
+      // 2027-01-02: a code with no stamp (or older than 72h) is
+      // expired — App.jsx only swept stamped codes, so an unstamped
+      // leftover on a shared phone credited a stranger weeks later.
+      if (!at || Date.now() - at > 72 * 3600 * 1000) {
+        localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at");
+        localStorage.removeItem("pm-invite-code-at");
+        return "";
+      }
+      return /^PM-[A-Z0-9]{6}$/.test(c) ? c : "";
+    } catch { return ""; }
   })()); // 2026-12-30 prefill from invite link
   const [idFront, setIdFront] = useState(null);
   const [idBack, setIdBack] = useState(null);
@@ -252,6 +263,7 @@ export default function Verify({ onVerified, initialVerification }) {
   // accounts choose it here before verification can submit.
   const [sellerId, setSellerId] = useState(normalizeSellerHandle(user?.user_metadata?.seller_handle || user?.user_metadata?.signup_profile?.sellerHandle || ""));
   const [sellerIdLocked, setSellerIdLocked] = useState(false);
+  const sellerIdDirtyRef = useRef(false); // 2027-01-02: late fetch must not overwrite typing
   const [sellerIdNote, setSellerIdNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -305,7 +317,7 @@ export default function Verify({ onVerified, initialVerification }) {
       // Morning 2026-12-31: only an ACTIVE ID locks. A pending
       // reservation with a typo was locked through verification,
       // then the 7-day cooldown blocked fixing it for a week.
-      if (held) { setSellerId(held); setSellerIdLocked(Boolean(active)); setSellerIdNote(active ? `Your Seller ID is @${held}.` : `@${held} is reserved. It becomes active after verification approval. You can still change it before approval.`); }
+      if (held && !sellerIdDirtyRef.current) { setSellerId(held); setSellerIdLocked(Boolean(active)); setSellerIdNote(active ? `Your Seller ID is @${held}.` : `@${held} is reserved. It becomes active after verification approval. You can still change it before approval.`); }
     }).catch(() => {});
     if (sp?.fullName) {
       saveSignupProfile(sp)
@@ -574,10 +586,10 @@ export default function Verify({ onVerified, initialVerification }) {
       if (req.status === "taken" || req.status === "invalid") { setFormError(req.message); return false; }
       // Before SQL87, persist the compulsory choice on the account.
       if (req.status === "not-on" && supabase) {
-        const { error } = await supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } });
+        const { error } = await withTimeout(supabase.auth.updateUser({ data: { seller_handle: normalizeSellerHandle(sellerId) } })); // 2027-01-02: hung save spun submit for ever
         if (error) { setFormError("Could not save your Seller ID — check your connection and try again."); return false; }
       }
-      setSellerIdLocked(req.status !== "not-on");
+      setSellerIdLocked(req.status === "active"); // 2027-01-02: pending/not-on stay editable (typo fix before approval)
       // 2026-12-31: not-on means saved as a choice only, NOT reserved.
       setSellerIdNote(req.status === "not-on"
         ? `@${normalizeSellerHandle(sellerId)} is saved as your choice, not reserved yet. It becomes active after verification approval if it is still free.`
@@ -672,7 +684,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -766,7 +778,7 @@ export default function Verify({ onVerified, initialVerification }) {
               saveVerification(rec);
               setSaved(rec);
               onVerified?.(rec);
-              try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+              try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
               navigate("/");
               return;
             }
@@ -792,7 +804,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -832,14 +844,14 @@ export default function Verify({ onVerified, initialVerification }) {
         // Verification saved; only the invite code was refused.
         const clean = { ...rec, referredBy: null };
         saveVerification(clean); setSaved(clean); onVerified?.(clean);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
         setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);
       setSaved(rec);
       onVerified?.(rec);
-      try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+      try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
       navigate("/");
     } finally {
       inFlightRef.current = false;
@@ -951,7 +963,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -1086,7 +1098,7 @@ export default function Verify({ onVerified, initialVerification }) {
               saveVerification(rec);
               setSaved(rec);
               onVerified?.(rec);
-              try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+              try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
               navigate("/");
               return;
             }
@@ -1110,7 +1122,7 @@ export default function Verify({ onVerified, initialVerification }) {
         saveVerification(rec);
         setSaved(rec);
         onVerified?.(rec);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
         navigate("/");
         return;
       }
@@ -1156,14 +1168,14 @@ export default function Verify({ onVerified, initialVerification }) {
         // Verification saved; only the invite code was refused.
         const clean = { ...rec, referredBy: null };
         saveVerification(clean); setSaved(clean); onVerified?.(clean);
-        try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
+        try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30 used code must not ride to the next signer
         setCheckNote("Your verification saved, but that invite code was refused — it will not count. Everything else is fine.");
         return;
       }
       saveVerification(rec);
       setSaved(rec);
       onVerified?.(rec);
-      try { localStorage.removeItem("pm-invite-code"); } catch { /* ignore */ } // 2026-12-30
+      try { localStorage.removeItem("pm-invite-code"); localStorage.removeItem("pm-invite-code-at"); } catch { /* ignore */ } // 2026-12-30
       navigate("/");
     } finally {
       inFlightRef.current = false;
@@ -1800,7 +1812,7 @@ export default function Verify({ onVerified, initialVerification }) {
             <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-transparent">
               <span className="font-bold text-neutral-500">@</span>
               <input value={sellerId} disabled={sellerIdLocked} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
-                onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+                onChange={(e) => { sellerIdDirtyRef.current = true; setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
                 className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
             </span>
             <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>
@@ -1956,7 +1968,7 @@ export default function Verify({ onVerified, initialVerification }) {
           <span className="mt-1 flex items-center rounded-2xl border border-neutral-300 bg-white px-3 dark:border-neutral-700 dark:bg-transparent">
           <span className="font-bold text-neutral-500">@</span>
           <input value={sellerId} disabled={sellerIdLocked} maxLength={24} autoCapitalize="none" autoCorrect="off" placeholder="richardshop" aria-label="Seller ID"
-              onChange={(e) => { setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
+              onChange={(e) => { sellerIdDirtyRef.current = true; setSellerId(normalizeSellerHandle(e.target.value)); setSellerIdNote(""); }}
               className="min-h-12 w-full bg-transparent px-1 text-base outline-none disabled:opacity-60" />
           </span>
           <span className="mt-1 block text-xs font-semibold text-neutral-500">Your public shop ID, like @richardshop. Same ID in PulseHub. It becomes active after verification approval.</span>

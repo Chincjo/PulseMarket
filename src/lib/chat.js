@@ -921,6 +921,10 @@ export async function sendOffer(conversationId, amount, { bargain = false } = {}
   // open on the cap (NGN default) — the above-asking check below
   // and the database are the backstops, same as before.
   const convForPrice = await fetchConversation(conversationId);
+  if (!convForPrice?.listing_id) { // fail closed: no listing, no offer checks possible
+    lastGateError = "Could not check this item — check your connection and try again.";
+    return dbError(lastGateError, "send offer");
+  }
   let listingCurrency = "NGN";
   let asking = null;
   if (convForPrice?.listing_id) {

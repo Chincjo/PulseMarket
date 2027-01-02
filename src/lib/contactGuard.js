@@ -328,7 +328,7 @@ export function hasContactDetails(text) {
   if (/\b(scan|qr( code)?)\b[^.]{0,40}\b(chat|message|contact|whatsapp|number|phone)\b/i.test(honest)
       && /\b(photo|picture|image|qr|scan)\b/i.test(honest)) return true;
   if (/\bsearch\s+@?[\w.]{3,}\s+(online|everywhere|on google)\b/i.test(honest)) return true;
-  if (/\b@?[\w.]{3,}\s+everywhere\b/i.test(honest) && !/\b(available|delivery|ships?|selling|found)\s+everywhere\b/i.test(honest)) return true;
+  if (/\b(?!search\b|find\b|quality\b|best\b|cheap\b|deals\b)@?[\w.]{3,}\s+everywhere\b/i.test(honest) && !/\b(available|delivery|ships?|selling|found|search|find)\s+everywhere\b/i.test(honest)) return true; // 2027-01-02: "search everywhere for quality" is honest
   if (/\bmy name\s+(na|is)\s+@?[\w.]{3,}\s+(for|on)\s+(all|every)\s+apps?\b/i.test(honest)) return true;
   if (/\bgreen chat\s+@?(?!(themed|style|shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|app|tutorial|guide)\b)[a-z][\w.]{2,}/i.test(honest)) return true;
   if (/\bwa me\s+@?[\w.]{3,}/i.test(honest)) return true;
@@ -345,5 +345,26 @@ export function hasContactDetails(text) {
   if (/\bdisc\s+ord\s*[:@-]?\s*@?(?!(shirt|dress|bag|cap|hoodie|book|top|skirt|sneakers|themed|style|app|server|tutorial)\b)[\w.]{3,}/i.test(honest)) return true;
   if (/\b(second|2nd|next|last|other)\s+(photo|picture|image)\b[^.]{0,30}\b(digits|number|phone|contact|handle|whatsapp|details)\b/i.test(honest)) return true;
   if (/\b(photo|picture|image)\s+for\s+(my\s+)?(digits|number|phone|contact|handle)\b/i.test(honest)) return true;
+  // Night check 2027-01-01: spelled-out bank account (folded digits
+  // were only phone-tested), pidgin bank handle, send-to-my-account
+  // name, reversed photo pointer.
+  if (/\b(gtbank|gtb|opay|palmpay|moniepoint|kuda|access|uba|zenith|first ?bank|union|wema|fidelity|account)\b[^.]{0,25}\d[\d\s-]{8,}\d/i.test(digits)) return true;
+  if (/\b(opay|palmpay|moniepoint|kuda|gtb|gtbank)\s+(na|dey)\s+@?[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\bsend\s+(money\s+)?to\s+my\s+(opay|palmpay|moniepoint|kuda|gtb|gtbank|access|uba|zenith|bank)\s+account\s+[a-z][\w.]{2,}/i.test(honest)) return true;
+  if (/\b(digits|number|phone|contact|handle|details)\s+dey\s+(second|2nd|next|last|other|first)\s+(photo|picture|image)\b/i.test(honest)) return true;
+  // 2027-01-02 bypasses: transposed platform spellings + handle,
+  // "(watsap|whatsap|wahtsapp) me", "(email|mail|text|call|ping)
+  // me (at) handle", profile/page link pointers, tinyurl. Product
+  // words and honest adverbs still pass ("call me back",
+  // "text me later", "link in my profile picture frame" above).
+  // NOTE: DB mirror needed in SQL103 (parent handles).
+  if (/\b(wahtsapp|whatssapp|wazapp|telegrm|instgram|tiktk|snapcht|discrod)\s*[:@-]?\s*@?(?!(themed|style|worthy|dress|shirt|shoes|bag|cap|hoodie|book|top|skirt|gown|sneakers|app|server|tutorial|ring|light|phone|case|cover|filter|photo|picture|video|song|music|dance|trend|challenge|account|page|shop|seller|buyer|only|please|here|bird|logo|leggings|trouser|trousers|jacket)\b)[\w.]{3,}/i.test(honest)) return true;
+  if (/\b(watsap|whatsap|wahtsapp|whatssapp|wazapp)\s+me\b/i.test(honest)) return true;
+  if (/\b(email|mail|text|call|ping)\s+me\s+(at\s+)?@?(?!(back|later|soon|here|now|please|today|tomorrow|when|if|once|home|first|anytime|directly|outside|the|a|an|my|this|that|for|about|on|in)\b)[\w.+-]{3,}/i.test(honest)) return true;
+  if (/\b(link|links)\s+(in|on|at)\s+(my\s+|the\s+)?(profile|page)\b/i.test(honest)) return true;
+  if (/\b(my\s+)?(profile|page)\s+link\b/i.test(honest)) return true;
+  if (/\b(check|see|visit|open|go to)\s+(my\s+|the\s+)?(profile|page)\s+(link|for\s+(my\s+)?(number|phone|contact|handle|whatsapp|details))\b/i.test(honest)) return true;
+  if (/\b(profile|page)\s+has\s+(my\s+|the\s+)?(link|number|phone|contact|handle|details)\b/i.test(honest)) return true;
+  if (/\btinyurl(\.com)?\b/i.test(honest)) return true;
   return false;
 }

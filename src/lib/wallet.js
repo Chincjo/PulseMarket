@@ -194,38 +194,57 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
   // withdrawal leg matching no balance — the seller's real balance
   // never dropped and the same money could be paid twice. Only a
   // currency PulseMarket knows (the country table) passes.
+  // Night check 2027-01-01: manual payout mirrors the queue gates
+  // that matter — NGN only (no conversion rule), and never beside
+  // an open withdrawal request for the same seller (double-pay).
+  if (cur !== "NGN") {
+    throw new Error("Manual payout is NGN only for now — other currencies have no conversion rule yet. Contact the seller first.");
+  }
+  if (!supabase) throw new Error("Supabase is not configured.");
+  {
+    const { data: openReq, error: openErr } = await supabase
+      .from("withdrawal_requests").select("id")
+      .eq("seller_id", sellerId).eq("currency", cur)
+      .in("status", ["pending", "approved"]).limit(1);
+    // Fail closed: a failed check must not read as "no open request"
+    // (that is how a seller gets paid twice). Only a missing table
+    // means the queue is genuinely not switched on yet, when this
+    // manual form is the one payout path.
+    const queueNotOn = openErr && (openErr.code === "42P01" || openErr.code === "PGRST205" ||
+      /relation .* does not exist|Could not find the table/i.test(openErr.message || ""));
+    if (openErr && !queueNotOn) {
+      throw new Error("Could not check for an open withdrawal request — check your connection and try again. The payout was not recorded.");
+    }
+    if (openReq?.length) {
+      throw new Error("This seller already has an open withdrawal request — pay it through the withdrawal queue (mark it paid) instead, so they are not paid twice.");
+    }
+  }
   if (!isKnownCurrency(cur)) {
     throw new Error(`Unknown currency "${cur}" — pick one PulseMarket knows (for example NGN, USD, GHS).`);
   }
-  // Best-effort balance pre-check: refuse plainly when the seller
-  // clearly does not have enough available. If the balance read
-  // itself fails, proceed anyway — the database trigger is
-  // authoritative, so a failed read must not block a legit payout.
-  try {
+  // Balance pre-check, fail closed: refuse plainly when the seller
+  // does not have enough available, and refuse when the balance
+  // cannot be read at all — a failed read is not proof of funds.
+  {
     const { balances, failed } = await getBalancesChecked(sellerId);
-    if (!failed) {
-      const available = balances?.byCurrency?.[cur]?.available ?? 0;
-      if (available < amount) {
-        throw new Error(
-          `This seller only has ${formatMoney(available, cur)} available — cannot record a payout of ${formatMoney(amount, cur)}.`
-        );
-      }
+    if (failed) {
+      throw new Error("Could not check this seller's balance — check your connection and try again. The payout was not recorded.");
     }
-  } catch (err) {
-    // The plain refusal above must still surface — only a failed
-    // balance READ is swallowed here.
-    if (err?.message?.startsWith("This seller only has ")) throw err;
-    console.warn("[PulseMarket] withdrawal payout: balance pre-check failed, proceeding — the database trigger is authoritative:", err?.message || err);
+    const available = balances?.byCurrency?.[cur]?.available ?? 0;
+    if (available < amount) {
+      throw new Error(
+        `This seller only has ${formatMoney(available, cur)} available — cannot record a payout of ${formatMoney(amount, cur)}.`
+      );
+    }
   }
-  if (!supabase) throw new Error("Supabase is not configured.");
   // Morning deep check 2026-12-03: a lost response + retry recorded
   // the same hand payout twice — the single insert has no
   // idempotency, and the Admin actionRef only guards one tab. Before
   // inserting, refuse when an identical withdrawal leg (same seller,
   // amount and currency, same note when one was given) was recorded
-  // in the last 10 minutes. Best effort: if the check read itself
-  // fails, proceed anyway — the database trigger stays the backstop,
-  // exactly like the balance pre-check above.
+  // in the last 10 minutes. Fail closed: if the check read itself
+  // fails, refuse — a lost-response retry is exactly when this
+  // check matters.
   // Night deep check 2026-12-03: the morning check compared the
   // note exactly as typed, so a retry with a different note (or a
   // first payout with no note, retried with one) missed the stored
@@ -273,10 +292,8 @@ export async function recordWithdrawalPayout(sellerId, amount, currency, note, u
       );
     }
   } catch (err) {
-    // The plain refusal above must still surface — only a failed
-    // duplicate-check READ is swallowed here.
     if (err?.message?.startsWith("A payout of the same amount was just recorded")) throw err;
-    console.warn("[PulseMarket] withdrawal payout: duplicate check failed, proceeding — the database trigger is authoritative:", err?.message || err);
+    throw new Error("Could not check for a duplicate payout — check your connection and try again. The payout was not recorded.");
   }
   try {
     const { error } = await supabase.from("wallet_ledger").insert({

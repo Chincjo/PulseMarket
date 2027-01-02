@@ -137,7 +137,7 @@ function ExchangeSteps({ offer, isOwner, currency, deliveryMethods, onChange, on
 }
 
 export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const currency = listing.currency || "NGN";
   const [offersState, setOffersState] = useState({ key: "", rows: [] });
   const offersKey = `${listing.id}|${user?.id || ""}`; // 2026-12-30 no previous-user offers
@@ -164,13 +164,14 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
   const loadGenRef = useRef(0);
   const load = async (retried = false, { silent = false, gen = null } = {}) => {
     const myGen = gen ?? ++loadGenRef.current;
+    const loadedAt = new Date().getTime();
     try {
       const rows = await fetchSwapOffers(listing.id);
       if (myGen !== loadGenRef.current) return;
       // One reload after a real expiry flip, never a loop.
       if (!retried && await expireOverdueSwapOffers(rows)) return load(true, { silent, gen: myGen });
       if (myGen !== loadGenRef.current) return;
-      setOffersState({ key: offersKey, rows });
+      setOffersState({ key: offersKey, rows }); setError(""); setNowMs(loadedAt);
     } catch {
       if (!silent && myGen === loadGenRef.current) {
         setError("Could not load swap offers — check your connection and reload.");
@@ -378,11 +379,15 @@ export default function SwapPanel({ listing, user, isOwner, hiddenByState }) {
                       topUp={o.top_up_amount || 0} currency={currency} offerLabel="Offered item" />
                   </div>
                 ) : null}
-                {isOwner && o.status === "pending" && !expired
-                  && listing.status === "active"
-                  && !offers.some((x) => x.status === "accepted") && (
+                {/* 2027-01-02: Decline stays visible for a pending
+                    unexpired offer whatever the listing status —
+                    only Accept is gated on active/no-accepted. */}
+                {isOwner && o.status === "pending" && !expired && (
                   <div className="mt-2 flex gap-2">
-                    <PrimaryButton disabled={busy} onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
+                    {listing.status === "active"
+                      && !offers.some((x) => x.status === "accepted") && (
+                      <PrimaryButton disabled={busy} onClick={() => act(o, "accepted")}>Accept</PrimaryButton>
+                    )}
                     <GhostButton disabled={busy} onClick={() => act(o, "declined")}>Decline</GhostButton>
                   </div>
                 )}

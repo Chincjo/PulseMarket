@@ -14,6 +14,12 @@ export async function fetchGigDropoff(orderId) {
 }
 export async function clearGigDirectPay(orderId) {
   if (!supabase) throw new Error("Supabase is not configured.");
+  // 2027-01-02: undo is unpaid-only — re-read the row here, not
+  // just the admin button's stale copy. Once Richard paid GIG (or
+  // the parcel dropped), clearing would hand the carrier money to
+  // the seller as well.
+  const row = await fetchGigDropoff(orderId).catch(() => { throw new Error("Could not check whether GIG was paid — try again before undoing."); });
+  if (row?.paid_at || row?.dropped_at) throw new Error("GIG is already paid or the parcel already dropped — GIG direct-pay cannot be undone now.");
   const { data, error } = await timed(supabase.rpc("clear_gig_direct_pay", { p_order_id: orderId }));
   if (error) throw new Error(/clear_gig|PGRST202/i.test(error.message||"")||error.code==="PGRST202" ? "Undo GIG needs milestone-90 first — Richard approves it before it runs." : error.message);
   return Array.isArray(data) ? data[0] : data;
@@ -53,6 +59,13 @@ export async function requestGigDropoff(order, { area, city, state }) {
 }
 export async function assignGigDropoff(row, f) {
   if (!f.parkName.trim() || !f.parkAddress.trim() || !f.parkCity.trim()) throw new Error("Add the park name, address and city.");
+  // 2027-01-02: re-read the order — the queue row can be stale.
+  // Never assign/pay GIG on a frozen (dispute) or ended order.
+  const { data: freshOrder, error: orderErr } = await timed(supabase.from("orders")
+    .select("id,status,frozen").eq("id", row.order_id).maybeSingle());
+  if (orderErr || !freshOrder) throw new Error("Could not check this order — refresh the queue and try again.");
+  if (freshOrder.frozen) throw new Error("This order is frozen — a dispute is open. Do not assign a GIG park or pay GIG until the team resolves it.");
+  if (["cancelled", "refunded", "released"].includes(freshOrder.status)) throw new Error("This order has ended — do not assign a GIG park or pay GIG for it.");
   const cost = f.actualCost === "" ? null : Number(f.actualCost);
   if (cost !== null && (!Number.isInteger(cost) || cost < 0 || cost > 10000000)) throw new Error("Actual GIG cost must be a whole naira amount.");
   if (f.paid && (cost === null || cost <= 0)) throw new Error("Enter the actual GIG cost Richard paid (over ₦0).");
@@ -82,6 +95,11 @@ export async function assignGigDropoff(row, f) {
   return saved;
 }
 export async function markGigDropped(orderId) {
+  // 2027-01-02: no drop before PulseMarket paid GIG — the panel
+  // hides the button until paid_at, but the lib never checked.
+  const row = await fetchGigDropoff(orderId).catch(() => { throw new Error("Could not check your GIG drop-off — try again."); });
+  if (!row) throw new Error("No GIG drop-off park is assigned for this order yet.");
+  if (!row.paid_at) throw new Error("Wait — PulseMarket has not paid GIG yet. Do not drop the parcel until we tell you GIG is paid.");
   const { data, error } = await timed(supabase.rpc("mark_gig_dropped", { p_order_id: orderId }));
   if (error) throw new Error(missing(error) ? "GIG drop-off is not switched on yet." : error.message);
   return Array.isArray(data) ? data[0] : data;

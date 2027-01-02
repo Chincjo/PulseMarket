@@ -5,10 +5,17 @@ import { assignGigDelivery, assignGigDropoff, clearGigDirectPay, fetchGigDeliver
 
 // 2026-12-24: GIG is Nigeria/NGN only — never show GIG wording on a
 // non-NGN, non-Nigeria, or non-GIG-courier order. Fail safe: NGN only.
-const gigOrder = (o) => Boolean(o.gig_direct_pay) || ((o.currency || "NGN") === "NGN"
+// 2027-01-02: gig_direct_pay is set BY request_gig_dropoff, so a
+// flag-only gate would hide the seller's first request form and
+// kill the flow. Entry stays for an explicit GIG courier (a blank
+// courier no longer counts as GIG); once requested, the flag — or
+// the live drop-off row, while the order prop is still stale —
+// keeps the panel working. NGN/Nigeria now apply even with the flag.
+const gigOrder = (o, row) => (o.currency || "NGN") === "NGN"
   && (!o.ship_to_country || o.ship_to_country === "Nigeria")
   && (!o.country || o.country === "Nigeria")
-  && (!o.courier || /\bgig\b/i.test(o.courier))); // gig_direct_pay wins over courier text
+  && (Boolean(o.gig_direct_pay) || /\bgig\b/i.test(o.courier || "")
+    || (row && row.status !== "cancelled"));
 
 // Seller panel: request nearest park, then drop parcel. No exact home address.
 export function GigSellerPanel({ order }) {
@@ -23,7 +30,7 @@ export function GigSellerPanel({ order }) {
     fetchGigDropoff(order.id).then((r) => { if (live) { setRow(r); setLoadedFor(order.id); } })
       .catch((e) => { if (live) { setMsg(e.message); setFailedFor(order.id); setLoadedFor(order.id); } });
     return () => { live = false; }; }, [order.id]);
-  if (!gigOrder(order) || order.delivery_method !== "shipping" || !["held", "shipped"].includes(order.status)) return null;
+  if (!gigOrder(order, row) || order.delivery_method !== "shipping" || !["held", "shipped"].includes(order.status)) return null;
   const showForm = (!row || row.status === "cancelled") && order.status === "held";
   const run = async (fn, ok) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setMsg(""); try { setRow(await fn()); setMsg(ok); } catch (e) { setMsg(e.message); } finally { busyRef.current = false; setBusy(false); } };
   return <section className="space-y-3 rounded-2xl border border-brown p-4">

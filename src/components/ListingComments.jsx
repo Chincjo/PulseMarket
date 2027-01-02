@@ -12,6 +12,7 @@ import {
 const KIND_LABEL = Object.fromEntries(COMMENT_KINDS.map((k) => [k.id, k.label]));
 
 export default function ListingComments({ listing, user }) {
+  const isOwnListing = !!(user && listing?.seller_id && listing.seller_id === user.id); // 2027-01-02
   const [rows, setRows] = useState([]);
   const [failed, setFailed] = useState(false);
   const [notOn, setNotOn] = useState(false);
@@ -38,14 +39,19 @@ export default function ListingComments({ listing, user }) {
 
   async function submit(e) {
     e.preventDefault();
-    if (busyRef.current) return;
+    if (busyRef.current || isOwnListing) return;
     setError(""); setNotice("");
     const problem = commentProblem(body);
     if (problem) { setError(problem); return; }
     busyRef.current = true;
     setBusy(true);
     try {
-      const row = await postListingComment({ listingId: listing.id, userId: user.id, kind, body });
+      // 2027-01-02: ceiling here too, so busy always clears even
+      // if the insert hangs past the lib timeout.
+      const row = await Promise.race([
+        postListingComment({ listingId: listing.id, userId: user.id, kind, body }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Posting timed out — check the comments before posting again.")), 15000)),
+      ]);
       if (row.status === "approved") setRows((r) => [row, ...r]);
       setBody("");
       setNotice(row.status === "approved" ? "Comment posted." : "Comment sent for team review.");
@@ -75,6 +81,8 @@ export default function ListingComments({ listing, user }) {
 
       {notOn ? (
         <p className="mt-4 text-sm text-neutral-500">Comments are being switched on — please check back shortly.</p>
+      ) : isOwnListing ? (
+        <p className="mt-4 text-sm text-neutral-500">This is your listing — buyers comment here, you reply in chat.</p>
       ) : user ? (
         <form onSubmit={submit} className="mt-4 space-y-3">
           <div className="flex flex-wrap gap-2">
